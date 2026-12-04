@@ -27,6 +27,8 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
     for key in fields + optional.split() + ["evidence_dir"]:
         if key in NUMBERS:
             schema = {"type": "number"}
+        elif key == "prewarm":
+            schema = {"type": "boolean", "description": "Default true. Set false when preview is declined."}
         elif key == "protect":
             schema = {"type": "array", "items": {"type": "string"}, "maxItems": 3}
         else:
@@ -66,7 +68,7 @@ tool("focus", "Focus iPhone field", "reference", positional="reference", after=T
 tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True)
 tool("text_prepare", "Prepare iPhone keyboard", optional="field_rect ignore_rect")
 tool("text_finish", "Finish verified iPhone paste", "reference transaction", positional="reference")
-tool("connect", "Connect to iPhone")
+tool("connect", "Connect to iPhone", optional="prewarm")
 tool("disconnect", "Disconnect from iPhone")
 tool("record_start", "Start iPhone recording", optional="duration")
 tool("record_stop", "Stop iPhone recording", "recording_id", positional="recording_id")
@@ -82,7 +84,9 @@ def validate(name, args):
         raise NotDispatched("Missing or unexpected tool arguments")
     for key, value in args.items():
         kind = schema["properties"][key]["type"]
-        if kind == "number":
+        if kind == "boolean":
+            valid = type(value) is bool
+        elif kind == "number":
             valid = type(value) in (float, int) and math.isfinite(value)
         elif kind == "array":
             valid = isinstance(value, list) and len(value) <= 3 and all(
@@ -116,7 +120,7 @@ def command(name, args, cli):
     if positional:
         argv.append(args[positional])
     for key, value in args.items():
-        if key in ("text", "cli_path", positional):
+        if key in ("text", "cli_path", "prewarm", positional):
             continue
         for item in value if isinstance(value, list) else [value]:
             argv.append(f"--{key.replace('_', '-')}={item}")
@@ -247,7 +251,7 @@ def invoke(name, args, cli, progress, token, launch):
         raise NotDispatched("Connect needs progress delivery. Use the skill's streaming shell connection.")
     # Forward authorization prompts while connect is pending. Keep stderr out of the JSON stream.
     with tempfile.TemporaryFile() as errors, launch(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as process:
+            argv, env={**os.environ, "IPHONE_USE_CODEX_INTERACTIVE": "1" if args.get("prewarm", True) else "0"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as process:
         lines = []
         count = 0
         for line in process.stdout:

@@ -4,15 +4,19 @@ The preview is for the person watching the task. It does not replace the agent's
 
 ## Choose the preview browser
 
-When the user names a browser or asks for an embedded panel, every client starts the preview with `--no-open` and opens the exact returned URL once in that target. If Runner connect or setup already returned a preview URL, use it directly. If the selected target is unavailable, opening fails or its outcome is uncertain, send the clickable URL in the current chat and leave browser choice to the user.
+When the user names a browser or asks for an embedded panel, open the exact returned URL once in that target. If explicit startup is needed, use `--no-open`. If Runner connect or setup already returned a preview URL, use it directly. If the selected target is unavailable, opening fails or its outcome is uncertain, send the clickable URL in the current chat and leave browser choice to the user.
 
-When the user leaves the browser choice open, Codex uses `preview --no-open` and follows the [Codex default opening rules](#open-the-preview-in-codex). Claude Code, DeepSeek Harness and portable clients use `preview` once so the CLI opens the Mac default browser.
+When the user leaves the browser choice open, Codex follows the [Codex default opening rules](#open-the-preview-in-codex). Use `preview --no-open` only for explicit startup. Claude Code, DeepSeek Harness and portable clients use `preview` once so the CLI opens the Mac default browser.
+
+## Background preview for Codex standard sessions
+
+If connect returns `tapPreviewWarmup`, proceed to the first observe immediately. While choosing the action, let the CLI prepare the stream. After the first action, a read-only status supplies the viewer URL when available. If this task already has a tab for this device, follow the [reconnect rules](#reconnect-without-opening-another-tab). Otherwise open it once using the Codex rules below. Use this URL directly so the session retains responsibility for cleanup and can release the stream for keyboard preparation. A borrowed or explicitly started viewer keeps its independent ownership. For a custom shell connection on CLIs advertising the flag, pass `--prewarm-preview`, or `--no-prewarm-preview` when the user declined preview or requested a keyboard task.
 
 ## Independent capture in newer source builds
 
 If the selected executable's `preview --help` supports `--device`, preview may start directly with `preview --device HARDWARE_UDID --no-open` in Codex, without `connect`, Runner or UI Automation authentication. Use the same browser/tab rules below. The existing session command is a compatibility entry to this independent capture service. Keep one preview record per device and URL across control sessions.
 
-For these builds, control disconnect or idle expiry does **not** stop preview. Finish an owned preview explicitly with `preview --device HARDWARE_UDID --stop`, unless the user requested continued viewing or the preview was borrowed. Do not stop a borrowed preview. An active recording retains media after preview stops; disconnect ends only that control owner's recording. These lifecycle rules override the session-owned cleanup descriptions below, which remain applicable to older releases. Lock-screen display uses system-provided video; automation's unlock requirement remains separate. Never ask for a passcode in chat.
+Disconnect or idle expiry releases the session’s own background preview. An independently started preview stays active. Finish an owned preview explicitly with `preview --device HARDWARE_UDID --stop`, unless the user requested continued viewing or the preview was borrowed. Do not stop a borrowed preview. An active recording retains media after preview stops; disconnect ends only that control owner's recording. These lifecycle rules override the session-owned cleanup descriptions below, which remain applicable to older releases. Lock-screen display uses system-provided video; automation's unlock requirement remains separate. Never ask for a passcode in chat.
 
 ## Start once per owned session
 
@@ -22,7 +26,7 @@ Preflight reports **Live preview: available** only when the selected CLI support
 
 Keep a small task record keyed by the returned device **session ID**: preview skipped, attempted/pending, active with returned URL, or failed. Preserve it across turn continuation/compaction. It is task bookkeeping, not a new persistent user setting. A new session gets a new connection record; also retain the device/URL/browser-tab association across reconnects. The user's opt-out still applies. Never start another connection just to open a preview.
 
-1. For a new connection use its `result.preview`. For a borrowed session use the successful `connect --reuse` status response; it preserves the current preview URL and idle timeout. If the record says attempted/pending, active, failed or skipped, do not issue another automatic start or open another tab. Continue the original execution handle if pending.
+1. For a new connection use its `result.preview`. For a borrowed session use the successful `connect --reuse` status response; it preserves the current preview URL and idle timeout. For `tapPreviewWarmup`, follow the [background preview instructions](#background-preview-for-codex-standard-sessions) instead of steps 2–4, even when the URL is still pending. If the record says attempted/pending, active, failed or skipped, do not issue another automatic start or open another tab. Continue the original execution handle if pending.
 2. If a returned `result.preview.url` is nonempty and its state is not `stopped`, reuse it, record it as active/already handled, and do **not** run `preview` again or separately open the URL. `waiting` is not proof of failure: a static phone screen can hold its last frame with healthy media. If state is unavailable/ambiguous, inspect status once if needed; do not guess that no page exists or restart an existing service.
 3. For an unhandled session with no active preview, mark the automatic attempt **before** executing the client-specific command below. Collect completion using the actual client adapter and record the returned `result.url` plus whether opening was attempted. Use the [browser selection rules](#choose-the-preview-browser) for this opening. Subsequent phone actions, observations, task turns and reuse of the same session must not reopen it. If the user closes the page, do not reopen automatically; explicit “show/reopen preview” is a new user request.
 4. After starting/stopping preview, obtain a fresh observation (or an app action with a fresh attached observation) before selecting device input. Never reuse pre-preview references, including when startup partially failed.
@@ -38,9 +42,14 @@ If preview startup fails or finishes with an uncertain outcome, inspect status o
 
 ## Reconnect without opening another tab
 
-For a device with an existing task-recorded preview tab, explicitly enable preview on the new connection with `preview --no-open` (all clients), or Runner `connect --progress --preview`. Do not call the system browser opener on reconnect. If the returned stable URL matches, leave the existing tab alone: it clears on disconnect and resumes automatically. With a browser tab API, retain the exact tab ID; only navigate it when the URL actually changes, such as the one-time upgrade from a legacy URL or explicit token revocation. Do not open a replacement tab after an uncertain browser operation. If the user closed the page, do not reopen it without an explicit request.
+For a device with an existing task-recorded tab, keep the tab ID and respect the task's preview opt-out and keyboard requirements.
 
-Persistent capabilities survive disconnect and grant read access to future explicitly enabled previews of the same device. `preview-revoke --device HARDWARE_UDID [--port PORT]` invalidates that URL and its active source lease; it does not disconnect control or stop a recording. Only revoke when requested. Explicitly stop/start preview to obtain the new URL. Service restart does not restore old sources; explicitly restart preview when its binding is lost. A different device keeps its own waiting page, never an automatic redirect.
+- If the connection reports `tapPreviewWarmup`, reuse `result.preview.url` from read-only `status` when available. Do not run `preview --no-open` to fetch it, even while warming up. An explicit start makes the stream independent, preventing session cleanup from releasing it for the keyboard or on disconnect.
+- Otherwise reuse an active preview URL. Only if preview still needs explicit startup, use `preview --no-open` or Runner `connect --progress --preview`.
+
+Do not call the system browser opener on reconnect. If the URL matches, leave the tab alone. It resumes automatically when the source returns. Only navigate the same tab if the URL changes, such as after an upgrade or explicit revocation. Do not open a replacement after an uncertain browser operation or reopen a user-closed tab without an explicit request.
+
+Persistent capabilities survive disconnect and grant read access to future previews of the same device, including background warmups. `preview-revoke --device HARDWARE_UDID [--port PORT]` invalidates that URL and its active source lease; it does not disconnect control or stop a recording. Only revoke when requested. Explicitly stop/start preview to obtain the new URL. Service restart does not restore old sources; explicitly restart preview when its binding is lost. A different device keeps its own waiting page, never an automatic redirect.
 
 ## Fixed port and collision recovery
 
