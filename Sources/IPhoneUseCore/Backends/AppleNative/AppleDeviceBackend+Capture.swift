@@ -86,28 +86,34 @@ extension AppleDeviceBackend {
         return try captureAXP(textOptions: textOptions, deadline: deadline)
     }
 
-    func keyboardFocusFrame(budget: NativeCaptureBudget, hit point: CGPoint? = nil) throws -> CapturedObservation {
-        let image = try capture(budget: budget)
+    func keyboardFocusFrame(image: CapturedObservation, budget: NativeCaptureBudget, hit point: CGPoint? = nil)
+        throws -> CapturedObservation {
         let frame = try captureAXP(selected: image, textOptions: nil, deadline: budget.deadline, hit: point)
         try budget.check()
         return frame
     }
 
-    private func captureAXP(
+    func accessibilityRead(device: String, deadline: TimeInterval, hit point: CGPoint? = nil)
+        -> (() -> Bool) throws -> [String: Any] {
+        let reader = axpReader, cancellation = cancellation
+        return { cancelled in
+            guard let reader else {
+                throw IPhoneUseError("axp_runtime_unavailable", "Native AXP reader unavailable; use the screenshot")
+            }
+            return try reader.read(device: device, focusPoint: point, cancelled: {
+                cancelled() || cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline
+            })
+        }
+    }
+
+    func captureAXP(
         previous: CapturedObservation? = nil, selected: CapturedObservation? = nil,
         textOptions: NativeTextObservationOptions?, deadline: TimeInterval, hit point: CGPoint? = nil,
         axFirst: Bool = false
     ) throws -> CapturedObservation {
         guard let cli else { throw IPhoneUseError("backend_unavailable", "Native backend not started") }
-        let reader = axpReader, cancellation = cancellation
-        func read(_ cancelled: () -> Bool) throws -> [String: Any] {
-            guard let reader else {
-                throw IPhoneUseError("axp_runtime_unavailable", "Native AXP reader unavailable; use the screenshot")
-            }
-            return try reader.read(device: cli.device, focusPoint: point, cancelled: {
-                cancelled() || cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline
-            })
-        }
+        let cancellation = cancellation
+        let read = accessibilityRead(device: cli.device, deadline: deadline, hit: point)
         if let selected {
             return try AXPObservation.captureSelected(selected, device: cli.device, generation: generation,
                 read: { try read { false } }, checkCancellation: { try cancellation.check() })

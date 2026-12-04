@@ -31,18 +31,39 @@ enum AXPObservation {
         read: () throws -> [String: Any], checkCancellation: () throws -> Void
     ) throws -> CapturedObservation {
         try checkCancellation()
-        guard let start = image.metadata["captureStartedAt"] as? Double,
-            let end = image.metadata["captureCompletedAt"] as? Double else {
-            throw IPhoneUseError("invalid_action_frame", "Missing selected screenshot acquisition interval")
-        }
         let started = Date().timeIntervalSince1970
         let payload = Result { try read() }
         let reply = AXPParallelRead.Reply(
             startedAt: started, finishedAt: Date().timeIntervalSince1970, payload: payload)
         try checkCancellation()
-        let acquisition = ObservationAcquisition.host(strategy: "selected_frame_then_ax",
+        return try finishSelected(image, reply: reply, identity: (device, generation),
+                                  strategy: "selected_frame_then_ax", checkCancellation: checkCancellation)
+    }
+
+    static func captureParallelSelected(device: String, generation: String,
+                                        read: @escaping (() -> Bool) throws -> [String: Any],
+                                        export: () throws -> CapturedObservation,
+                                        checkCancellation: () throws -> Void) throws -> CapturedObservation {
+        try checkCancellation()
+        let task = AXPParallelRead(read: read)
+        defer { task.cancel(); _ = task.join() }
+        let image = try export()
+        let reply = task.join()
+        try checkCancellation()
+        return try finishSelected(image, reply: reply, identity: (device, generation),
+            strategy: "selected_frame_parallel_export_ax", checkCancellation: checkCancellation)
+    }
+
+    private static func finishSelected(_ image: CapturedObservation, reply: AXPParallelRead.Reply,
+                                       identity: (String, String), strategy: String,
+                                       checkCancellation: () throws -> Void) throws -> CapturedObservation {
+        guard let start = image.metadata["captureStartedAt"] as? Double,
+            let end = image.metadata["captureCompletedAt"] as? Double else {
+            throw IPhoneUseError("invalid_action_frame", "Missing selected screenshot acquisition interval")
+        }
+        let acquisition = ObservationAcquisition.host(strategy: strategy,
             screenshot: (start, end), accessibility: (reply.startedAt, reply.finishedAt))
-        return try finish(image, reply: reply, identity: (device, generation),
+        return try finish(image, reply: reply, identity: identity,
             acquisition: acquisition, checkCancellation: checkCancellation)
     }
 
@@ -105,12 +126,34 @@ enum AXPObservation {
         // Post-action sampling is separate from ordinary observe. Its earlier frame
         // must still match the single new image before carrying readiness forward.
         let comparison = try AXPScreenComparison(previous, image)
+        metadata["postActionStability"] = revalidated(stability, change: comparison.frameChange,
+                                                      frameHash: image.metadata["frameHash"])
+    }
+
+    static func revalidated(_ stability: [String: Any], change: [String: Any], frameHash: Any?) -> [String: Any] {
         var confirmed = stability
-        confirmed["frameHash"] = image.metadata["frameHash"]
+        confirmed["frameHash"] = frameHash
         confirmed["axScreenRevalidated"] = true
-        metadata["postActionStability"] = comparison.equivalent ? confirmed : [
-            "stable": false, "reason": "changed_during_ax_capture", "automaticReplayAllowed": false
-        ]
+        if change["status"] as? String != "unchanged" && !containedInDynamicRegion(stability, change: change) {
+            confirmed = ["stable": false, "reason": "changed_during_ax_capture", "automaticReplayAllowed": false]
+        }
+        confirmed["beforeAX"] = stability.filter {
+            ["stable", "reason", "stableOutsideRegion", "dynamicRegionPoints",
+             "samples", "stableForMs", "elapsedMs", "frameHash"].contains($0.key)
+        }
+        confirmed["axFrameChange"] = change
+        return confirmed
+    }
+
+    // Only carry the earlier, scoped result forward when the newer image shows no change outside it.
+    // Two screenshots cannot certify the intervening AX read or turn scoped evidence into whole-screen stability.
+    private static func containedInDynamicRegion(_ stability: [String: Any], change: [String: Any]) -> Bool {
+        guard stability["stable"] as? Bool == false, stability["stableOutsideRegion"] as? Bool == true,
+            change["status"] as? String == "changed",
+            let region = PresentedAX.rect(stability["dynamicRegionPoints"]), !region.isEmpty,
+            let bounds = PresentedAX.rect(change["changedBoundsPoints"]), !bounds.isEmpty
+        else { return false }
+        return region.contains(bounds)
     }
 
     private static func matches(

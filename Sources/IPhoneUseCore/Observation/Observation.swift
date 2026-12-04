@@ -29,6 +29,21 @@ struct CapturedObservation {
     // Transient pixels of this immutable screenshot. Never stored in the observation cache.
     var validatedPixels: FrameFingerprint?
     func fingerprint() throws -> FrameFingerprint { try validatedPixels ?? FrameFingerprint(png: screenshot) }
+    // Keep the full comparison in snapshot metadata. Both receipt formats use the same AX-point geometry.
+    var stabilityReceipt: [String: Any]? {
+        guard let stability = metadata["postActionStability"] as? [String: Any] else { return nil }
+        let before = stability["beforeAX"] as? [String: Any]
+        let change = stability["axFrameChange"] as? [String: Any]
+        let fields = ["stable", "reason", "stableOutsideRegion", "dynamicRegionPoints"]
+        var receipt = stability.filter { fields.contains($0.key) || $0.key == "automaticReplayAllowed" }
+        receipt["beforeAX"] = before?.filter { fields.contains($0.key) }
+        receipt["axFrameChange"] = change?.filter { ["status", "changedBoundsPoints"].contains($0.key) }
+        if (metadata["previewTap"] as? [String: Any])?["fallback"] as? Bool == true {
+            // Preview evidence failed. The actual stability result above belongs to the native fallback.
+            receipt["previewFallback"] = true
+        }
+        return receipt
+    }
     // Historical comparison input only; never a current screenshot or action target.
     var axComparisonScreenshot: Data?
 }
@@ -65,6 +80,7 @@ final class ObservationCache {
         let storedAtUptime: TimeInterval
     }
     let directory: URL
+    var ownedDirectory: stat?
     var entries: [Entry] = []
     var textOutputs: [String: [CachedAXText]] = [:]
     var nextTextOutputID = 1
@@ -90,7 +106,15 @@ final class ObservationCache {
         if !dispatched { currentID = previous }
     }
 
+    private func verifyOwnership() throws {
+        guard let ownedDirectory else { return }
+        var current = stat()
+        guard lstat(directory.path, &current) == 0, current.st_dev == ownedDirectory.st_dev,
+            current.st_ino == ownedDirectory.st_ino else { throw SessionCacheGuard.invalid }
+    }
+
     func store(_ capture: CapturedObservation) throws -> [String: Any] {
+        try verifyOwnership()
         let id = "o\(nextID)"
         nextID += 1
         let location = directory.appendingPathComponent(id)
@@ -210,6 +234,7 @@ final class ObservationCache {
         entries.removeAll()
         textOutputs.removeAll()
         if FileManager.default.fileExists(atPath: directory.path) {
+            try verifyOwnership()
             try FileManager.default.removeItem(at: directory)
         }
     }

@@ -1,7 +1,8 @@
 #import "ObservationWorker.h"
 NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *commands) {
     ASDeviceServiceTransport *provider; ASNativeChannel *info;
-    NSMutableDictionary *cleanup = [NSMutableDictionary new];
+    // No AX stream needs closing until the service socket has been acquired.
+    NSMutableDictionary *cleanup = [@{@"connectionClosed":@YES} mutableCopy];
     NSException *failure;
     @try {
         provider = [[ASDeviceServiceTransport alloc] initWithUDID:device sessionLifetime:YES];
@@ -10,7 +11,9 @@ NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *comman
             versionFlags:provider.versionFlags handshake:NO peerInfo:NULL error:&error];
         if (!info) ASNativeChannelFail(error, @"DeviceInfo channel failed");
         __block BOOL first = YES;
-        NSDictionary *last = ASAXReadTreeLoop([provider openService:@"com.apple.accessibility.axAuditDaemon.remoteAXService"], ^{
+        int fd = [provider openService:@"com.apple.accessibility.axAuditDaemon.remoteAXService"];
+        cleanup[@"connectionClosed"] = @NO;
+        NSDictionary *last = ASAXReadTreeLoop(fd, ^{
             NSError *displayError; NSDictionary *display = ASAXDisplayGeometry(ASReadDisplayInfo(info), &displayError);
             if (!display) ASAXFail(displayError.localizedDescription); return display;
         }, ^{ return commands.focusPoint; }, ^(void (^check)(void)){
@@ -25,7 +28,8 @@ NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *comman
         [cleanup addEntriesFromDictionary:last[@"cleanup"] ?: @{}];
     } @catch (NSException *exception) { failure = exception; [cleanup addEntriesFromDictionary:exception.userInfo[@"cleanup"] ?: @{}]; }
     @finally {
-        [info cancel]; cleanup[@"tunnelClosed"] = @([provider close]);
+        [info cancel];
+        cleanup[@"tunnelClosed"] = provider ? @([provider close]) : (failure.userInfo[@"tunnelReleaseAcknowledged"] ?: @YES);
     }
     if (failure) @throw [NSException exceptionWithName:failure.name reason:failure.reason userInfo:@{@"cleanup":cleanup}];
     return cleanup;

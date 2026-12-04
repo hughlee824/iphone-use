@@ -209,9 +209,10 @@ final class XCTestBackend: SessionBackend {
         }
         var result = metadata()
         result["sequence"] = response["sequence"]
-        let recordingStatus = recording?.status() ?? ["state": "idle"]
+        let media = recording?.status()
+        let recordingStatus = media?.recording ?? ["state": "idle"]
         result["recording"] = recordingStatus
-        result["preview"] = recording?.previewStatus ?? ["state": "stopped"]
+        result["preview"] = media?.preview ?? ["state": "stopped"]
         result["connection"] = authorization.snapshot()
         result["recordingSupport"] = [
             "supported": recordingPlatformSupported, "method": "native_rtp", "source": "owned_native_rtp",

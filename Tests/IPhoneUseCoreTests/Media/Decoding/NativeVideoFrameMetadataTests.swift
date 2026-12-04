@@ -1,5 +1,6 @@
 import XCTest
 import CoreMedia
+import CoreVideo
 @testable import IPhoneUseCore
 
 final class NativeVideoFrameMetadataTests: XCTestCase {
@@ -19,16 +20,40 @@ final class NativeVideoFrameMetadataTests: XCTestCase {
         }
         return Data(encoded)
     }
+
+    private func buffer(_ format: OSType) throws -> CVPixelBuffer {
+        var pixels: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 1184, 2576, format, nil, &pixels), kCVReturnSuccess)
+        return try XCTUnwrap(pixels)
+    }
+
+    func testDecoderRejectsUnexpectedPixelFormatAndOutputDimensions() throws {
+        let decoder = NativeSnapshotDecoder()
+        let metadata = try NativeVideoFrameMetadata(nals: [nal()])
+        let canvas = CMVideoDimensions(width: 1184, height: 2576)
+        let bgra = try buffer(kCVPixelFormatType_32BGRA)
+        let nv12 = try buffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        XCTAssertThrowsError(try decoder.validatedOutput(bgra, metadata: metadata, canvas: canvas))
+        XCTAssertThrowsError(
+            try decoder.validatedOutput(nv12, metadata: metadata, canvas: CMVideoDimensions(width: 1200, height: 2576)))
+    }
+
     func testDimensionsArePerPictureAndReducedPicturesAreNotCoordinateImages() throws {
         let canvas = CMVideoDimensions(width: 1184, height: 2576)
         let normal = try NativeVideoFrameMetadata(nals: [nal()])
         let reduced = try NativeVideoFrameMetadata(nals: [nal(width: 1088, height: 1920)])
         XCTAssertNoThrow(try normal.validate(canvas: canvas))
         XCTAssertNoThrow(try reduced.validate(canvas: canvas))
-        XCTAssertTrue(normal.hasFullResolution(canvas: canvas))
-        XCTAssertFalse(reduced.hasFullResolution(canvas: canvas))
-        XCTAssertEqual(reduced.activeWidth, 1088); XCTAssertEqual(reduced.activeHeight, 1920)
-        XCTAssertEqual(reduced.nativeWidth, 1170); XCTAssertEqual(reduced.nativeHeight, 2532)
+        let decoder = NativeSnapshotDecoder()
+        let pixels = try buffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        let full = try decoder.validatedOutput(pixels, metadata: normal, canvas: canvas)
+        let partial = try decoder.validatedOutput(pixels, metadata: reduced, canvas: canvas)
+        XCTAssertTrue(full.pixels === pixels)
+        XCTAssertTrue(partial.pixels === pixels)
+        XCTAssertFalse(full.isReducedResolution)
+        XCTAssertTrue(partial.isReducedResolution)
+        XCTAssertEqual(partial.activeWidth, 1088); XCTAssertEqual(partial.activeHeight, 1920)
+        XCTAssertEqual(partial.nativeWidth, 1170); XCTAssertEqual(partial.nativeHeight, 2532)
     }
     func testCapturedReducedPictureWithExtraEscapeParsesWithoutMetadataError() throws {
         // 2026-10-16: healthy RTP, zero gaps; old fixed-14-byte parser rejected
@@ -41,7 +66,10 @@ final class NativeVideoFrameMetadataTests: XCTestCase {
         XCTAssertEqual(frame.activeWidth, 720); XCTAssertEqual(frame.activeHeight, 1280)
         XCTAssertEqual(frame.nativeWidth, 1170); XCTAssertEqual(frame.nativeHeight, 2532)
         XCTAssertNoThrow(try frame.validate(canvas: CMVideoDimensions(width: 1184, height: 2576)))
-        XCTAssertFalse(frame.hasFullResolution(canvas: CMVideoDimensions(width: 1184, height: 2576)))
+        let decoded = try NativeSnapshotDecoder().validatedOutput(
+            buffer(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange), metadata: frame,
+            canvas: CMVideoDimensions(width: 1184, height: 2576))
+        XCTAssertTrue(decoded.isReducedResolution)
         for height in [256, 768, 1024, 1280, 1792, 2048, 2560] {
             XCTAssertEqual(try NativeVideoFrameMetadata(nals: [nal(height: height)]).activeHeight, height)
         }

@@ -52,6 +52,11 @@ final class ControlledBackend: SessionBackend {
     }
     var statusInfo: [String: Any]?
     func status() throws -> [String: Any] { try statusInfo ?? start() }
+    private(set) var recoveryQueries = 0
+    func recoveryStatus() throws -> [String: Any] {
+        recoveryQueries += 1
+        return statusInfo ?? [:]
+    }
     func apps() throws -> AppCatalog {
         appsCount += 1
         return try AppCatalog(["apps": [["bundleIdentifier": "com.example.fixture", "name": "Fixture"]]])

@@ -2,21 +2,25 @@ import XCTest
 @testable import IPhoneUseCore
 
 final class RunnerRecordingSourceStub: NativeRecordingSource {
-    var attached = false
+    weak var connection: RunnerRecordingConnectionStub?
+    var snapshots: NativeVideoSnapshot? { connection?.previewReceiver?.snapshots }
+    var attached: Bool { snapshots?.hasRecordingHandler == true }
     var clockConfirmed = true
+    var onReadConfiguration: (() -> Void)?
     var healthy = true
     func recordingConfiguration() -> [String: Any] {
+        onReadConfiguration?()
         var config: [String: Any] = ["RxPayloadType": 100, "TilesPerFrame": 1, "SRTPCipherSuite": 0]
         if clockConfirmed { config["RTPClockRate"] = Int32(24000) }
         return config
     }
-    func setVideoHandler(_ handler: ((Data) -> Void)?) { attached = handler != nil }
     func requestKeyframe() {}
     func health() -> [String: Any] { ["healthy": healthy] }
 }
 
 final class RunnerRecordingConnectionStub: RunnerRecordingConnection {
     let receiver = RunnerRecordingSourceStub()
+    init() { receiver.connection = self }
     var source: NativeRecordingSource { receiver }
     let sessionID = UUID().uuidString
     var rotation = "rot0"

@@ -237,9 +237,9 @@ Runner 输入动作约每 200 ms 采样一次画面，通过允许小范围光�
   <img src="assets/architecture/architecture-en-light.svg" alt="iPhone-use 运行时架构：Agent、CLI、会话宿主、standard 与 runner 控制路线、观察缓存、只读预览和录屏。">
 </picture>
 
-当前源码由独立捕获进程管理预览和录屏；自动化宿主仅委托显式媒体请求，浏览器预览只读。组件职责、共享模块和会话生命周期见[架构与仓库布局](docs/architecture.md)。
+只读预览和[录屏](docs/runner-recording.md)共用独立采集进程解码的画面。不开预览也能录屏。组件职责、共享模块和会话生命周期见[架构与仓库布局](docs/architecture.md)。
 
-标准模式的观察和动作前图片校验统一使用 Apple CoreDevice PNG；自有媒体在显式录屏或预览请求时启动，由独立进程管理。截图失败不会回退到媒体像素。
+标准模式的观察可以使用 CoreDevice 截图或已就绪预览的全尺寸新帧。动作前校验使用与该次观察相同的图像来源。
 
 `connect` 启动宿主并固定所选模式。标准模式连接 Apple 原生服务、持有 HID 连接；Runner 模式在后台启动已安装的 XCTest App，通过 USB 回环发送带认证的命令，部署由显式 `setup` 完成。宿主跨 CLI 调用保持连接、串行请求、缓存观察并管理清理，不自动切换控制路线。
 

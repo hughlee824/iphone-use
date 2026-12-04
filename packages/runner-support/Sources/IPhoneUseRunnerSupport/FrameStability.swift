@@ -23,10 +23,15 @@ public struct FrameFingerprint {
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: max(sourceWidth, sourceHeight)
-                ] as CFDictionary), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
+                ] as CFDictionary)
         else {
             throw Failure.invalidImage
         }
+        try self.init(orientedImage: image)
+    }
+
+    public init(orientedImage image: CGImage) throws {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.invalidImage }
         let width = image.width
         let height = image.height
         self.width = width
@@ -174,7 +179,7 @@ public struct FrameComparison {
         self.ignoredCaret = ignoredCaret
     }
 
-    private static func isSmallColorChange(
+    static func isSmallColorChange(
         _ firstSample: UnsafeRawBufferPointer,
         _ secondSample: UnsafeRawBufferPointer, index: Int
     ) -> Bool {

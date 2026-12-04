@@ -13,6 +13,11 @@ extension HostRequestExecution {
         status["touchPaste"] = touchPaste.status
         status["textMethodSelection"] = config.modeSelection.mode.support["textMethods"]
         status["textFinishSupported"] = true
+        if let warmup = (backend as? AppleDeviceBackend)?.tapWarmup {
+            if let preview = status["preview"] as? [String: Any] { warmup.useExisting(preview) }
+            warmup.start()
+            status["tapPreviewWarmup"] = warmup.reportedStatus
+        }
         response["result"] = status
     }
 
@@ -40,7 +45,7 @@ extension HostRequestExecution {
 
     func observe() throws {
         observations.invalidate("superseded")
-        let capture = try backend.observe()
+        let capture = try backend.observeStandalone()
         let began = ProcessInfo.processInfo.systemUptime
         defer {
             let elapsed = (ProcessInfo.processInfo.systemUptime - began) * 1000

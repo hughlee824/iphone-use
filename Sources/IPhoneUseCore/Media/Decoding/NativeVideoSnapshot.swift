@@ -1,6 +1,5 @@
 import Foundation
 import VideoToolbox
-import CoreImage
 
 // Keep the validated DisplayService rectangle bound to the decoded pixels.
 // Lossy decoded padding is not a reliable source of crop geometry.
@@ -35,6 +34,9 @@ final class NativeVideoSnapshot {
         let completedAt: Double
         let timestamp: UInt32
         var displayRotation: String?
+        var sequence = 0
+        var observationGeometryEpoch = 0
+        var lastReducedCompletedAt: Double?
     }
     // This feeds interactive preview and observations. It must not sit below
     // JPEG/HTTP work in scheduling priority while that work waits for pixels.
@@ -46,9 +48,15 @@ final class NativeVideoSnapshot {
     private var latest: Frame?
     private var latestPreview: Frame?
     private var previewDecodedFrames = 0
+    private var previewSequence = 0
+    private var observationGeometryEpoch = 0
+    private var lastReducedCompletedAt: Double?
     private var reducedResolutionFrames = 0
     private var resolutionChanges: [[String: Double]] = []
+    private var motionObservers: [UUID: (Frame) -> Void] = [:]
+    private var recordingRotation: String?
     private var recordingHandler: ((Frame) -> Void)?
+    private var receivedPackets = 0
     private var decodedFrames = 0
     private var framesWithoutImage = 0
     private var decodeErrors = 0
@@ -73,9 +81,7 @@ final class NativeVideoSnapshot {
     private var slowFrames: [[String: Double]] = []
 
     convenience init() {
-        // Standard observations are Apple PNG. This stream verifies geometry;
-        // converting every decoded frame into RGB wastes GPU work.
-        let decoder = NativeSnapshotDecoder(convertToBGRA: false, includeReducedResolution: true)
+        let decoder = NativeSnapshotDecoder()
         self.init(decode: { try decoder.decode($0) }, resetDecoder: { decoder.resetReferences() })
     }
 
@@ -91,6 +97,7 @@ final class NativeVideoSnapshot {
         let admittedAt = ProcessInfo.processInfo.systemUptime
         condition.lock()
         guard !closed else { condition.unlock(); return }
+        receivedPackets += 1
         guard pendingBytes + data.count <= 4 * 1024 * 1024 else {
             generation += 1; queueOverflows += 1; latest = nil; latestPreview = nil; waitingForKeyframe = true
             condition.broadcast(); condition.unlock(); return
@@ -165,8 +172,7 @@ final class NativeVideoSnapshot {
         }
         if video { lastTimestamp = unit.timestamp }
         guard let image else {
-            // A decoded reduced-resolution picture updates references,
-            // but must also invalidate a previously cached observation.
+            // A video unit with no decoded image cannot establish continuity.
             if video {
                 condition.lock(); framesWithoutImage += 1; latest = nil; latestPreview = nil
                 condition.broadcast(); condition.unlock()
@@ -213,11 +219,28 @@ final class NativeVideoSnapshot {
                 ])
                 if resolutionChanges.count > 120 { resolutionChanges.removeFirst() }
             }
+            // Leave a sequence gap after cache invalidation so stability cannot span a decoder interruption.
+            previewSequence += latestPreview == nil ? 2 : 1
+            var frame = frame
+            frame.sequence = previewSequence
+            // A sampler may miss every reduced frame, even across a decoder cache reset.
+            if image.isReducedResolution { lastReducedCompletedAt = frame.completedAt }
+            frame.lastReducedCompletedAt = lastReducedCompletedAt
+            if latestPreview == nil || latestPreview?.displayRotation != frame.displayRotation
+                || (image.isReducedResolution && latestPreview?.image.isReducedResolution == false) {
+                observationGeometryEpoch += 1
+            }
+            frame.observationGeometryEpoch = observationGeometryEpoch
             latestPreview = frame; previewDecodedFrames += 1; lastError = nil
+            for receive in motionObservers.values { receive(frame) }
             // Reduced pixels never become observation or recording
             // pixels. Their native geometry can still verify Apple PNGs.
             if image.isReducedResolution {
                 latest = nil; reducedResolutionFrames += 1
+                // An omitted picture may still end a fixed-orientation segment.
+                if let recordingRotation, let rotation = frame.displayRotation, rotation != recordingRotation {
+                    recordingHandler?(frame)
+                }
             } else {
                 latest = frame; decodedFrames += 1; recordingHandler?(frame)
             }
@@ -226,6 +249,9 @@ final class NativeVideoSnapshot {
         condition.unlock()
     }
 
+}
+
+extension NativeVideoSnapshot {
     // A cached last frame, peer heartbeat or a newly decoded OLD queued frame is
     // not a fresh observation. Require the entire unit to arrive after this
     // request, and bound the time from its first packet to consumption.
@@ -252,12 +278,35 @@ final class NativeVideoSnapshot {
         condition.lock(); defer { condition.unlock() }
         return closed ? nil : (includeReducedResolution ? latestPreview : latest)
     }
-    // Callback runs under the cache lock and must only enqueue bounded work.
-    // Priming and subscription are atomic, so no newer frame can overtake the seed.
-    func setRecordingHandler(_ handler: ((Frame) -> Void)?) {
+    var hasRecordingHandler: Bool {
         condition.lock(); defer { condition.unlock() }
+        return recordingHandler != nil
+    }
+
+    // Capture counters and the seed under the same lock as subscription. Changes
+    // before attachment and after detachment belong to other consumers.
+    @discardableResult
+    func setRecordingHandler(
+        notBefore: Double = -.infinity, rotation: String? = nil, _ handler: ((Frame) -> Void)?
+    ) -> RecordingCounters {
+        condition.lock(); defer { condition.unlock() }
+        recordingRotation = rotation
         recordingHandler = closed ? nil : handler
-        if let latest, !closed { handler?(latest) }
+        if let latest, latest.firstPacketAt >= notBefore { recordingHandler?(latest) }
+        return countersLocked()
+    }
+
+    func recordingCounters() -> RecordingCounters {
+        condition.lock(); defer { condition.unlock() }
+        return countersLocked()
+    }
+
+    private func countersLocked() -> RecordingCounters {
+        RecordingCounters(
+            packets: receivedPackets, reduced: reducedResolutionFrames, dropped: droppedUnits,
+            gaps: discontinuities, malformed: malformedPackets,
+            failures: decodeErrors + queueOverflows + timestampRejections + framesWithoutImage,
+            closed: closed, latestPacket: latest?.firstPacketAt)
     }
 
     // Negative evidence only: an old frame may reveal conflicting axes, but
@@ -298,9 +347,17 @@ final class NativeVideoSnapshot {
     }
     func close() {
         condition.lock(); closed = true; latest = nil; latestPreview = nil; recordingHandler = nil
-        condition.broadcast(); condition.unlock()
+        motionObservers.removeAll(); condition.broadcast(); condition.unlock()
         queue.sync {
             resetDecoder(); parser = NativeHEVCDepacketizer()
         }
+    }
+}
+
+extension NativeVideoSnapshot {
+    // Independent of the recorder. Each preview removes only its own subscription.
+    func setMotionObserver(_ id: UUID, receive: ((Frame) -> Void)?) {
+        condition.lock(); defer { condition.unlock() }
+        motionObservers[id] = closed ? nil : receive
     }
 }

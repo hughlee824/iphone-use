@@ -11,6 +11,7 @@ final class AppleInputAttempt {
     let textInput: NativeTextInput?
     let hid: NativeHIDAdapter
     let screenContext: ScreenContext
+    let inputFrames: NativeInputFrames
     var visualGuard: ScreenGuard?
     func requireVisualGuard() throws -> ScreenGuard {
         guard let visualGuard else { throw ScreenGuard.Failure.invalidGuard }
@@ -75,10 +76,14 @@ final class AppleInputAttempt {
         let pinch =
             action.kind == "pinch" ? try NativePinchPlan(gesture: target.gesture!, rotation: rotation) : nil
         self.hid = hid; self.visualGuard = visualGuard; self.screenContext = screenContext; self.timing = timing
+        inputFrames = try NativeInputFrames.prepare(backend: backend, context: screenContext, source: target.context)
         self.rotation = rotation; self.swipe = swipe; self.pinch = pinch
     }
 
     func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
+        try NativeInputFrames.checkKeyboardHandoff(source: target.context["captureSource"] as? String,
+            keyboardAction: keyboardAction, registrationWillReleasePreview:
+                !hid.keyboardReady && hid.registeredKeyboard != nil && hid.registeredKeyboard?.serviceID == nil)
         if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
         try prepareControls()
         let check = try checkBeforeInput()
@@ -137,45 +142,13 @@ final class AppleInputAttempt {
             }
         }
     }
-    func preflight(stage: String) throws -> [String: Any] {
-        let budget = try timing.captureBudget(now: ProcessInfo.processInfo.systemUptime)
-        inputBudget = budget
-        if validatesTextResponder { return try confirmTextFocus(stage: stage, budget: budget) }
-        let deadline = budget.requestDeadline
-        let phaseStarted = ProcessInfo.processInfo.systemUptime
-        let focusedFrame = try attachmentFrame(stage: stage, budget: budget)
-        let (value, count) = try NativeInputPreflight.check(
-            guard: requireVisualGuard(),
-            displayID: target.context["displayID"] as? UInt64, displayRotation: rotation,
-            displayUniqueID: target.context["displayUniqueID"] as? String,
-            captureSource: target.context["captureSource"] as? String,
-            deadline: deadline,
-            maximumCaptures: 1, fieldGuard: attachment?.fieldGuard ?? (keyboardAction ? target.textFieldGuard : nil),
-            caretGuard: keyboardAction ? target.textCaretGuard : nil, budget: budget,
-            gestureValidation: try target.gesture.map {
-                try NativeGestureValidation(action: action, gesture: $0)
-            },
-            startedAt: phaseStarted, record: { sample in
-                var sample = sample; sample["stage"] = stage
-                if attachment != nil { sample["sameTextResponderConfirmed"] = true }
-                preInputChecks.append(sample)
-            },
-            capture: {
-                try backend.checkInputAvailability(budget: budget)
-                let frame = try focusedFrame ?? backend.capture(budget: budget)
-                backend.diagnosticGuardFrame?(frame.screenshot)
-                return frame
-            })
-        captures += count
-        return value.result
-    }
-
     private func checkBeforeInput() throws -> [String: Any] {
         var check: [String: Any]
         do {
             check = try preflight(
                 stage: textInput?.usesPasteboard == true ? "before_clipboard" : "before_input")
             if case .pasteboard(let text) = textInput {
+                if let inputBudget { try inputFrames.verify(budget: inputBudget) }
                 try stageClipboard(text)
                 // A clipboard operation can trigger UI. Recheck against the same
                 // source observation after staging; never replace the guard baseline.
@@ -184,6 +157,7 @@ final class AppleInputAttempt {
             }
             try backend.cancellation.check()
             try backend.checkInputAvailability(budget: inputBudget)
+            if let inputBudget { try inputFrames.verify(budget: inputBudget) }
             try timing.checkBeforeDispatch(now: ProcessInfo.processInfo.systemUptime)
         } catch let failure as ActionFailure {
             var result = failure.result ?? [:]
@@ -203,6 +177,7 @@ final class AppleInputAttempt {
     }
 
     private func stageClipboard(_ text: String) throws {
+        var guardError: Error?
         do {
             if let pasteboardError = backend.pasteboardError {
                 throw IPhoneUseError("native_pasteboard_unavailable", pasteboardError)
@@ -228,8 +203,18 @@ final class AppleInputAttempt {
                         transport: transport, cancellation: backend.cancellation))
             }
             try backend.cancellation.check()
-            try backend.pasteboard!.stage(text, sourceObservationID: action.reference.observation)
+            func checked(_ check: (NativeCaptureBudget) throws -> Void) throws {
+                do {
+                    guard let inputBudget else { throw NativeInputFrames.stale }
+                    try backend.cancellation.check()
+                    try check(inputBudget)
+                } catch { guardError = error; throw error }
+            }
+            try backend.pasteboard!.stage(text, sourceObservationID: action.reference.observation, beforeWrite: {
+                try checked(inputFrames.verify)
+            }, checkLifetime: { try checked(inputFrames.checkLifetime) })
         } catch {
+            if let guardError { throw guardError }
             backend.pasteboardError = String(describing: error)
             throw ActionFailure(
                 code: "native_pasteboard_unavailable",

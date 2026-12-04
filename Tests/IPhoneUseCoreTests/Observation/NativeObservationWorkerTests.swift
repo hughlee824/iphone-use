@@ -3,7 +3,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 final class NativeObservationWorkerTests: XCTestCase {
-    func worker(behavior: String = "", closeBehavior: String = "",
+    func worker(kind: String = "ax", startup: String = "", behavior: String = "", closeBehavior: String = "",
                 requestTimeout: TimeInterval = 16) throws -> NativeObservationWorker {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("native-worker-\(UUID())")
         try SessionPaths.secureDirectory(directory)
@@ -19,13 +19,18 @@ final class NativeObservationWorkerTests: XCTestCase {
         def emit(value):
             value['generation'] = generation
             print(json.dumps(value), flush=True)
-        emit({'event':'ready'})
+        \(startup)
+        emit({'event':'ready','inputStateAvailable':True})
         count = 0
         for line in sys.stdin:
             command = json.loads(line)
             if command['op'] == 'close':
                 \(closeBehavior)
-                emit({'event':'closed','cleanup':{'connectionClosed':True,'tunnelClosed':True}})
+                cleanup = {'connectionClosed':True,'tunnelClosed':True}
+                if sys.argv[sys.argv.index('--kind') + 1] == 'screenshot':
+                    cleanup.update(lockdownClosed=True, lockdownSessionStarted=True,
+                                   lockdownSessionStopped=True, lockdownDisconnected=True)
+                emit({'event':'closed','cleanup':cleanup})
                 break
             count += 1
             \(behavior)
@@ -34,7 +39,7 @@ final class NativeObservationWorkerTests: XCTestCase {
         """
         try source.write(to: script, atomically: true, encoding: .utf8)
         let worker = NativeObservationWorker(
-            device: "test", kind: "ax", executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            device: "test", kind: kind, executable: URL(fileURLWithPath: "/usr/bin/python3"),
             arguments: ["-I", "-B", script.path], requestTimeout: requestTimeout)
         addTeardownBlock { _ = worker.close() }
         return worker

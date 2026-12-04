@@ -47,7 +47,12 @@
         _versionFlags = [flags unsignedLongLongValue]; _services = peer[@"Services"];
         ASNativeTimingMark(@"transport.rsd_open_validate", mark);
     } @catch (NSException *exception) {
-        [self close]; @throw;
+        if (_tunnel && ![self close]) {
+            NSMutableDictionary *facts = [exception.userInfo mutableCopy] ?: [NSMutableDictionary new];
+            facts[@"tunnelReleaseAcknowledged"] = @NO;
+            @throw [NSException exceptionWithName:exception.name reason:exception.reason userInfo:facts];
+        }
+        @throw;
     }
     return self;
 }

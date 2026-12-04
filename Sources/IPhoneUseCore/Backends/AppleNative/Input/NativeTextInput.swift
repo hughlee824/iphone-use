@@ -91,7 +91,7 @@ struct NativeInputTiming {
             "observationAgeAtAdmissionSeconds": observationAgeSeconds,
             "preflightBudgetSeconds": 8,
             "requestBudgetSeconds": 30,
-            "preflightBudgetStartsAt": "apple_png_request",
+            "preflightBudgetStartsAt": finalCaptureBudget?.validationSource ?? "apple_png_request",
             "capturePhases": capturePhases
         ]
     }
@@ -105,6 +105,7 @@ final class NativeCaptureBudget {
     let purpose: Purpose
     let noteDisplay: ((NativeDisplay) -> Void)?
     let screenshotStartDeadline: TimeInterval?
+    private(set) var validationSource: String?
     private(set) var validationStartedAt: TimeInterval?
     var deadline: TimeInterval {
         purpose == .input
@@ -128,15 +129,16 @@ final class NativeCaptureBudget {
                 "input_preflight_timeout",
                 validationStartedAt == nil
                     ? "Input preparation exceeded the request deadline"
-                    : "Apple PNG validation exceeded its dispatch deadline")
+                    : "Input frame validation exceeded its dispatch deadline")
         }
     }
 
     @discardableResult
-    func beginValidation(now: TimeInterval = ProcessInfo.processInfo.systemUptime) throws -> TimeInterval {
+    func beginValidation(now: TimeInterval = ProcessInfo.processInfo.systemUptime, source: String = "apple_png_request")
+        throws -> TimeInterval {
         try check(now: now)
         // A second call can never extend a frame's lifetime.
-        if validationStartedAt == nil { validationStartedAt = now }
+        if validationStartedAt == nil { validationStartedAt = now; validationSource = source }
         return deadline
     }
 }

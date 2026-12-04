@@ -190,10 +190,11 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
         }
         mark = ASNativeTimingMark(@"ax.unsubscribe", mark);
         if (connection) ((void (*)(id, SEL))objc_msgSend)(connection, NSSelectorFromString(@"cancel"));
-        if (fd >= 0) close(fd);
-        BOOL closed = dispatch_semaphore_wait(disconnected, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0;
+        BOOL closed = fd >= 0 ? close(fd) == 0
+            : dispatch_semaphore_wait(disconnected, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0;
         ASNativeTimingMark(@"ax.dtx_close", mark);
-        cleanup = @{@"subscriptionStopAcknowledged": @(stopped), @"connectionClosed": @(closed)};
+        cleanup = subscribed ? @{@"subscriptionStopAcknowledged": @(stopped), @"connectionClosed": @(closed)}
+                             : @{@"connectionClosed": @(closed)};
         if (next && !result) result = [NSMutableDictionary new];
         if (result) result[@"cleanup"] = cleanup;
     }

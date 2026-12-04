@@ -7,6 +7,7 @@ final class HostRequestExecution {
     let diagnosticID: String
     let admission: HostRequest
     var response: [String: Any]
+    var automaticPreview: PreparedActionPreview?
     var previousObservation: String?
     var effective: Bool
     var textObservationOptions: NativeTextObservationOptions?

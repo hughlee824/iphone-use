@@ -60,10 +60,6 @@ struct NativeVideoFrameMetadata: Equatable {
         }
     }
 
-    func hasFullResolution(canvas: CMVideoDimensions) -> Bool {
-        activeWidth == Int(canvas.width) && activeHeight == Int(canvas.height)
-    }
-
     private static func invalid(_ message: String) -> IPhoneUseError {
         IPhoneUseError("native_video_metadata_invalid", message)
     }

@@ -69,7 +69,7 @@ final class RunnerMediaConnection: RunnerRecordingConnection {
                 "Recording requires a paired physical iPhone with Developer Mode on macOS/iOS 27")
         }
         if !previewOnly {
-            guard try cli.read(["device", "info", "lockState"])["passcodeRequired"] as? Bool == false else {
+            guard try NativeCaptureChecks.isUnlocked(cli.read(["device", "info", "lockState"])) else {
                 throw IPhoneUseError("device_locked", "Unlock the iPhone before recording")
             }
         }
@@ -98,7 +98,6 @@ final class RunnerMediaConnection: RunnerRecordingConnection {
             throw IPhoneUseError("native_recording_unavailable", "No owned receiver")
         }
         self.receiver = receiver
-        try awaitClockRate(receiver)
         let current = try readPreviewDisplay()
         guard current.geometry == display.geometry else {
             throw IPhoneUseError("display_changed", "Display geometry changed while preparing video")
@@ -114,7 +113,7 @@ final class RunnerMediaConnection: RunnerRecordingConnection {
 
     func verifyDisplay() throws {
         try cancellation.check()
-        guard try cli.read(["device", "info", "lockState"])["passcodeRequired"] as? Bool == false else {
+        guard try NativeCaptureChecks.isUnlocked(cli.read(["device", "info", "lockState"])) else {
             throw IPhoneUseError("device_locked", "Device locked during recording")
         }
         let current = try cli.display()
@@ -195,13 +194,4 @@ final class RunnerMediaConnection: RunnerRecordingConnection {
         cleanup = result
         return result
     }
-    private func awaitClockRate(_ receiver: NativeRTPReceiver) throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 3
-        while receiver.recordingConfiguration()["RTPClockRate"] == nil,
-            ProcessInfo.processInfo.systemUptime < deadline {
-            try cancellation.check()
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-    }
-
 }

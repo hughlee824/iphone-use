@@ -190,6 +190,13 @@ struct Host: ParsableCommand {
     mutating func run() throws { try runHost(directory: URL(fileURLWithPath: directory, isDirectory: true)) }
 }
 
+struct SessionCacheGuardCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "_session-cache-guard", shouldDisplay: false)
+    @Option var ownerSession: String
+    @Option var cacheInode: UInt64
+    mutating func run() throws { try guardSessionCache(session: ownerSession, cacheInode: cacheInode) }
+}
+
 struct AuthorizationMonitor: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "_authorization-monitor", shouldDisplay: false)

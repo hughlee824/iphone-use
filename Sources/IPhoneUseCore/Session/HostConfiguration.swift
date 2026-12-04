@@ -10,6 +10,9 @@ struct HostConfiguration: Codable {
     var modeSource: String?
     var startupPreviewPort: Int?
     var startupPreviewOptional: Bool?
+    var prewarmPreview: Bool?
+    var startupHandoff: Bool?
+    var notifyWhenReady: Bool?
 
     var modeSelection: ModeSelection {
         ModeSelection(

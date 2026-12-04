@@ -3,6 +3,64 @@ import IPhoneUseRunnerSupport
 @testable import IPhoneUseCore
 
 extension NativeCaptureTests {
+    func testFullStatusUsesOneOwnerScopedMediaReply() throws {
+        let owner = UUID().uuidString
+        let client = try PreviewCaptureClient(device: UUID().uuidString, recordingOwner: owner)
+        defer { try? FileManager.default.removeItem(at: client.directory) }
+        let backend = AppleDeviceBackend(
+            config: HostConfiguration(session: "s" + String(repeating: "b", count: 32),
+                                      device: client.device, xctestrun: "fixture", idleTimeoutSeconds: 180),
+            paths: SessionPaths(directory: client.directory), axpReader: nil)
+        backend.independentMedia = client
+        let absent = try backend.status()
+        XCTAssertEqual((absent["preview"] as? [String: String])?["state"], "unavailable")
+        XCTAssertEqual((absent["recording"] as? [String: String])?["state"], "idle")
+
+        let server = try JSONServer(path: client.directory.appendingPathComponent("ipc.sock").path)
+        defer { server.stopAccepting() }
+        let ready = expectation(description: "capture client connected to test listener")
+        server.onRequest = { request, reply in
+            XCTAssertEqual(request["owner"] as? String, owner)
+            XCTAssertEqual(request["op"] as? String, "status")
+            let id = request["id"] as? String ?? ""
+            reply(["ok": true, "id": id, "result": [
+                "recording": ["recordingID": id], "preview": ["generation": id]
+            ]], {})
+        }
+        server.start { ready.fulfill() }
+        wait(for: [ready], timeout: 3)
+        let status = try backend.status()
+        let generation = try XCTUnwrap((status["preview"] as? [String: String])?["generation"])
+        XCTAssertNotNil(UUID(uuidString: generation))
+        XCTAssertEqual((status["recording"] as? [String: String])?["recordingID"], generation)
+    }
+
+    func testActionRecoveryMatchesFullStatusAcrossControlStates() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let backend = AppleDeviceBackend(
+            config: HostConfiguration(session: "s" + String(repeating: "b", count: 32),
+                                      device: "fixture", xctestrun: "fixture", idleTimeoutSeconds: 180),
+            paths: SessionPaths(directory: path), axpReader: nil)
+        func compare() throws {
+            let narrow = try backend.recoveryStatus()
+            let fields = Set(["controlAvailable", "controlErrorCode", "controlError", "recovery",
+                              "sessionClosing", "hidState"])
+            XCTAssertEqual(Set(narrow.keys), fields)
+            let full = try backend.status().filter { fields.contains($0.key) }
+            XCTAssertEqual(try jsonData(narrow), try jsonData(full))
+        }
+        try compare()
+        let hid = NativeHIDAdapter(transport: ScriptedTransport(), cancellation: backend.cancellation)
+        try hid.prepare()
+        backend.hid = hid
+        try compare()
+        backend.cancelCurrent()
+        try compare()
+        backend.stopped = true
+        XCTAssertThrowsError(try backend.recoveryStatus())
+        XCTAssertThrowsError(try backend.status())
+    }
+
     func testInputRejectsChangedDisplayUUIDEvenWhenPixelsAndNumericIDMatch() throws {
         let png = try screenPNG(width: 12, height: 18)
         let display = try NativeDisplay(display())

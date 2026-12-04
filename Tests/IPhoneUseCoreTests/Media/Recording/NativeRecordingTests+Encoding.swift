@@ -7,13 +7,14 @@ import Darwin
 extension NativeRecordingTests {
     func testGenericHEVCFixtureAndPortableRecording() throws {
         let dir = try root(), units = try fixture(dir)
-        let writer = fixtureWriter(url: dir.appendingPathComponent("with-snapshots.mp4"), timescale: 24000)
+        let writer = NativeVideoWriter(url: dir.appendingPathComponent("with-snapshots.mp4"), timescale: 24000)
         let decoder = FixtureHEVCDecoder()
         for unit in units {
             let pixels = try XCTUnwrap(decoder.decode(unit))
             XCTAssertEqual(CVPixelBufferGetWidth(pixels), 64)
             XCTAssertEqual(CVPixelBufferGetHeight(pixels), 96)
-            try writer.append(unit)
+            let seconds = Double(unit.timestamp) / 24000
+            try writer.appendDecoded(pixels, seconds: seconds, receivedAt: seconds)
         }
         try writer.finish()
         let result = try NativeRecordingValidation.inspect(dir.appendingPathComponent("with-snapshots.mp4"))
@@ -25,13 +26,8 @@ extension NativeRecordingTests {
     func testWithheldPresentationKeepsTimelineAndRejectsDuplicateDecodedTimestamp() throws {
         let dir = try root(), units = try fixture(dir), decoder = FixtureHEVCDecoder()
         let url = dir.appendingPathComponent("withheld.mp4")
-        let writer = NativeVideoWriter(
-            url: url, timescale: 24000,
-            decode: { unit in
-                let pixels = try decoder.decode(unit)
-                return unit.timestamp == 24000 ? nil : pixels
-            })
-        for unit in units { try writer.append(unit) }
+        let writer = NativeVideoWriter(url: url, timescale: 24000)
+        try writeFixture(units, to: writer, skipping: 24000)
         try writer.finish()
         let facts = try NativeRecordingValidation.inspect(url)
         XCTAssertEqual(facts["decodedFrames"] as? Int, 19)
@@ -51,10 +47,11 @@ extension NativeRecordingTests {
         }
         XCTAssertEqual(times.count, 19); XCTAssertFalse(times.contains { abs($0 - 1) < 0.001 })
         XCTAssertTrue(times.contains { abs($0 - 1.1) < 0.001 })
-        let withheld = NativeVideoWriter(
-            url: dir.appendingPathComponent("not-created.mp4"), timescale: 24000, decode: { _ in nil })
-        try withheld.append(units[0])
-        XCTAssertThrowsError(try withheld.append(units[0]))
+        let withheld = NativeVideoWriter(url: dir.appendingPathComponent("duplicate.mp4"), timescale: 24000)
+        defer { withheld.cancel() }
+        let pixels = try XCTUnwrap(decoder.decode(units[0]))
+        try withheld.appendDecoded(pixels, seconds: 0, receivedAt: 0)
+        XCTAssertThrowsError(try withheld.appendDecoded(pixels, seconds: 0, receivedAt: 0))
     }
 
     func testCapabilityAndDurationFailClosed() throws {
@@ -67,17 +64,16 @@ extension NativeRecordingTests {
         source.configuration["TilesPerFrame"] = 2
         XCTAssertFalse(NativeStreamRecording.supports(source.configuration))
     }
-    func testFinalHoldPreservesRTPGapsWrapAndAllOriginalSamples() throws {
+    func testFinalHoldPreservesGapsAndAllOriginalSamples() throws {
         let dir = try root(), units = try fixture(dir), url = dir.appendingPathComponent("held.mp4")
-        let writer = fixtureWriter(url: url, timescale: 24000, orientation: .right)
+        let writer = NativeVideoWriter(url: url, timescale: 24000, orientation: .right)
+        let decoder = FixtureHEVCDecoder()
         var expected: [Double] = []
         for (index, unit) in units.enumerated() {
             let ticks = unit.timestamp + (index >= 10 ? 120000 : 0)
             expected.append(Double(ticks) / 24000)
-            try writer.append(
-                NativeVideoAccessUnit(
-                    timestamp: (UInt32.max - 12000) &+ ticks,
-                    nals: unit.nals, keyframe: unit.keyframe, firstPacketAt: 101 + Double(ticks) / 24000))
+            let seconds = Double(ticks) / 24000
+            try writer.appendDecoded(try XCTUnwrap(decoder.decode(unit)), seconds: seconds, receivedAt: 101 + seconds)
         }
         XCTAssertEqual(writer.mediaSpanSeconds, 6.9, accuracy: 0.0001)
         XCTAssertEqual(writer.firstFrameReceivedAt, 101)
@@ -114,7 +110,8 @@ extension NativeRecordingTests {
         let dir = try root(), units = try fixture(dir)
         for automatic in [false, true] {
             let source = RecordingSource(), clock = RecordingTestClock()
-            let recorder = fixtureRecorder(
+            source.receiveTime = clock.now
+            let recorder = NativeStreamRecording(
                 root: dir.appendingPathComponent("normal-\(automatic)"), now: clock.now)
             defer { _ = recorder.close() }
             // Manual stop must precede the deadline; at exactly 6 seconds the
@@ -136,12 +133,12 @@ extension NativeRecordingTests {
             XCTAssertEqual((try XCTUnwrap(result["firstFrameDelaySeconds"] as? Double)), 1, accuracy: 0.0001)
             XCTAssertEqual(
                 (try XCTUnwrap(result["frameReceiveSpanSeconds"] as? Double)), 1.9, accuracy: 0.0001)
-            XCTAssertEqual((try XCTUnwrap(result["mediaSpanSeconds"] as? Double)), 1.9, accuracy: 0.0001)
+            XCTAssertEqual((try XCTUnwrap(result["mediaSpanSeconds"] as? Double)), 2.9, accuracy: 0.0001)
             XCTAssertEqual(
                 (try XCTUnwrap(result["lastFrameDurationSeconds"] as? Double)), 3.1, accuracy: 0.0001)
             XCTAssertEqual(result["tailTimingSource"] as? String, "host_monotonic_receive")
             let video = try XCTUnwrap(result["video"] as? [String: Any])
-            XCTAssertEqual((try XCTUnwrap(video["durationSeconds"] as? Double)), 5, accuracy: 0.001)
+            XCTAssertEqual((try XCTUnwrap(video["durationSeconds"] as? Double)), 6, accuracy: 0.001)
             XCTAssertEqual(video["decodedFrames"] as? Int, 20)
             XCTAssertFalse(source.attached)
         }
@@ -151,7 +148,8 @@ extension NativeRecordingTests {
         let dir = try root(), units = try fixture(dir)
         for cause in ["media_lost", "packet_loss", "queue_overflow", "display_changed", "session_closed"] {
             let source = RecordingSource(), clock = RecordingTestClock()
-            let recorder = fixtureRecorder(root: dir.appendingPathComponent(cause), now: clock.now)
+            source.receiveTime = clock.now
+            let recorder = NativeStreamRecording(root: dir.appendingPathComponent(cause), now: clock.now)
             defer { _ = recorder.close() }
             let start = try recorder.start(duration: 30, receiver: source, mediaID: "owned", rotation: "rot0")
             packets(units, to: source, omitMarkerAt: cause == "packet_loss" ? units[1].timestamp : nil) {
@@ -166,9 +164,13 @@ extension NativeRecordingTests {
             XCTAssertEqual(result["tailTimingSource"] as? String, "nominal_frame_duration")
             XCTAssertEqual(
                 (try XCTUnwrap(result["lastFrameDurationSeconds"] as? Double)), 1.0 / 60, accuracy: 0.0001)
-            XCTAssertEqual(
-                (try XCTUnwrap((result["video"] as? [String: Any])?["durationSeconds"] as? Double)), 1.916666,
-                accuracy: 0.001)
+            let video = try XCTUnwrap(result["video"] as? [String: Any])
+            let duration = try XCTUnwrap(video["durationSeconds"] as? Double)
+            if cause == "packet_loss" {
+                XCTAssertLessThanOrEqual(duration, 2.918)
+            } else {
+                XCTAssertEqual(duration, 2.916666, accuracy: 0.002)
+            }
             if ["media_lost", "packet_loss", "queue_overflow"].contains(cause) {
                 XCTAssertEqual(result["state"] as? String, "failed")
                 XCTAssertEqual(result["fileValidated"] as? Bool, false)

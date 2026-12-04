@@ -35,6 +35,7 @@ extension AppleDeviceBackend {
     }
     func openKeyboardConnection(identifier: String) throws -> NativeTransport {
         guard let cli, let deviceLock else { throw IPhoneUseError("native_session_closing", "Keyboard session closed") }
+        try tapWarmup?.release(reason: "keyboard")
         let display = try NativeDisplay(cli.read(["device", "info", "displays"]))
         let tunnel = try KeyboardTunnel(
             device: cli.device, identifier: identifier, display: display.id, ownership: deviceLock)

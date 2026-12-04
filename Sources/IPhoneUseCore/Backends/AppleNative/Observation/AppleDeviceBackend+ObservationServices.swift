@@ -3,20 +3,42 @@ import Foundation
 extension AppleDeviceBackend {
     func prepareObservations(hardware: [String: Any]) {
         guard let cli else { return }
-        // Optional AX preparation failure never prevents screenshot-only use.
-        try? axpReader?.prepare(device: cli.device, cancelled: { self.cancellation.isCancelled })
-        if NativeScreenshotReader.supports(hardware) {
-            let screen = NativeScreenshotReader(device: cli.device)
-            do {
-                try screen.worker.prewarm(cancelled: { self.cancellation.isCancelled })
-                cli.nativeScreenshot = screen
-            } catch { _ = screen.worker.close() }
+        let prepareAX: () throws -> Void = {
+            try self.axpReader?.prepare(device: cli.device, cancelled: { self.cancellation.isCancelled })
         }
+        guard NativeScreenshotReader.supports(hardware) else {
+            try? prepareAX()
+            return
+        }
+        let screen = NativeScreenshotReader(device: cli.device)
+        if prewarmScreenshot(screen.worker, alongside: prepareAX) { cli.nativeScreenshot = screen }
+    }
+
+    // One writer on the screenshot queue, read only after the dispatch join.
+    private final class ScreenshotPreparation {
+        var ready = false
+    }
+
+    func prewarmScreenshot(_ worker: NativeObservationWorker, alongside prepareAX: () throws -> Void = {}) -> Bool {
+        let result = ScreenshotPreparation()
+        let warm = DispatchWorkItem { [cancellation] in
+            result.ready = (try? worker.prewarm(cancelled: { cancellation.isCancelled })) != nil
+        }
+        DispatchQueue.global(qos: .userInitiated).async(execute: warm)
+        // AX Automation already finished. Keep AX reader ownership and publication on the host queue.
+        try? prepareAX()
+        warm.wait()
+        guard result.ready, !cancellation.isCancelled else {
+            // Even a failed prewarm can have owned a tunnel, DTX connection or USB session.
+            failedScreenshotPrewarm = worker.close()
+            return false
+        }
+        return true
     }
     func closeObservations() -> [String: Any] {
         tapFrames.drain()
         let accessibility = axpReader?.close() ?? [:]
-        let screen = cli?.nativeScreenshot?.worker.close() ?? [:]
+        let screen = cli?.nativeScreenshot?.worker.close() ?? failedScreenshotPrewarm ?? [:]
         return ["ax": accessibility, "screenshot": screen, "released": released(accessibility) && released(screen)]
     }
     private func released(_ facts: [String: Any]) -> Bool {

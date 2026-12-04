@@ -114,6 +114,7 @@ extension NativePreviewResolutionTests {
         let stream = NativeVideoSnapshot(decode: { $0.timestamp == 2 ? reduced : full }, resetDecoder: {})
         defer { stream.close() }
         var recorded: [UInt32] = []
+        var frames: [NativeVideoSnapshot.Frame] = []
         stream.setRecordingHandler { recorded.append($0.timestamp) }
         let start = ProcessInfo.processInfo.systemUptime
         for sequence: UInt8 in [1, 2, 3] {
@@ -127,7 +128,9 @@ extension NativePreviewResolutionTests {
                     stream.status()["pendingBytes"] as? Int == 0
                 }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 2), .completed)
-            XCTAssertEqual(stream.previewFrame(includeReducedResolution: true)?.timestamp, UInt32(sequence))
+            let frame = try XCTUnwrap(stream.previewFrame(includeReducedResolution: true))
+            XCTAssertEqual(frame.timestamp, UInt32(sequence))
+            frames.append(frame)
             if sequence == 2 {
                 XCTAssertNil(stream.previewFrame(), "Recording preparation still requires full resolution")
                 XCTAssertNil(try stream.frame(after: start, timeout: 0, cancellation: NativeCancellation()))
@@ -136,6 +139,10 @@ extension NativePreviewResolutionTests {
             }
         }
         XCTAssertEqual(recorded, [1, 3])
+        XCTAssertNil(frames[0].lastReducedCompletedAt)
+        XCTAssertEqual(frames[2].lastReducedCompletedAt, frames[1].completedAt)
+        XCTAssertNotEqual(frames[2].observationGeometryEpoch, frames[0].observationGeometryEpoch,
+                          "A full-size frame after a brief downgrade cannot validate a pre-downgrade selection")
         XCTAssertEqual(stream.status()["decodedFrames"] as? Int, 2)
         XCTAssertEqual(stream.status()["previewDecodedFrames"] as? Int, 3)
         XCTAssertEqual(stream.status()["reducedResolutionFrames"] as? Int, 1)

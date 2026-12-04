@@ -6,10 +6,12 @@ protocol SessionBackend: AnyObject {
     func setEventDeliveryQueue(_ queue: DispatchQueue)
     func start() throws -> [String: Any]
     func status() throws -> [String: Any]
+    func recoveryStatus() throws -> [String: Any]
     func apps() throws -> AppCatalog
     func open(bundle: String) throws -> [String: Any]
     func appLifecycle(bundle: String, relaunch: Bool) throws -> [String: Any]
     func observe() throws -> CapturedObservation
+    func observeStandalone() throws -> CapturedObservation
     func observeText(_ options: NativeTextObservationOptions) throws -> CapturedObservation
     func observeAfterTextEdit(_ options: NativeTextObservationOptions?) throws -> CapturedObservation
     func observeAfterAction(
@@ -32,6 +34,10 @@ protocol SessionBackend: AnyObject {
 }
 
 extension SessionBackend {
+    func observeStandalone() throws -> CapturedObservation { try observe() }
+
+    func recoveryStatus() throws -> [String: Any] { try status() }
+
     func observeAfterTextEdit(_ options: NativeTextObservationOptions?) throws -> CapturedObservation {
         try options.map { try observeText($0) } ?? observe()
     }

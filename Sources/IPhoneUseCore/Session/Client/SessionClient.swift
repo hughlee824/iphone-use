@@ -64,18 +64,18 @@ public enum SessionClient {
 
     public static func connectNative(
         device: String, idleTimeout: IdleTimeout, endpointInventory: String? = nil,
-        modeSource: String = "explicit_standard"
+        modeSource: String = "explicit_standard", prewarmPreview: Bool = false
     ) throws -> [String: Any] {
         try connect(
             device: device, runnerPath: "", backend: "apple-native", idleTimeout: idleTimeout,
             endpointInventory: endpointInventory.map { URL(fileURLWithPath: $0).standardizedFileURL.path },
-            modeSource: modeSource)
+            modeSource: modeSource, prewarmPreview: prewarmPreview)
     }
 
     private static func connect(
         device: String, runnerPath: String, backend: String, idleTimeout: IdleTimeout,
         endpointInventory: String? = nil,
-        modeSource: String, previewPort: Int? = nil, previewOptional: Bool = false,
+        modeSource: String, previewPort: Int? = nil, previewOptional: Bool = false, prewarmPreview: Bool = false,
         onProgress: (([String: Any]) -> Void)? = nil
     ) throws -> [String: Any] {
         umask(0o077)
@@ -86,7 +86,8 @@ public enum SessionClient {
             session: session, device: device, xctestrun: runnerPath,
             idleTimeoutSeconds: idleTimeout.seconds, backend: backend,
             nativeEndpointInventory: endpointInventory,
-            modeSource: modeSource, startupPreviewPort: previewPort, startupPreviewOptional: previewOptional)
+            modeSource: modeSource, startupPreviewPort: previewPort, startupPreviewOptional: previewOptional,
+            prewarmPreview: prewarmPreview, startupHandoff: true, notifyWhenReady: backend == "apple-native")
         try JSONEncoder().encode(config).write(to: paths.config, options: .atomic)
         FileManager.default.createFile(atPath: paths.log.path, contents: nil)
         let log = try FileHandle(forWritingTo: paths.log)
@@ -94,10 +95,10 @@ public enum SessionClient {
         let host = Process()
         host.executableURL = Bundle.main.executableURL
         host.arguments = ["_host", "--directory", paths.directory.path]
-        host.standardInput = FileHandle.nullDevice
         host.standardOutput = log
         host.standardError = log
-        try host.run()
+        let notify = config.notifyWhenReady == true
+        let handoff = try SessionStartupHandoff.launch(host, notifyWhenReady: notify)
         onProgress?([
             "event": "connection_progress", "session": session, "phase": "starting",
             "requiresUserAction": false,
@@ -107,15 +108,25 @@ public enum SessionClient {
              now. Do not send the passcode to the agent.
             """
         ])
-        return try awaitHost(host, paths: paths, device: device, session: session, onProgress: onProgress)
+        do {
+            let result = try awaitHost(host, paths: paths, config: config,
+                                       readiness: notify ? handoff : nil, onProgress: onProgress)
+            try SessionStartupHandoff.confirm(handoff)
+            return result
+        } catch {
+            try? handoff.close()
+            throw SessionExit.startupFailure(error, host: host, paths: paths, config: config)
+        }
     }
 
     private static func awaitHost(
-        _ host: Process, paths: SessionPaths, device: String, session: String,
-        onProgress: (([String: Any]) -> Void)?
+        _ host: Process, paths: SessionPaths, config: HostConfiguration,
+        readiness: FileHandle?, onProgress: (([String: Any]) -> Void)?
     ) throws -> [String: Any] {
+        let session = config.session, device = config.device
         var previousProgress: Data?
         let deadline = ProcessInfo.processInfo.systemUptime + 150
+        let ready = readiness.map { SessionStartupHandoff.waitForReady($0, deadline: deadline) } ?? true
         while ProcessInfo.processInfo.systemUptime < deadline {
             if let onProgress,
                 let data = try? Data(
@@ -128,15 +139,16 @@ public enum SessionClient {
             }
             let errorURL = paths.directory.appendingPathComponent("startup-error.json")
             if let data = try? Data(contentsOf: errorURL), let error = try? jsonObject(data) {
-                host.waitUntilExit()
                 throw IPhoneUseError(
                     error["code"] as? String ?? "host_start_failed",
                     error["message"] as? String ?? "Host startup failed")
             }
-            guard host.isRunning else {
+            guard ready, host.isRunning else {
                 throw IPhoneUseError("host_start_failed", "Session host exited; see \(paths.log.path)")
             }
-            if let response = try? call(session: session, operation: "status", timeout: 4),
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { break }
+            if let response = try? call(session: session, operation: "status", timeout: min(4, remaining)),
                 response["ok"] as? Bool == true {
                 var response = response
                 response["directory"] = paths.directory.path
@@ -145,9 +157,9 @@ public enum SessionClient {
                 response["lifecycle"] = ["ownership": "created", "disconnectOnFinish": true]
                 return response
             }
-            Thread.sleep(forTimeInterval: 0.2)
+            Thread.sleep(forTimeInterval: max(0, min(0.2, deadline - ProcessInfo.processInfo.systemUptime)))
         }
-        host.terminate()
+        if host.isRunning { host.terminate() }
         throw IPhoneUseError(
             "connect_timeout", "Host did not become ready; cleanup requested. See \(paths.log.path)")
     }
@@ -156,7 +168,12 @@ public enum SessionClient {
         session: String, operation: String, fields: [String: Any] = [:], timeout: TimeInterval = 75
     )
         throws -> [String: Any] {
-        let paths = try SessionPaths(session: session)
+        try call(paths: SessionPaths(session: session), session: session, operation: operation,
+                 fields: fields, timeout: timeout)
+    }
+
+    static func call(paths: SessionPaths, session: String, operation: String, fields: [String: Any],
+                     timeout: TimeInterval) throws -> [String: Any] {
         let id = UUID().uuidString
         var request = fields
         request["id"] = id
@@ -175,10 +192,18 @@ public enum SessionClient {
             return response
         } catch {
             let uncertain = (error as? TransportError)?.possiblySent ?? false
+            if operation == "disconnect", uncertain,
+                let recovered = SessionExit.disconnect(paths: paths, session: session, requestID: id) {
+                return recovered
+            }
             var response: [String: Any] = [
                 "id": id, "session": session, "ok": false,
                 "error": ["code": "session_unavailable", "message": String(describing: error)]
             ]
+            if operation == "disconnect" && uncertain {
+                response["cleanupConfirmed"] = false
+                response["outcome"] = "unknown"
+            }
             if [
                 "open", "terminate", "relaunch", "text-finish", "text-prepare", "text-prepare-scoped",
                 "text-prepare-rsd",

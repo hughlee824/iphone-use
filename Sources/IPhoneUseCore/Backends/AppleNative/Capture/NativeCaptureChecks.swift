@@ -1,8 +1,14 @@
 import Foundation
 
-// Legacy media admission checks. Standard screenshot capture uses associated
+// Input and media admission checks. Standard screenshot capture uses associated
 // display geometry instead; it does not gate observation on lock or backlight.
 enum NativeCaptureChecks {
+    // JSONSerialization can bridge numeric zero to Bool. Only a boolean false proves unlock.
+    static func isUnlocked(_ reply: [String: Any]) -> Bool {
+        guard let lock = reply["passcodeRequired"] as? NSNumber else { return false }
+        return CFGetTypeID(lock) == CFBooleanGetTypeID() && !lock.boolValue
+    }
+
     static func requireHealthyMedia(_ health: [String: Any]) throws {
         let connection = health["displayConnection"] as? [String: Any]
         if connection?["errorCode"] as? String == "native_connection_lost" {
@@ -196,10 +202,9 @@ enum NativeCaptureChecks {
         // both children before returning, including when either read fails.
         group.wait()
         // A timed-out sibling must not hide confirmed lock/backlight evidence.
-        if case .success(let lock) = results.replies["lock"]! {
-            guard lock["passcodeRequired"] as? Bool == false else {
-                throw IPhoneUseError("device_locked", "Unlock the iPhone before observing")
-            }
+        let lock = results.replies["lock"]!
+        if case .success(let reply) = lock, !isUnlocked(reply) {
+            throw IPhoneUseError("device_locked", "Unlock the iPhone before observing")
         }
         if requireBacklight, case .success(let facts) = results.replies["display"]! {
             guard try NativeDisplay(facts).backlightOn else {
@@ -207,10 +212,7 @@ enum NativeCaptureChecks {
                     "capture_unavailable", "The display backlight is off; wake the iPhone before observing")
             }
         }
-        let lock = try results.replies["lock"]!.get()
-        guard lock["passcodeRequired"] as? Bool == false else {
-            throw IPhoneUseError("device_locked", "Unlock the iPhone before observing")
-        }
+        _ = try lock.get()
         let display = try NativeDisplay(results.replies["display"]!.get())
         guard !requireBacklight || display.backlightOn else {
             throw IPhoneUseError(

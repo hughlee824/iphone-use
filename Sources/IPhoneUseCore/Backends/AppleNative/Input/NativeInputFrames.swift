@@ -1,0 +1,142 @@
+import Foundation
+import IPhoneUseRunnerSupport
+
+// One input request keeps the source of the observation that authorized its target.
+// A failed preview check must not switch to Apple PNG and continue the same input.
+final class NativeInputFrames {
+    struct Preview {
+        let read: (Double) throws -> CapturedObservation
+        let verify: (CapturedObservation, Double) throws -> Void
+        var checkDisplay: (NativeCaptureBudget) throws -> Void = { _ in }
+    }
+
+    private let preview: Preview?
+    private var last: (frame: CapturedObservation, budget: NativeCaptureBudget)?
+
+    init(source: String?, prepare: () -> Preview?) throws {
+        switch source {
+        case "preview_decoded_frame":
+            guard let prepared = prepare() else { throw Self.stale }
+            preview = prepared
+        case "instruments_screenshot", "coredevice_screenshot": preview = nil
+        default: throw Self.stale
+        }
+    }
+
+    static var stale: ActionFailure {
+        ActionFailure(code: "stale_observation",
+                      description: "The original capture source is unavailable; observe again",
+                      possiblyExecuted: false, requiresObservation: true)
+    }
+
+    func capture(budget: NativeCaptureBudget, native: () throws -> CapturedObservation) throws -> CapturedObservation {
+        guard let preview else { return try native() }
+        last = nil
+        try budget.beginValidation(source: "preview_frame_request")
+        let frame: CapturedObservation
+        do {
+            try preview.checkDisplay(budget)
+            frame = try preview.read(budget.deadline)
+        } catch {
+            try budget.check()
+            throw unavailable(error)
+        }
+        try budget.check()
+        last = (frame, budget)
+        return frame
+    }
+
+    func verify(budget: NativeCaptureBudget) throws {
+        guard let preview else { return }
+        guard let last else { throw Self.stale }
+        try budget.check()
+        do {
+            try preview.checkDisplay(budget)
+            try preview.verify(last.frame, budget.deadline)
+        } catch {
+            try budget.check()
+            throw unavailable(error)
+        }
+        try budget.check()
+    }
+
+    func checkLifetime(budget: NativeCaptureBudget) throws {
+        guard preview != nil else { return }
+        try budget.check()
+        guard let metadata = last?.frame.metadata, let first = metadata["captureStartedUptime"] as? Double,
+            let completed = metadata["previewFrameCompletedUptime"] as? Double,
+            PreviewGuardProof.fresh(first: first, completed: completed, now: ProcessInfo.processInfo.systemUptime)
+        else { throw Self.stale }
+    }
+
+    // A rejected frame can itself become the next observation. Never publish stale ownership on this path either.
+    func checkedRejection(_ failure: ActionFailure) -> ActionFailure {
+        guard preview != nil, let rejected = failure.rejectedCapture else { return failure }
+        if let last, let id = last.frame.metadata["captureID"] as? String,
+            rejected.metadata["captureID"] as? String == id,
+            (try? verify(budget: last.budget)) != nil { return failure }
+        return ActionFailure(code: failure.code, description: failure.description,
+                             possiblyExecuted: failure.possiblyExecuted, requiresObservation: true,
+                             result: failure.result)
+    }
+
+    private func unavailable(_ error: Error) -> Error {
+        if let failure = error as? ActionFailure { return failure }
+        if let failure = error as? IPhoneUseError, failure.code == "native_cancelled" { return failure }
+        return ActionFailure(code: "stale_observation",
+                             description: "Preview input frame could not be verified: \(error)",
+                             possiblyExecuted: false, requiresObservation: true)
+    }
+
+    static func prepare(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any]) throws -> Self {
+        try Self(source: source["captureSource"] as? String) {
+            guard let cli = backend.cli, let prepared = backend.tapWarmup?.frameForTap(),
+                source["previewGeneration"] as? String == prepared.state.generation else { return nil }
+            let identity = (cli.device, backend.generation)
+            func current() throws {
+                try backend.cancellation.check()
+                guard backend.cli?.device == identity.0, backend.generation == identity.1,
+                    backend.tapWarmup?.frameForTap()?.state === prepared.state else { throw Self.stale }
+            }
+            let worker = cli.nativeScreenshot?.worker
+            let generation = worker?.inputStateGeneration
+            var state = NativeInputState()
+            return Preview(read: { deadline in
+                try current()
+                return try prepared.guardFrame(context: context, source: source, identity: identity, deadline: deadline)
+            }, verify: { frame, deadline in
+                try current()
+                try prepared.verifyGuardFrame(frame, deadline: deadline)
+                try current()
+            }, checkDisplay: { budget in
+                try current()
+                try budget.check()
+                let live: NativeDisplay
+                if let worker, let generation {
+                    guard worker.device == identity.0, cli.nativeScreenshot?.worker === worker else { throw Self.stale }
+                    let result = try worker.readInputState(generation: generation) {
+                        backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= budget.deadline
+                    }
+                    live = try state.validate(result)
+                } else {
+                    (live, _) = try NativeCaptureChecks.read { try cli.read($0, budget: budget) }
+                }
+                try current()
+                try budget.check()
+                guard Self.displayMatches(live, context: context, source: source) else { throw Self.stale }
+            })
+        }
+    }
+
+    static func displayMatches(_ live: NativeDisplay, context: ScreenContext, source: [String: Any]) -> Bool {
+        // Ask CoreDevice which touch display is active independently of the video stream.
+        live.context.matches(context) && live.id == source["displayID"] as? UInt64
+            && live.uniqueID == source["displayUniqueID"] as? String
+            && live.rotation == source["displayRotation"] as? String
+            && live.nativeRotation == source["nativeRotation"] as? String
+            && live.scale == source["pointScale"] as? Double
+            && live.pixelWidth == (source["screenshotWidth"] as? Int).map(Double.init)
+            && live.pixelHeight == (source["screenshotHeight"] as? Int).map(Double.init)
+    }
+
+}

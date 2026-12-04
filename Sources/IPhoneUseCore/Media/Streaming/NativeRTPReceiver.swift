@@ -31,7 +31,6 @@ final class NativeRTPReceiver: NativeMediaReceiver {
     private var reportInterval: TimeInterval?
     let now: () -> TimeInterval
     var failed: String?
-    var videoHandler: ((Data) -> Void)?
     private var videoConfiguration: [String: Any] = [:]
     var videoClock = NativeRTPClock()
     let snapshots: NativeVideoSnapshot?
@@ -134,8 +133,6 @@ final class NativeRTPReceiver: NativeMediaReceiver {
             heartbeat.resume()
         }
     }
-    // The handler must only enqueue bounded work; it runs on the RTP/RTCP queue.
-    func setVideoHandler(_ handler: ((Data) -> Void)?) { queue.sync { videoHandler = handler } }
     func snapshot(
         after requestedAt: Double, timeout: Double = 0.15, includeReducedResolution: Bool = false,
         cancellation: NativeCancellation
@@ -204,7 +201,6 @@ final class NativeRTPReceiver: NativeMediaReceiver {
     }
     func close() {
         let finish = {
-            self.videoHandler = nil
             self.timer?.cancel()
             self.timer = nil
             self.reader?.cancel()

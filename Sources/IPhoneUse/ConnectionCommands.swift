@@ -84,6 +84,8 @@ struct Connect: ParsableCommand {
              Requires --progress; never opens a browser automatically.
             """
     ) var preview = false
+    @Flag(inversion: .prefixedNo, help: "Prewarm standard tap/swipe preview (default for Codex).")
+    var prewarmPreview: Bool?
     @Option(help: "Port for --preview; otherwise use the saved preview port (default 8765).") var port: Int?
 
     mutating func run() throws {
@@ -108,7 +110,8 @@ struct Connect: ParsableCommand {
             if selection.mode == .standard {
                 return try SessionClient.connectNative(
                     device: device, idleTimeout: timeout, endpointInventory: nativeEndpointInventory,
-                    modeSource: selection.source)
+                    modeSource: selection.source, prewarmPreview: prewarmPreview
+                        ?? (ProcessInfo.processInfo.environment["IPHONE_USE_CODEX_INTERACTIVE"] == "1"))
             }
             if let xctestrun {
                 return try SessionClient.connect(

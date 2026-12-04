@@ -3,15 +3,14 @@ import CoreVideo
 
 protocol NativeRecordingSource: AnyObject {
     func recordingConfiguration() -> [String: Any]
-    func setVideoHandler(_ handler: ((Data) -> Void)?)
+    var snapshots: NativeVideoSnapshot? { get }
     func requestKeyframe()
     func health() -> [String: Any]
 }
 
 extension NativeRTPReceiver: NativeRecordingSource {}
 
-// An optional bounded branch of our existing media receiver. The network queue
-// only enqueues packets; file I/O/HEVC assembly/finalization happen here.
+// The decoder only enqueues frames. Encoding and file I/O run on the recording queue.
 final class NativeStreamRecording {
     final class Job {
         let id = UUID().uuidString
@@ -20,34 +19,30 @@ final class NativeStreamRecording {
         var startedAt = Date().timeIntervalSince1970
         var started: Double
         var mediaID: String
-        let configuration: [String: Any]
         let rotation: String
         weak var receiver: NativeRecordingSource?
-        var parser = NativeHEVCDepacketizer()
         let writer: NativeVideoWriter
-        weak var snapshots: NativeVideoSnapshot?
-        var usesSharedFrames = false
-        var snapshotBaseline: [String: Any] = [:]
+        var snapshots: NativeVideoSnapshot?
+        var baseline = NativeVideoSnapshot.RecordingCounters()
+        var accumulated = NativeVideoSnapshot.RecordingCounters()
         var decodedSeedAge: Double?
         var sharedTimestamp: UInt32?
         var sharedTicks: Int64 = 0
         var result: [String: Any]?
-        var packets = 0
         var lastPLI = 0.0
         var firstFrameAt: Double?
-        var startupDroppedUnits = 0
         var failure: Error?
         var sourceGeneration = 0
         var refreshStarted: Double?
         var sourceRefreshes: [[String: Any]] = []
         init(
             root: URL, duration: Double, receiver: NativeRecordingSource, mediaID: String,
-            orientation: NativeVideoOrientation, configuration: [String: Any], clock: Int32, started: Double,
+            orientation: NativeVideoOrientation, clock: Int32, started: Double,
             makeWriter: (URL, Int32, NativeVideoOrientation) -> NativeVideoWriter
         ) {
             self.duration = duration; self.receiver = receiver; self.mediaID = mediaID
             self.started = started
-            self.configuration = configuration; self.rotation = orientation.rawValue
+            self.rotation = orientation.rawValue
             directory = root.appendingPathComponent(id)
             writer = makeWriter(directory.appendingPathComponent("screen.mp4"), clock, orientation)
         }
@@ -84,8 +79,7 @@ final class NativeStreamRecording {
     }
 
     func start(
-        duration: Double, receiver: NativeRecordingSource, mediaID: String, rotation: String,
-        snapshots: NativeVideoSnapshot? = nil
+        duration: Double, receiver: NativeRecordingSource, mediaID: String, rotation: String
     ) throws -> [String: Any] {
         try queue.sync {
             guard !closed else { throw IPhoneUseError("recording_closed", "Recording owner closed") }
@@ -98,44 +92,42 @@ final class NativeStreamRecording {
                     "native_recording_orientation_unsupported", "Unverified video orientation")
             }
             let config = receiver.recordingConfiguration()
-            guard Self.supports(config), let clock = config["RTPClockRate"] as? Int32 else {
+            guard Self.supports(config), let clock = config["RTPClockRate"] as? Int32,
+                let snapshots = receiver.snapshots else {
                 throw IPhoneUseError(
                     "native_recording_format_unavailable",
-                    "Need the observed single-layer HEVC payload and a clock confirmed by sender reports")
+                    "Need a shared HEVC decoder and a clock confirmed by sender reports")
             }
             let job = Job(
                 root: root, duration: duration, receiver: receiver, mediaID: mediaID,
                 orientation: orientation,
-                configuration: config, clock: clock, started: now(), makeWriter: makeWriter)
-            try SessionPaths.secureDirectory(root); try SessionPaths.secureDirectory(job.directory)
-            if let seed = snapshots?.previewFrame() {
-                do { try job.writer.prepare(seed.pixels) } catch { job.writer.cancel(); throw error }
-                // Preparation is not recording time. Subscribe atomically to the
-                // latest frame only after the encoder is ready, preserving every
-                // subsequently admitted frame and the existing backlog limit.
-                job.started = now(); job.startedAt = Date().timeIntervalSince1970
-            }
+                clock: clock, started: now(), makeWriter: makeWriter)
+            try prepareWriter(job, snapshots: snapshots)
             jobs[job.id] = job; current = job
             pendingLock.lock(); overflow = false; pendingLock.unlock()
-            job.snapshots = snapshots; job.snapshotBaseline = snapshots?.status() ?? [:]
-            job.usesSharedFrames = snapshots != nil
-            if let snapshots {
-                snapshots.setRecordingHandler { [weak self, weak job] frame in
-                    guard let self, let job else { return }
-                    self.enqueue(frame, job: job)
-                }
-            } else {
-                receiver.setVideoHandler { [weak self, weak job] data in
-                    guard let self, let job else { return }
-                    self.enqueue(data, job: job)
-                }
-            }
-            if snapshots == nil { receiver.requestKeyframe() }; job.lastPLI = job.started
+            subscribe(job, to: snapshots, notBefore: job.started - Self.maximumSeedAge)
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + 0.1, repeating: 0.1)
             timer.setEventHandler { [weak self] in self?.tick() }
             self.timer = timer; timer.resume()
             return facts(job)
+        }
+    }
+
+    private func prepareWriter(_ job: Job, snapshots: NativeVideoSnapshot) throws {
+        do {
+            try SessionPaths.secureDirectory(root); try SessionPaths.secureDirectory(job.directory)
+            guard let seed = snapshots.previewFrame(), seed.firstPacketAt >= job.started - Self.maximumSeedAge
+            else { return }
+            try job.writer.prepare(seed.pixels)
+            // Preparation is not recording time. Subscribe only after the encoder is ready.
+            job.started = now(); job.startedAt = Date().timeIntervalSince1970
+        } catch {
+            job.writer.cancel()
+            if error is IPhoneUseError { throw error }
+            // Filesystem and AVFoundation failures here precede registration and subscription.
+            // They are local rejections, never an uncertain media request.
+            throw IPhoneUseError("recording_writer_failed", String(describing: error))
         }
     }
 

@@ -5,7 +5,9 @@
 - (instancetype)initWithGeneration:(NSString *)generation;
 - (BOOL)canStartScreenshotAt:(NSTimeInterval)uptime;
 @property(nonatomic, readonly) NSValue *focusPoint;
+@property(nonatomic, readonly) BOOL inputState;
 - (void)ready;
+- (void)readyWithInputStateAvailable:(BOOL)available;
 - (BOOL)next;
 - (BOOL)nextWithHealthCheck:(void (^)(void))check;
 - (void)publish:(NSDictionary *)value;

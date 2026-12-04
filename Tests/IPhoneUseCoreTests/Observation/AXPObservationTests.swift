@@ -152,6 +152,21 @@ final class AXPObservationTests: XCTestCase {
         let readiness = result.metadata["postActionStability"] as? [String: Any]
         XCTAssertEqual(readiness?["stable"] as? Bool, false)
         XCTAssertNil(readiness?["frameHash"])
+        let before = try XCTUnwrap(readiness?["beforeAX"] as? [String: Any])
+        XCTAssertEqual(before["stable"] as? Bool, true)
+        XCTAssertEqual(before["frameHash"] as? String, "old")
+        let change = try XCTUnwrap(readiness?["axFrameChange"] as? [String: Any])
+        XCTAssertEqual(change["changedPixels"] as? Int, 80 * 80)
+        XCTAssertEqual(change["totalPixels"] as? Int, 390 * 844)
+        let receipt = try XCTUnwrap(result.stabilityReceipt)
+        let receiptChange = try XCTUnwrap(receipt["axFrameChange"] as? [String: Any])
+        XCTAssertEqual(Set(receiptChange.keys), ["status", "changedBoundsPoints"])
+        XCTAssertEqual((receipt["beforeAX"] as? [String: Bool])?["stable"], true)
+        XCTAssertEqual(receipt["stable"] as? Bool, false)
+        let header = StandardCompactAX.lines(result, id: "o2")[0]
+        XCTAssertTrue(header.contains("stable_before_ax=true ax_frame_change=changed"))
+        XCTAssertTrue(header.contains("changed_bounds_pt=50,50,80,80"))
+        XCTAssertFalse(header.contains("changed_pixels="))
     }
 
     func testSharedCacheQueriesAXButStandardStillRejectsElementActions() throws {

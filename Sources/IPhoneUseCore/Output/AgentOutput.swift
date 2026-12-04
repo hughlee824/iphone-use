@@ -155,12 +155,22 @@ public enum AgentOutput {
     ) {
         let stability = observation?["stability"] as? [String: Any]
         summary["postActionStability"] = stability
-        if stability?["stable"] as? Bool == false {
+        if let stability, let hint = previewStabilityHint(stability) {
+            summary["nextStep"] = "inspect_attached_observation"
+            if summary["recoveryHint"] == nil { summary["recoveryHint"] = hint }
+        } else if let before = stability?["beforeAX"] as? [String: Any], before["stable"] as? Bool == true,
+            let change = stability?["axFrameChange"] as? [String: Any], change["status"] as? String == "changed" {
+            summary["nextStep"] = "inspect_attached_observation"
+            if summary["recoveryHint"] == nil {
+                summary["recoveryHint"] = "Sampling settled before AX. Inspect the changed bounds and the task target. "
+                    + "Observe again if the target, its position, or the outcome is uncertain. Do not replay input."
+            }
+        } else if stability?["stable"] as? Bool == false {
             summary["nextStep"] = "inspect_unstable_observation_do_not_replay"
             if summary["recoveryHint"] == nil {
                 summary["recoveryHint"] =
                     """
-                    The returned image did not settle; this does not mean input failed. Inspect it for the\
+                    Visual stability was not confirmed; this does not mean input failed. Inspect it for the\
                      actual result. A separately requested observe captures a fresh read-only snapshot. Do not\
                      resend the preceding input or automatically repeat captures until the image settles.
                     """
@@ -177,6 +187,22 @@ public enum AgentOutput {
             summary["nextStep"] = "inspect_then_touch_paste_and_verify_before_text_finish"
             summary["textInserted"] = false
         }
+    }
+
+    private static func previewStabilityHint(_ stability: [String: Any]) -> String? {
+        let sampled = stability["beforeAX"] as? [String: Any] ?? stability
+        if sampled["reason"] as? String == "insufficient_capture_evidence" {
+            return "Too few continuous preview frames to tell whether the screen was moving. "
+                + "Inspect the attached observation. Observe again if the target or its position is unclear. "
+                + "Do not replay input."
+        }
+        guard sampled["stableOutsideRegion"] as? Bool == true else { return nil }
+        if stability["stableOutsideRegion"] as? Bool == true {
+            return "The area outside dynamicRegionPoints settled before AX. Check the target against that box "
+                + "and the attached image. Observe again if the position or outcome is unclear. Do not replay input."
+        }
+        return "Only the area outside dynamicRegionPoints settled before AX. The newer frame did not confirm "
+            + "that scope. Check axFrameChange and the target before using its position. Do not replay input."
     }
 
     private static func comparison(_ check: [String: Any]) -> [String: Any] {

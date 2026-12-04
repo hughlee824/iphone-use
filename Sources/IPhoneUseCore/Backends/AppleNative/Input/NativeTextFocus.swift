@@ -4,8 +4,8 @@ import IPhoneUseRunnerSupport
 extension AppleInputAttempt {
     func run(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         do { return try perform(onInputStarted: onInputStarted) } catch {
-            guard focusTapQueued else { throw error }
-            let failure = error as? ActionFailure
+            let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
+            guard focusTapQueued else { throw failure ?? error }
             var facts = failure?.result ?? [:]
             facts["focusTapQueued"] = true
             throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
@@ -44,6 +44,7 @@ extension AppleInputAttempt {
         }
         let mapped = try NativeCoordinateMapper.map(point, screen: screenContext.screen, rotation: rotation)
         try backend.checkInputAvailability(budget: budget)
+        try inputFrames.verify(budget: budget)
         _ = try hid.tap(mapped, onContact: onInputStarted) { try self.backend.checkInputCanContinue() }
         // The pre-input check confirms this editor after any lazy keyboard registration.
         focusTapQueued = true
@@ -62,7 +63,7 @@ extension AppleInputAttempt {
 
     private func textFocusFrame(budget: NativeCaptureBudget, hit point: CGPoint? = nil) throws -> CapturedObservation {
         try backend.checkInputAvailability(budget: budget)
-        let frame = try backend.keyboardFocusFrame(budget: budget, hit: point)
+        let frame = try keyboardFocusFrame(budget, hit: point)
         guard let display = target.context["displayID"] as? UInt64, frame.metadata["displayID"] as? UInt64 == display,
             frame.metadata["displayUniqueID"] as? String == target.context["displayUniqueID"] as? String,
             frame.metadata["captureSource"] as? String == target.context["captureSource"] as? String,
@@ -75,6 +76,15 @@ extension AppleInputAttempt {
         }
         try budget.check()
         return frame
+    }
+
+    func captureInputFrame(_ budget: NativeCaptureBudget) throws -> CapturedObservation {
+        try inputFrames.capture(budget: budget) { try backend.capture(budget: budget) }
+    }
+
+    func keyboardFocusFrame(_ budget: NativeCaptureBudget, hit point: CGPoint? = nil) throws -> CapturedObservation {
+        let image = try captureInputFrame(budget)
+        return try backend.keyboardFocusFrame(image: image, budget: budget, hit: point)
     }
 
     private func focusFailure(_ message: String, _ frame: CapturedObservation? = nil) -> ActionFailure {

@@ -26,6 +26,18 @@ extension NativePostActionStabilityTests {
         }
     }
 
+    func testPreviewWindowRejectsWrongGenerationOrCaptureSource() throws {
+        for (source, generation) in [("preview_decoded_frame", "replaced"), ("instruments_screenshot", "current")] {
+            let original = try sourceFrame(source)
+            var metadata = original.metadata
+            metadata["previewGeneration"] = generation
+            let sample = CapturedObservation(nodes: [], metadata: metadata, screenshot: original.screenshot)
+            XCTAssertThrowsError(try NativePostActionStability.capture(
+                policy: .previewWindow, previewGeneration: "current", checkCancellation: {}, sample: { _ in sample }
+            )) { XCTAssertEqual(($0 as? IPhoneUseError)?.code, "invalid_action_frame") }
+        }
+    }
+
     func testSwitchingAppleProvidersCannotAccumulateStableSamples() throws {
         let result = try alternate(frame(), sourceFrame("instruments_screenshot"))
         XCTAssertEqual(facts(result)["stable"] as? Bool, false)

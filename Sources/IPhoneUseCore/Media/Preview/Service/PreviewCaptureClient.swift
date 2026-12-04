@@ -6,7 +6,9 @@ final class PreviewCaptureClient {
     let device: String
     let directory: URL
     private let recordingOwner: String
-    private var recordingRequested = false
+    // Only the session's serial recording commands touch this state. Background preview status stays read-only.
+    private var pendingRecording: (generation: String, id: String?)?
+    private var lastStop: (generation: String, receipt: [String: Any])?
     private let events = DispatchQueue(label: "iphone-use.preview.decorations")
 
     init(device: String, recordingOwner: String = UUID().uuidString) throws {
@@ -21,20 +23,30 @@ final class PreviewCaptureClient {
         }
     }
 
-    private func ensureRunning() throws {
-        if (try? call("ping")) != nil { return }
+    private func ensureRunning() throws -> [String: Any] {
+        if let ping = try? call("ping") { return ping }
         let startup = try PreviewServiceClient.startupLock(directory: directory)
         defer { withExtendedLifetime(startup) {} }
-        if (try? call("ping")) != nil { return }
+        if let ping = try? call("ping") { return ping }
         // A missing socket is not proof that an old capture has released media.
         do {
             let ownership = try DeviceLock(root: directory, device: "capture")
             withExtendedLifetime(ownership) {}
         }
-        try launch()
+        return try launch()
     }
 
-    private func launch() throws {
+    private func ownedGeneration() throws -> String {
+        let ping = try ensureRunning()
+        guard let generation = ping["captureGeneration"] as? String, UUID(uuidString: generation) != nil else {
+            throw IPhoneUseError("capture_update_required",
+                "The capture service is outdated. Allow its owners to finish recording and close their previews. "
+                + "After 10 idle minutes, reconnect with the updated CLI. Do not stop another owner's stream.")
+        }
+        return generation
+    }
+
+    private func launch() throws -> [String: Any] {
         let logURL = directory.appendingPathComponent("capture.log")
         FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         let log = try FileHandle(forWritingTo: logURL)
@@ -44,18 +56,28 @@ final class PreviewCaptureClient {
         process.arguments = ["_preview-capture", "--device", device]
         process.standardInput = FileHandle.nullDevice; process.standardOutput = log; process.standardError = log
         try process.run()
-        guard try PreviewServiceProcess.waitForStartup(process, ready: { (try? self.call("ping")) != nil }) else {
+        var ping: [String: Any]?
+        guard try PreviewServiceProcess.waitForStartup(process, ready: {
+            ping = try? self.call("ping")
+            return ping != nil
+        }), let ping else {
             throw IPhoneUseError("preview_capture_unavailable", "Cannot start independent capture; see \(logURL.path)")
         }
+        return ping
     }
 
     func call(_ operation: String, fields: [String: Any] = [:], timeout: Double = 3) throws -> [String: Any] {
         var request = fields
-        request["id"] = UUID().uuidString; request["version"] = 1
+        let generation = fields["captureGeneration"] as? String
+        request["id"] = UUID().uuidString; request["version"] = generation == nil ? 1 : 2
         request["op"] = operation; request["owner"] = recordingOwner
         let response = try JSONTransport.exchange(
             endpoint: .unix(path: directory.appendingPathComponent("ipc.sock").path),
             request: request, timeout: timeout)
+        if let generation, response["captureGeneration"] as? String != generation {
+            throw ActionFailure(code: "capture_generation_changed", description: "Unverified capture process reply",
+                                possiblyExecuted: true, requiresObservation: true)
+        }
         guard response["ok"] as? Bool == true else {
             let error = response["error"] as? [String: Any] ?? [:]
             if let possible = response["possiblyExecuted"] as? Bool {
@@ -70,10 +92,23 @@ final class PreviewCaptureClient {
         return response["result"] as? [String: Any] ?? [:]
     }
 
+    static func releasedRejection(_ failure: ActionFailure) -> Bool {
+        guard !failure.possiblyExecuted,
+            let cleanup = failure.result?["recordingCleanup"] as? [String: Any] else { return false }
+        return RunnerPreviewRecovery.released(cleanup)
+    }
+
     func startPreview(options: NativePreviewOptions) throws -> [String: Any] {
-        try ensureRunning()
+        _ = try ensureRunning()
         return try call("preview-start", fields: ["port": Int(options.port), "portExplicit": options.explicitPort],
                         timeout: 60)
+    }
+    func warmPreview(beforeRequest: (String) throws -> Void) throws -> [String: Any] {
+        let options = try PreviewConfiguration().startFields(port: nil)
+        let generation = try ownedGeneration()
+        let fields = try CaptureSessionProcess.fields(generation: generation)
+        try beforeRequest(generation)
+        return try call("preview-warm", fields: options.merging(fields) { _, new in new }, timeout: 60)
     }
     func stopPreview() throws -> [String: Any] { try call("preview-stop", timeout: 60) }
     func showPreviewGesture(_ gesture: NativePreviewGesture) {
@@ -81,24 +116,61 @@ final class PreviewCaptureClient {
         events.async { _ = try? self.call("gesture", fields: gesture.facts, timeout: 0.5) }
     }
     var previewStatus: [String: Any] {
-        (try? call("status"))?["preview"] as? [String: Any] ?? ["state": "unavailable"]
+        status().preview
     }
-    func status() -> [String: Any] {
-        (try? call("status"))?["recording"] as? [String: Any] ?? ["state": "idle"]
+    func status() -> (recording: [String: Any], preview: [String: Any]) {
+        let reply = try? call("status")
+        return (reply?["recording"] as? [String: Any] ?? ["state": "idle"],
+                reply?["preview"] as? [String: Any] ?? ["state": "unavailable"])
     }
     func start(duration: Double) throws -> [String: Any] {
-        try ensureRunning()
-        recordingRequested = true
-        return try call("record-start", fields: ["duration": duration], timeout: 60)
+        let generation = try pendingRecording?.generation ?? ownedGeneration()
+        var fields = try CaptureSessionProcess.fields(generation: generation)
+        fields["duration"] = duration
+        let previous = pendingRecording
+        pendingRecording = (generation, nil) // Bind before dispatch, even if the start reply is lost.
+        do {
+            let result = try call("record-start", fields: fields, timeout: 60)
+            pendingRecording = (generation, result["recordingID"] as? String)
+            return result
+        } catch let failure as ActionFailure where Self.releasedRejection(failure) {
+            pendingRecording = previous
+            throw failure
+        } catch let error as IPhoneUseError where ["recording_busy", "invalid_request"].contains(error.code) {
+            pendingRecording = previous // A rejection before acquisition cannot replace a prior session's debt.
+            throw error
+        }
     }
     func stop(id: String) throws -> [String: Any] {
-        try call("record-stop", fields: ["recordingID": id], timeout: 60)
+        if let lastStop, lastStop.receipt["recordingID"] as? String == id { return lastStop.receipt }
+        guard let generation = pendingRecording?.generation ?? lastStop?.generation else {
+            throw IPhoneUseError("recording_not_owned", "This client does not own the recording")
+        }
+        let result = try call("record-stop", fields: ["recordingID": id, "captureGeneration": generation],
+                              timeout: 60)
+        guard result["recordingID"] as? String == id, result["sinkDetached"] as? Bool == true else {
+            throw ActionFailure(code: "recording_cleanup_unconfirmed", description: "Unverified recording stop",
+                                possiblyExecuted: true, requiresObservation: true)
+        }
+        if pendingRecording?.id == id {
+            pendingRecording = nil
+            lastStop = (generation, result)
+        }
+        return result
     }
     // Disconnecting control releases only its recording. Preview has its own
     // explicit stop and remains available across control failures/idle expiry.
     func close() -> [String: Any] {
-        guard recordingRequested else { return ["recordingCleanupAcknowledged": true] }
-        do { return try call("release-recording", timeout: 60) } catch {
+        guard let recordingGeneration = pendingRecording?.generation else {
+            return ["recordingCleanupAcknowledged": true]
+        }
+        do {
+            let reply = try call("release-recording", fields: ["captureGeneration": recordingGeneration], timeout: 60)
+            guard reply["recordingCleanupAcknowledged"] as? Bool == true else {
+                throw IPhoneUseError("recording_cleanup_unconfirmed", "Recording release was not confirmed")
+            }
+            return reply
+        } catch {
             return ["recordingCleanupAcknowledged": false, "error": String(describing: error)]
         }
     }

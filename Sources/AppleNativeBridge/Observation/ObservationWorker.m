@@ -5,6 +5,7 @@
     NSString *_generation, *_request;
     NSTimeInterval _lastActivity;
     NSNumber *_screenshotStartDeadline;
+    BOOL _inputStateAvailable;
 }
 - (instancetype)initWithGeneration:(NSString *)generation {
     if ((self = [super init])) { _generation = [generation copy]; _lastActivity = NSProcessInfo.processInfo.systemUptime; }
@@ -20,6 +21,10 @@
     return !_screenshotStartDeadline || uptime < _screenshotStartDeadline.doubleValue;
 }
 - (void)ready { [self write:@{@"event":@"ready", @"generation":_generation}]; }
+- (void)readyWithInputStateAvailable:(BOOL)available {
+    _inputStateAvailable = available;
+    [self write:@{@"event":@"ready", @"generation":_generation, @"inputStateAvailable":@(available)}];
+}
 - (BOOL)next { return [self nextWithHealthCheck:^{}]; }
 - (BOOL)nextWithHealthCheck:(void (^)(void))check {
     while (NSProcessInfo.processInfo.systemUptime - _lastActivity < 1800) { @autoreleasepool {
@@ -36,8 +41,11 @@
             if (![command isKindOfClass:NSDictionary.class] || ![command[@"generation"] isEqual:_generation])
                 ASAXFail(@"Observation command generation invalid");
             if ([command[@"op"] isEqual:@"close"]) return NO;
-            if (![command[@"op"] isEqual:@"capture"] || ![command[@"id"] isKindOfClass:NSString.class]
+            _inputState = _inputStateAvailable && [command[@"op"] isEqual:@"inputState"];
+            if ((!_inputState && ![command[@"op"] isEqual:@"capture"]) || ![command[@"id"] isKindOfClass:NSString.class]
                 || ![[NSUUID alloc] initWithUUIDString:command[@"id"]]) ASAXFail(@"Observation command invalid");
+            if (_inputState && (command[@"focusPoint"] || command[@"screenshotStartDeadline"]))
+                ASAXFail(@"Invalid input state command");
             NSNumber *cutoff = command[@"screenshotStartDeadline"];
             if (cutoff && (![cutoff isKindOfClass:NSNumber.class] || !isfinite(cutoff.doubleValue) || cutoff.doubleValue <= 0))
                 ASAXFail(@"Invalid screenshot start deadline");

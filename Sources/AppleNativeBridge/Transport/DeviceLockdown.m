@@ -5,6 +5,11 @@
 #import <dlfcn.h>
 
 void ASWithLockdownDevice(NSString *udid, void (^operation)(CFTypeRef, void *)) {
+    ASWithCheckedLockdownDevice(udid, operation, nil);
+}
+
+void ASWithCheckedLockdownDevice(NSString *udid, void (^operation)(CFTypeRef, void *),
+                                 void (^didClose)(BOOL, BOOL, BOOL)) {
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
     void *library = dlopen("/Library/Apple/System/Library/PrivateFrameworks/MobileDevice.framework/MobileDevice", RTLD_NOW | RTLD_LOCAL);
     if (!library) ASDeviceTransportFail(@"Device USB runtime unavailable");
@@ -41,8 +46,9 @@ void ASWithLockdownDevice(NSString *udid, void (^operation)(CFTypeRef, void *)) 
         mark = ASNativeTimingMark(@"usb.validate_start_session", mark);
         operation(device, library);
     } @finally {
-        if (session) stop(device);
-        disconnect(device);
+        int stopped = session ? stop(device) : 0;
+        int disconnected = disconnect(device);
+        if (didClose) didClose(session, session && stopped == 0, disconnected == 0);
         ASNativeTimingMark(@"usb.session_cleanup", mark);
     }
 }

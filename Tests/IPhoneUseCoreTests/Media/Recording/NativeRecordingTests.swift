@@ -6,7 +6,10 @@ import Darwin
 
 final class RecordingSource: NativeRecordingSource {
     let lock = NSLock()
-    var handler: ((Data) -> Void)?
+    var snapshots: NativeVideoSnapshot? = RecordingSource.fixtureSnapshots()
+    var receiveTime: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    var sendPacket: ((Data) -> Void)?
+    var sequence: UInt16 = 1
     var healthy = true
     var configuration: [String: Any] = [
         "RxPayloadType": 100, "TilesPerFrame": 1, "SRTPCipherSuite": 0, "RTPClockRate": Int32(24000),
@@ -14,12 +17,31 @@ final class RecordingSource: NativeRecordingSource {
     ]
     private(set) var keyframeRequests = 0
     func recordingConfiguration() -> [String: Any] { configuration }
-    func setVideoHandler(_ handler: ((Data) -> Void)?) { lock.lock(); self.handler = handler; lock.unlock() }
     func requestKeyframe() { keyframeRequests += 1 }
     func health() -> [String: Any] { lock.lock(); defer { lock.unlock() }; return ["healthy": healthy] }
     func setHealthy(_ value: Bool) { lock.lock(); healthy = value; lock.unlock() }
-    var attached: Bool { lock.lock(); defer { lock.unlock() }; return handler != nil }
-    func send(_ data: Data) { lock.lock(); let callback = handler; lock.unlock(); callback?(data) }
+    var attached: Bool { snapshots?.hasRecordingHandler == true }
+    func send(_ data: Data) {
+        if let sendPacket { sendPacket(data) } else { snapshots?.receive(data, at: receiveTime()) }
+    }
+    func drain() {
+        guard let snapshots else { return }
+        let deadline = Date().addingTimeInterval(3)
+        while snapshots.status()["pendingBytes"] as? Int != 0, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+        XCTAssertEqual(snapshots.status()["pendingBytes"] as? Int, 0)
+    }
+
+    static func fixtureSnapshots() -> NativeVideoSnapshot {
+        let decoder = FixtureHEVCDecoder()
+        return NativeVideoSnapshot(
+            decode: { unit in
+                try decoder.decode(unit).map {
+                    NativeDecodedVideoFrame(pixels: $0, nativeWidth: 64, nativeHeight: 96)
+                }
+            }, resetDecoder: { decoder.resetReferences() })
+    }
 }
 
 final class RecordingTestClock {
@@ -34,20 +56,16 @@ final class NativeRecordingTests: XCTestCase {
     // Generic HEVC fixtures test recording timing/ownership and transport. They
     // do not pretend to exercise Apple's VRA codec profile. The actual
     // VRA decoder is separately verified using the recorded fault stream.
-    func fixtureWriter(url: URL, timescale: Int32, orientation: NativeVideoOrientation = .portrait)
-        -> NativeVideoWriter {
+    func writeFixture(_ units: [NativeVideoAccessUnit], to writer: NativeVideoWriter, skipping: UInt32? = nil) throws {
         let decoder = FixtureHEVCDecoder()
-        return NativeVideoWriter(
-            url: url, timescale: timescale, orientation: orientation, decode: { try decoder.decode($0) })
+        for unit in units {
+            let pixels = try XCTUnwrap(decoder.decode(unit))
+            guard unit.timestamp != skipping else { continue }
+            let seconds = Double(unit.timestamp) / Double(writer.timescale)
+            try writer.appendDecoded(pixels, seconds: seconds, receivedAt: seconds)
+        }
     }
-    func fixtureRecorder(
-        root: URL, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
-        onFinish: @escaping (String, String) -> Void = { _, _ in }
-    ) -> NativeStreamRecording {
-        NativeStreamRecording(
-            root: root, now: now, onFinish: onFinish,
-            makeWriter: { self.fixtureWriter(url: $0, timescale: $1, orientation: $2) })
-    }
+
     func root() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(
             "recording-test-\(UUID().uuidString)")
@@ -103,7 +121,7 @@ final class NativeRecordingTests: XCTestCase {
         _ units: [NativeVideoAccessUnit], to source: RecordingSource, omitMarkerAt: UInt32? = nil,
         beforeUnit: ((NativeVideoAccessUnit) -> Void)? = nil, rotationProfiles: [UInt32: UInt8] = [:]
     ) {
-        var sequence: UInt16 = 1
+        var sequence = source.sequence
         for unit in units {
             beforeUnit?(unit)
             for (index, nal) in unit.nals.enumerated() {
@@ -121,6 +139,8 @@ final class NativeRecordingTests: XCTestCase {
                 packet.append(nal); source.send(packet); sequence &+= 1
             }
         }
+        source.sequence = sequence
+        source.drain()
     }
     private func readFixture(_ url: URL) throws -> [NativeVideoAccessUnit] {
         let asset = AVURLAsset(url: url)
@@ -161,15 +181,4 @@ final class NativeRecordingTests: XCTestCase {
         XCTAssertTrue(units[0].keyframe); XCTAssertFalse(units[1].keyframe)
         return units
     }
-
-    func fixtureSnapshots() -> NativeVideoSnapshot {
-        let decoder = FixtureHEVCDecoder()
-        return NativeVideoSnapshot(
-            decode: { unit in
-                try decoder.decode(unit).map {
-                    NativeDecodedVideoFrame(pixels: $0, nativeWidth: 64, nativeHeight: 96)
-                }
-            }, resetDecoder: { decoder.resetReferences() })
-    }
-
 }

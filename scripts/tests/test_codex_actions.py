@@ -23,6 +23,7 @@ command = sys.argv[1]
 with (root / "calls").open("a") as stream:
     print(json.dumps([sys.argv[1:], sys.stdin.read()]), file=stream)
 if command == "connect":
+    (root / "prewarm").write_text(os.environ["IPHONE_USE_CODEX_INTERACTIVE"])
     print(json.dumps({"event": "connection_progress", "requiresUserAction": True}), flush=True)
 if command == "connect" or (root / ("pause-" + command)).exists():
     (root / ("started-" + command)).touch()
@@ -322,6 +323,14 @@ class CodexActionTests(unittest.TestCase):
             self.assertIn("Not dispatched", result["content"][0]["text"])
         self.assertFalse((self.root / "calls").exists())
 
+    def test_connect_preview_opt_out(self):
+        (self.root / "continue").touch()
+        self.send("tools/call", {"name": "connect", "arguments": {"cli_path": str(self.cli), "device": "fixture",
+                                                                   "prewarm": False}, "_meta": {"progressToken": 1}})
+        self.read()
+        self.read()
+        self.assertEqual((self.root / "prewarm").read_text(), "0")
+
     def test_connect_progress_and_overlapping_calls(self):
         self.set_reply({"ok": True, "session": SESSION})
         self.send("tools/call", {"name": "connect", "arguments": {"cli_path": str(self.cli), "device": "fixture"},
@@ -333,4 +342,5 @@ class CodexActionTests(unittest.TestCase):
         self.assertTrue(self.call("tap", reference="o1:e1")["isError"])
         (self.root / "continue").touch()
         self.assertEqual(self.read()["id"], connect_id)
+        self.assertEqual((self.root / "prewarm").read_text(), "1")
         self.assertEqual([args[0] for args, _ in self.calls()], ["connect"])

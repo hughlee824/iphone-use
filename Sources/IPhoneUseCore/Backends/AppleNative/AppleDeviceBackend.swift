@@ -11,6 +11,7 @@ final class AppleDeviceBackend: SessionBackend {
     var diagnosticGuardFrame: ((Data) -> Void)?
     let tapFrames = NativeTapFrameWorker()
     var cli: AppleDeviceCLI?
+    var failedScreenshotPrewarm: [String: Any]?
     let axpReader: AXPReader?
     private(set) var deviceLock: SessionDeviceLock?
     var axAutomation: AXAutomation?
@@ -27,6 +28,7 @@ final class AppleDeviceBackend: SessionBackend {
     var controlErrorCode: String?
     private var cleanupFacts: [String: Any] = [:]
     var stopped = false
+    var tapWarmup: TapPreviewWarmup?
     var independentMedia: PreviewCaptureClient?
     private var recordingSupported = false
 
@@ -91,6 +93,7 @@ final class AppleDeviceBackend: SessionBackend {
             axAutomation = automation
             automation.start(cancelled: { self.cancellation.isCancelled })
         }
+        configureActionPreview(prewarm: config.prewarmPreview == true)
         prepareObservations(hardware: hardware)
         return try status()
     }
@@ -115,14 +118,15 @@ final class AppleDeviceBackend: SessionBackend {
 
     func status() throws -> [String: Any] {
         guard !stopped else { throw IPhoneUseError("backend_unavailable", "Native session closed") }
-        let hidState = hid?.state
         let closing = cancellation.isCancelled
         let control = controlStatus()
+        let recovery = recoveryFields(control)
+        let media = independentMedia?.status()
         var result: [String: Any] = [
             "backend": "apple-native", "sessionGeneration": generation, "deviceID": cli?.device ?? config.device,
             "captureSourcePolicy": cli?.captureSourcePolicy ?? [:],
-            "recording": independentMedia?.status() ?? ["state": "idle"],
-            "preview": independentMedia?.previewStatus ?? ["state": "stopped"],
+            "recording": media?.recording ?? ["state": "idle"],
+            "preview": media?.preview ?? ["state": "stopped"],
             "recordingSupport": [
                 "supported": recordingSupported,
                 "source": "owned_native_rtp", "codec": "hevc",
@@ -138,8 +142,7 @@ final class AppleDeviceBackend: SessionBackend {
             "textFinishSupported": true, "textPrepareSupported": true,
             "rsdKeyboardSupported": true, "textCaretConfirmationSupported": true,
             "pressKeys": NativePressKey.allCases.map(\.rawValue),
-            "pasteboard": pasteboard?.status ?? ["restorePending": false], "sessionClosing": closing,
-            "hidState": hidState?.rawValue ?? "unprepared", "runnerStarted": false,
+            "pasteboard": pasteboard?.status ?? ["restorePending": false], "runnerStarted": false,
             "axAutomation": axAutomation?.status ?? ["state": "not_started", "cleanupPending": false],
             "serviceTransport": config.nativeEndpointInventory == nil
                 ? "apple-coredevice-service-socket" : "apple-paired-tunnel",
@@ -148,7 +151,7 @@ final class AppleDeviceBackend: SessionBackend {
                 ? "apple-coredevice-service-socket" : "supplied-apple-netstat-inventory",
             "validation": "experimental; inspect the after-observation to verify each input"
         ]
-        result.merge(control.result) { _, new in new }
+        result.merge(recovery) { _, new in new }
         return result
     }
     private func capabilities(control: NativeControlStatus, closing: Bool) -> [String: Bool] {
@@ -203,6 +206,10 @@ final class AppleDeviceBackend: SessionBackend {
         var result = hid?.release() ?? ["releaseRequired": false, "releaseUncertain": false]
         let observations = closeObservations()
         result["observationConnections"] = observations
+        do { try tapWarmup?.release(reason: "closed") } catch {
+            result["prewarmCleanupAcknowledged"] = false
+            result["prewarmCleanupError"] = String(describing: error)
+        }
         result.merge(independentMedia?.close() ?? ["recordingCleanupAcknowledged": true]) { _, new in new }
         result.merge(hid?.closeKeyboard() ?? ["keyboardRemoveAcknowledged": true]) { _, new in new }
         result.merge(pasteboard?.close() ?? ["pasteboardRestoreAcknowledged": true]) { _, new in new }
@@ -221,15 +228,16 @@ final class AppleDeviceBackend: SessionBackend {
         let automation = axAutomation?.close() ?? ["required": false, "acknowledged": true]
         result["axAutomation"] = automation
         deviceLock = nil
-        result["connectionsClosed"] = true
-        result["shutdownAcknowledged"] =
-            result["releaseUncertain"] as? Bool != true
-            && result["tunnelReleaseAcknowledged"] as? Bool == true
+        let connectionsClosed = result["tunnelReleaseAcknowledged"] as? Bool == true
             && result["keyboardTunnelClosed"] as? Bool != false
+            && result["recordingCleanupAcknowledged"] as? Bool == true
+            && result["prewarmCleanupAcknowledged"] as? Bool != false
+            && observations["released"] as? Bool == true
+        result["connectionsClosed"] = connectionsClosed
+        result["shutdownAcknowledged"] = connectionsClosed
+            && result["releaseUncertain"] as? Bool != true
             && result["keyboardRemoveAcknowledged"] as? Bool == true
             && result["pasteboardRestoreAcknowledged"] as? Bool == true
-            && result["recordingCleanupAcknowledged"] as? Bool == true
-            && observations["released"] as? Bool == true
             && automation["acknowledged"] as? Bool == true
         result["backendStopped"] = true
         cleanupFacts = result
