@@ -2,6 +2,10 @@
 
 Build and test the exact source you intend to distribute. Device-free checks, installation checks and physical-device acceptance establish different facts; report each separately. Raw screenshots, AX trees, device identifiers, signing information and investigation logs belong under ignored `.local/`, not in public documentation.
 
+## Real-app benchmark
+
+See [iphone-use-benchmark](https://github.com/hughlee824/iphone-use-benchmark) for the task list, offline prompt preview, device permissions and review criteria. Run [internal device regressions](device-regressions.md) separately. Shared checks never run either suite on a phone.
+
 ## Shared engineering checks
 
 On a Mac with full Xcode selected, Python 3.9+ and Node.js 22+, install the pinned SwiftLint and run:
@@ -67,7 +71,7 @@ Choose a sample using a current screenshot-bound action; the sample button clear
 | Settings search | Insert, append and clear; check the complete final value and `inputAction` facts after search layout changes. |
 | Adjacent ordinary fields | Enter distinct values in the first and second fields; replace the first. Check both fields and an untouched neighbor, including explicit focus and Tab/Return transitions. |
 | Custom search field, such as Xiaohongshu | Chinese input, append one distinct suffix, clear. Check the exact value and keyboard state; custom `TextView` exposure must use the same generic path/identity logic. |
-| Stale reference | Obtain a new observation, then submit the old reference. Require rejection before input and an unchanged field. |
+| Stale reference | Follow [REG-REF-01](device-regressions.md#reg-ref-01--旧元素引用在输入前拒绝): submit a valid insert request with the old element reference after a new observation. Require `stale_reference`, pre-input rejection and an unchanged field; unrelated validation errors do not pass. |
 | Missing AX value | Before clear, nil/unreadable value must reject with `clear_value_unavailable` and no event. An explicit empty string may be a verified no-op. A previously readable field may expose nil after one Delete; verify its actual contents. |
 | Explicit primitive completion | Inspect `inputAction.eventAttempted`, `eventAcknowledged` and `verification` separately from `execution` and observation. Focus/clear read failure must retain event acknowledgement; never repeat an event to repair verification. |
 | Focus-changing keys | Tab/Shift-Tab move to another field; Return may remove the old field or navigate. Keep the key acknowledgement without querying or refocusing the departed target. Reject subsequent type into an unfocused old target. |

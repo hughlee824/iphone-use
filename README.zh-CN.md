@@ -125,6 +125,8 @@ iphone-use connect --device "$IOS_UDID" --mode runner
 
 源码检查与真机验收范围见[测试指南](docs/testing.md)。
 
+真实 App 评测任务和运行方法见 [iphone-use-benchmark](https://github.com/hughlee824/iphone-use-benchmark)。
+
 ## 命令概览
 
 使用 `iphone-use --help` 或 `iphone-use <command> --help` 查看全部参数。会话命令采用 `iphone-use --session "$SESSION" <command>`。
