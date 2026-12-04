@@ -7,10 +7,10 @@ import Darwin
 extension NativeRecordingTests {
     func testReencodedHEVCHasSyncIndexAndSupportsRandomSeek() throws {
         let dir = try root(), units = try fixture(dir), url = dir.appendingPathComponent("remux.mp4")
-        let writer = fixtureWriter(url: url, timescale: 24000)
-        for unit in units { try writer.append(unit) }
+        let writer = NativeVideoWriter(url: url, timescale: 24000)
+        try writeFixture(units, to: writer)
         try writer.finish()
-        XCTAssertThrowsError(try writer.append(units[0])) {
+        XCTAssertThrowsError(try writeFixture([units[0]], to: writer)) {
             XCTAssertEqual(($0 as? IPhoneUseError)?.code, "recording_writer_closed")
         }
         writer.cancel() // Idempotent after releasing the encoder; the file survives.
@@ -78,8 +78,8 @@ extension NativeRecordingTests {
         let dir = try root(), units = try fixture(dir)
         for orientation in [NativeVideoOrientation.left, .right] {
             let url = dir.appendingPathComponent("\(orientation.rawValue).mp4")
-            let writer = fixtureWriter(url: url, timescale: 24000, orientation: orientation)
-            for unit in units { try writer.append(unit) }
+            let writer = NativeVideoWriter(url: url, timescale: 24000, orientation: orientation)
+            try writeFixture(units, to: writer)
             try writer.finish()
             let facts = try NativeRecordingValidation.inspect(url)
             XCTAssertEqual(facts["decodedFrames"] as? Int, 20)
@@ -101,7 +101,7 @@ extension NativeRecordingTests {
             XCTAssertEqual(image.width, 96); XCTAssertEqual(image.height, 64)
         }
         let source = RecordingSource(),
-            recorder = fixtureRecorder(root: dir.appendingPathComponent("unsupported"))
+            recorder = NativeStreamRecording(root: dir.appendingPathComponent("unsupported"))
         defer { _ = recorder.close() }
         XCTAssertThrowsError(
             try recorder.start(duration: 3, receiver: source, mediaID: "owned", rotation: "rot180"))
@@ -110,7 +110,7 @@ extension NativeRecordingTests {
 
     func testOwnedStopCannotStopNewRecordingAndCloseDetachesSink() throws {
         let dir = try root(), units = try fixture(dir), source = RecordingSource()
-        let recorder = fixtureRecorder(root: dir.appendingPathComponent("owned"))
+        let recorder = NativeStreamRecording(root: dir.appendingPathComponent("owned"))
         defer { _ = recorder.close() }
         let first = try recorder.start(duration: 30, receiver: source, mediaID: "owned", rotation: "rot0")
         XCTAssertTrue(source.attached); XCTAssertGreaterThan(source.keyframeRequests, 0)
@@ -122,6 +122,7 @@ extension NativeRecordingTests {
         XCTAssertEqual(stopped["state"] as? String, "completed")
         XCTAssertEqual(stopped["writtenFrames"] as? Int, 20)
         XCTAssertFalse(source.attached)
+        source.snapshots = RecordingSource.fixtureSnapshots(); source.sequence = 1
         let second = try recorder.start(duration: 30, receiver: source, mediaID: "owned", rotation: "rot0")
         _ = try recorder.stop(id: (try XCTUnwrap(first["recordingID"] as? String)))
         XCTAssertTrue(source.attached); XCTAssertTrue(recorder.isActive)
@@ -130,6 +131,7 @@ extension NativeRecordingTests {
         XCTAssertEqual(recorder.status()["state"] as? String, "completed")
         XCTAssertEqual(recorder.status()["stopReason"] as? String, "display_changed")
         XCTAssertEqual(recorder.status()["recordingID"] as? String, second["recordingID"] as? String)
+        source.snapshots = RecordingSource.fixtureSnapshots(); source.sequence = 1
         _ = try recorder.start(duration: 30, receiver: source, mediaID: "owned", rotation: "rot90")
         packets(units, to: source)
         let cleanup = recorder.close()
@@ -141,7 +143,7 @@ extension NativeRecordingTests {
     }
     func testMissingEndOfFramePreservesPartialFileButCannotClaimCompletion() throws {
         let dir = try root(), units = try fixture(dir), source = RecordingSource()
-        let recorder = fixtureRecorder(root: dir.appendingPathComponent("loss"))
+        let recorder = NativeStreamRecording(root: dir.appendingPathComponent("loss"))
         defer { _ = recorder.close() }
         let start = try recorder.start(duration: 30, receiver: source, mediaID: "owned", rotation: "rot0")
         packets(units, to: source, omitMarkerAt: units[1].timestamp)
@@ -152,7 +154,7 @@ extension NativeRecordingTests {
         XCTAssertFalse(source.attached)
     }
     func testNoKeyframeNeverClaimsCompletedMovieAndClockIsRequired() throws {
-        let source = RecordingSource(), recorder = fixtureRecorder(root: try root())
+        let source = RecordingSource(), recorder = NativeStreamRecording(root: try root())
         defer { _ = recorder.close() }
         source.configuration["RTPClockRate"] = nil
         XCTAssertThrowsError(

@@ -5,7 +5,6 @@ extension NativeStreamRecording {
 
     struct SharedSource {
         let receiver: NativeRecordingSource
-        let snapshots: NativeVideoSnapshot
         let mediaID: String
         let rotation: String
         let geometryChanged: Bool
@@ -16,19 +15,21 @@ extension NativeStreamRecording {
     // capture gap; no synthetic frame or old RTP clock crosses the boundary.
     func refreshSharedSource(_ replace: () throws -> SharedSource) throws -> Bool {
         let job: Job = try queue.sync {
-            guard let job = current, job.result == nil, let snapshots = job.snapshots,
+            guard let job = current, job.result == nil, job.snapshots != nil,
                 job.refreshStarted == nil, job.writer.hasFrame,
-                job.receiver?.health()["healthy"] as? Bool == true, sharedDecoderIntact(job)
+                job.receiver?.health()["healthy"] as? Bool == true, job.counters.intact
             else {
                 throw IPhoneUseError(
                     "recording_refresh_unavailable", "Recording source is not healthy and ready for refresh")
             }
-            snapshots.setRecordingHandler(nil)
+            job.detach()
+            guard job.counters.intact else {
+                job.failure = IPhoneUseError("recording_incomplete", "Decoder lost continuity during refresh")
+                finish(job, reason: "video_error")
+                throw IPhoneUseError("recording_refresh_unavailable", "Lost recording source during refresh")
+            }
             job.sourceGeneration += 1
             job.refreshStarted = now()
-            // Continuity was checked before releasing this decoder. Its close
-            // is intentional; faults in the replacement are checked separately.
-            job.snapshots = nil
             return job
         }
         do {
@@ -70,22 +71,17 @@ extension NativeStreamRecording {
         let config = replacement.receiver.recordingConfiguration()
         guard Self.supports(config), config["RTPClockRate"] as? Int32 == job.writer.timescale,
             replacement.receiver.health()["healthy"] as? Bool == true,
-            let seed = replacement.snapshots.previewFrame(), seed.firstPacketAt >= started
+            let snapshots = replacement.receiver.snapshots, let seed = snapshots.previewFrame(),
+            seed.firstPacketAt >= max(started, resumed - Self.maximumSeedAge)
         else {
             throw IPhoneUseError(
                 "recording_refresh_unverified",
                 "Replacement source has no verified new image or compatible clock")
         }
         try job.writer.prepare(seed.pixels) // Reject dimensions changing within this MP4.
-        job.snapshots = replacement.snapshots
-        job.snapshotBaseline = replacement.snapshots.status()
         job.sharedTimestamp = nil // New SSRC/timestamp epoch; anchor to monotonic recording time.
         job.refreshStarted = nil
-        let generation = job.sourceGeneration
-        replacement.snapshots.setRecordingHandler { [weak self, weak job] frame in
-            guard let self, let job else { return }
-            self.enqueue(frame, job: job, generation: generation)
-        }
+        try subscribeReplacement(job, to: snapshots, after: started)
         return false
     }
 }

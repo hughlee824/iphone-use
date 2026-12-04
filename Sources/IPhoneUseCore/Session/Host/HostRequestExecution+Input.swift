@@ -77,6 +77,7 @@ extension HostRequestExecution {
         if config.backend == "apple-native", let raw = target.context["screenContext"] as? [String: Any] {
             postActionSourceContext = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
         }
+        prepareActionPreview(target)
         if ["type", "press"].contains(action!.kind), let field = action!.textRegion {
             textObservationOptions = NativeTextObservationOptions(
                 field: field, ignoring: action!.ignoredScreenRect)
@@ -105,5 +106,15 @@ extension HostRequestExecution {
                     "Input reports were queued; inspect the new screenshot to judge the result. Input was not replayed."
             ]
         }
+    }
+
+    private func prepareActionPreview(_ target: ObservedTarget) {
+        guard let kind = PreviewActionKind(rawValue: operation), let gesture = target.gesture,
+            let warmup = (backend as? AppleDeviceBackend)?.tapWarmup else { return }
+        if let frame = warmup.frameForTap(), let rotation = target.context["displayRotation"] as? String {
+            automaticPreview = PreparedActionPreview(frame: frame, rotation: rotation, kind: kind,
+                                                      protectedBounds: gesture.screenGuard.regions.map(\.rect))
+        }
+        response["tapPreviewWarmup"] = warmup.reportedStatus
     }
 }

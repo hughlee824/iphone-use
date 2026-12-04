@@ -17,6 +17,7 @@ final class SessionHost {
     private var previewCheckPending = false
     private var lastPreviewCheck = 0.0
     private var signals: [DispatchSourceSignal] = []
+    private var startupWatch: DispatchSourceRead?
     private var backendInfo: [String: Any] = [:]
 
     init(
@@ -36,7 +37,7 @@ final class SessionHost {
         backend.setEventDeliveryQueue(work)
     }
 
-    func run() throws {
+    func run(startupInput: FileHandle = .standardInput) throws {
         try? diagnostics?.lifecycle("connect", level: .info)
         do {
             let server = try JSONServer(path: paths.socket)
@@ -47,45 +48,60 @@ final class SessionHost {
             server.onFailure = { [self] error in
                 control.async { self.close(reason: "ipc_failed: \(error)") }
             }
-            for number in [SIGTERM, SIGINT] {
-                signal(number, SIG_IGN)
-                let source = DispatchSource.makeSignalSource(signal: number, queue: control)
-                source.setEventHandler { [self] in close(reason: "signal") }
-                source.resume()
-                signals.append(source)
-            }
+            installShutdownHandlers(startupInput)
             server.start { [self] in
                 control.async {
                     guard self.lifecycle.phase == .starting else { return }
-                    self.work.async {
-                        do {
-                            let info = try self.backend.start()
-                            self.control.async {
-                                self.backendInfo = info
-                                guard self.lifecycle.phase == .starting else { return }
-                                self.lifecycle.ready(at: ProcessInfo.processInfo.systemUptime)
-                                self.startTimer()
-                            }
-                        } catch {
-                            try? saveJSON(
-                                [
-                                    "code": (error as? IPhoneUseError)?.code ?? "host_start_failed",
-                                    "message": String(describing: error)
-                                ],
-                                to: self.paths.directory.appendingPathComponent("startup-error.json"))
-                            self.control.async { self.close(reason: "startup_failed") }
-                        }
-                    }
+                    self.work.async { self.startBackend(startupInput) }
                 }
             }
+            startupWatch?.resume()
             done.wait()
             timer?.cancel()
             signals.forEach { $0.cancel() }
             try? FileManager.default.removeItem(atPath: paths.socket)
         } catch {
-            let cleanup = backend.stop()
+            var cleanup = backend.stop()
+            cleanup["session"] = config.session
+            cleanup["hostPid"] = ProcessInfo.processInfo.processIdentifier
             try? saveJSON(cleanup, to: paths.directory.appendingPathComponent("startup-cleanup.json"))
             throw error
+        }
+    }
+
+    private func startBackend(_ startupInput: FileHandle) {
+        do {
+            let info = try backend.start()
+            control.async { [self] in
+                backendInfo = info
+                guard lifecycle.phase == .starting else { return }
+                lifecycle.ready(at: ProcessInfo.processInfo.systemUptime)
+                startTimer()
+                if config.notifyWhenReady == true, !SessionStartupHandoff.notify(startupInput, ready: true) {
+                    close(reason: "connect_abandoned")
+                }
+            }
+        } catch {
+            try? saveJSON(
+                ["code": (error as? IPhoneUseError)?.code ?? "host_start_failed", "message": String(describing: error)],
+                to: paths.directory.appendingPathComponent("startup-error.json"))
+            if config.notifyWhenReady == true { SessionStartupHandoff.notify(startupInput, ready: false) }
+            control.async { self.close(reason: "startup_failed") }
+        }
+    }
+
+    private func installShutdownHandlers(_ startupInput: FileHandle) {
+        for number in [SIGTERM, SIGINT] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: control)
+            source.setEventHandler { [self] in close(reason: "signal") }
+            source.resume()
+            signals.append(source)
+        }
+        if config.startupHandoff == true {
+            startupWatch = SessionStartupHandoff.watch(startupInput, queue: control) { [weak self] in
+                self?.close(reason: "connect_abandoned")
+            }
         }
     }
 
@@ -169,7 +185,10 @@ final class SessionHost {
     private func close(reason: String, requestID: String? = nil, reply: JSONServer.Reply? = nil) {
         guard lifecycle.phase != .closing else { return }
         lifecycle.close()
-        if reason == "signal" || reason.hasPrefix("ipc_failed") { backend.cancelCurrent() }
+        startupWatch?.cancel()
+        if reason == "signal" || reason == "connect_abandoned" || reason.hasPrefix("ipc_failed") {
+            backend.cancelCurrent()
+        }
         timer?.cancel()
         server?.stopAccepting()
         // Already admitted work finishes first on this same serial queue.
@@ -184,20 +203,13 @@ final class SessionHost {
             do { try observations.clear(); cleanup["observationCacheRemoved"] = true } catch {
                 cleanup["observationCacheRemoved"] = false; cleanup["cacheError"] = String(describing: error)
             }
-            let stopped =
-                config.backend == "apple-native"
-                ? cleanup["backendStopped"] as? Bool == true
-                : cleanup["runnerProcessExited"] as? Bool == true
-            let clean =
-                stopped && touchPasteCleanup["pasteboardRestoreAcknowledged"] as? Bool == true
-                && touchPasteCleanup["connectionsClosed"] as? Bool == true
-                && cleanup["shutdownAcknowledged"] as? Bool == true
-                && cleanup["observationCacheRemoved"] as? Bool == true
+            let clean = SessionExit.clean(cleanup, config: config)
             var result: [String: Any] = [
                 "session": config.session, "reason": reason,
                 "hostPid": ProcessInfo.processInfo.processIdentifier, "backend": finalBackendInfo,
                 "cleanup": cleanup, "endedAt": Date().timeIntervalSince1970
             ]
+            result["requestID"] = requestID
             do {
                 try saveJSON(result, to: paths.exit)
                 try diagnostics?.lifecycle(reason.hasPrefix("ipc_failed") ? "ipc_failed" : reason,
@@ -231,6 +243,9 @@ public func runHost(directory: URL) throws {
         default: throw IPhoneUseError("unsupported_backend", "Unknown session backend")
         }
         let host = SessionHost(config: config, paths: paths, backend: backend)
+        let cacheLease = config.startupHandoff == true
+            ? try SessionCacheGuard.launch(paths, session: config.session, cache: host.observations) : nil
+        defer { try? cacheLease?.close() }
         try host.run()
     } catch {
         try? saveJSON(

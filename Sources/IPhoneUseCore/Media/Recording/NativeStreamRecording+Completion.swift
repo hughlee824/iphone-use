@@ -4,36 +4,30 @@ import CoreVideo
 extension NativeStreamRecording {
     func facts(_ job: Job) -> [String: Any] {
         if let result = job.result { return result }
+        let counters = job.counters
         return [
             "recordingID": job.id,
-            "state": job.firstFrameAt == nil
-                ? (job.snapshots == nil ? "waiting_for_keyframe" : "waiting_for_frame") : "recording",
+            "state": job.firstFrameAt == nil ? "waiting_for_frame" : "recording",
             "method": "native_rtp", "codec": "hevc",
             "path": job.directory.appendingPathComponent("screen.mp4").path,
             "requestedDurationSeconds": job.duration, "startedAt": job.startedAt,
             "mediaSessionID": job.mediaID,
             "displayRotation": job.rotation, "rtpClockRate": job.writer.timescale,
-            "clockSource": job.usesSharedFrames
-                ? "rtcp_sender_reports_with_host_start_anchor" : "rtcp_sender_reports",
-            "rtpPackets": job.packets, "writtenFrames": job.writer.frames,
-            "encoding": job.usesSharedFrames
-                ? "shared_decoded_pixels_then_hevc_encode" : "apple_vra_decode_then_hevc_encode",
+            "clockSource": "rtcp_sender_reports_with_host_start_anchor",
+            "rtpPackets": counters.packets, "writtenFrames": job.writer.frames,
+            "encoding": "shared_decoded_pixels_then_hevc_encode",
             "initialCachedFrameAgeSeconds": job.decodedSeedAge as Any? ?? NSNull(),
             "sourceRefreshes": job.sourceRefreshes,
-            "withheldResolutionFrames": job.writer.withheldResolutionFrames,
+            "withheldResolutionFrames": counters.reduced,
             "reducedResolutionPolicy": "decode_references_hold_previous_presented_frame",
-            "droppedAccessUnits": job.parser.droppedUnits,
-            "discontinuities": job.parser.discontinuities, "malformedPackets": job.parser.malformedPackets,
-            "startupDroppedAccessUnits": job.startupDroppedUnits,
+            "droppedAccessUnits": counters.dropped, "discontinuities": counters.gaps,
+            "malformedPackets": counters.malformed, "startupDroppedAccessUnits": 0,
             "fileValidated": false, "processStarted": false
         ]
     }
     func finish(_ job: Job, reason: String) {
-        if let snapshots = job.snapshots {
-            snapshots.setRecordingHandler(nil)
-        } else {
-            job.receiver?.setVideoHandler(nil)
-        }; timer?.cancel(); timer = nil
+        job.detach()
+        timer?.cancel(); timer = nil
         let stopped = now()
         let health = job.receiver?.health() ?? [:]
         var result = facts(job)
@@ -59,9 +53,7 @@ extension NativeStreamRecording {
             job.failure = IPhoneUseError(
                 "recording_media_lost", "Owned media lost health before recording stopped")
         }
-        let intact =
-            sharedDecoderIntact(job) && job.parser.malformedPackets == 0 && job.parser.discontinuities == 0
-            && job.parser.droppedUnits == job.startupDroppedUnits
+        let intact = job.counters.intact
         var lastFrameDuration = 1.0 / 60
         var tailTimingSource = "nominal_frame_duration"
         if normalStop, job.failure == nil, intact, let last = job.writer.lastFrameReceivedAt {
@@ -112,7 +104,7 @@ extension NativeStreamRecording {
                 Inspect the video to verify the intended app and action; file completion is not action\
                  confirmation.
                 """
-            if job.writer.withheldResolutionFrames > 0 {
+            if job.counters.reduced > 0 {
                 result["verification"] =
                     """
                     Reduced-resolution pictures were decoded for reference continuity but omitted from\

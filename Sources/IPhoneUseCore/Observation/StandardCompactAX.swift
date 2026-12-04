@@ -31,8 +31,9 @@ enum StandardCompactAX {
             }
         }
         if metadata["sourceTruncated"] as? Bool == true { fields.append("truncated=true") }
-        if let stability = metadata["postActionStability"] as? [String: Any], stability["stable"] as? Bool == false {
-            fields.append("stable=false")
+        if let stability = capture.stabilityReceipt {
+            if stability["stable"] as? Bool == false { fields.append("stable=false") }
+            fields += stabilityEvidence(stability)
         }
         let collection = metadata["axCollection"] as? [String: Any]
         if let omitted = collection?["omittedSupplementalCandidateCount"] as? Int, omitted > 0 {
@@ -40,6 +41,26 @@ enum StandardCompactAX {
         }
         if hasUnknownVisibility { fields.append("[eN?]=AX visibility unknown") }
         return fields.joined(separator: " ")
+    }
+
+    static func stabilityEvidence(_ stability: [String: Any]) -> [String] {
+        var fields: [String] = []
+        let before = stability["beforeAX"] as? [String: Any]
+        let change = stability["axFrameChange"] as? [String: Any]
+        if let stable = before?["stable"] as? Bool { fields.append("stable_before_ax=\(stable)") }
+        if let status = change?["status"] as? String { fields.append("ax_frame_change=\(status)") }
+        if let bounds = PresentedAX.rect(change?["changedBoundsPoints"]) {
+            fields.append("changed_bounds_pt=\(coordinates(bounds))")
+        }
+        let sampled = before ?? stability
+        if sampled["stableOutsideRegion"] as? Bool == true,
+            let rect = PresentedAX.rect(sampled["dynamicRegionPoints"]) {
+            fields.append("stable_outside_before_ax_pt=\(coordinates(rect))")
+        } else if sampled["reason"] as? String == "insufficient_capture_evidence" {
+            fields.append("preview_evidence=insufficient")
+        }
+        if stability["previewFallback"] as? Bool == true { fields.append("preview_fallback=native") }
+        return fields
     }
 
     static func lines(_ capture: CapturedObservation, id: String) -> [String] {

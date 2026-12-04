@@ -46,7 +46,8 @@ final class NativeTextPasteboard {
         return result
     }
 
-    func stage(_ text: String, sourceObservationID: String? = nil) throws {
+    func stage(_ text: String, sourceObservationID: String? = nil, beforeWrite: () throws -> Void = {},
+               checkLifetime: () throws -> Void = {}) throws {
         guard closed == nil, !writeUncertain else {
             throw IPhoneUseError(
                 "native_pasteboard_uncertain",
@@ -60,6 +61,9 @@ final class NativeTextPasteboard {
         let before = try pasteboardIO.snapshot()
         preparationPhase = owned == nil ? "read_original" : "read_owned_payload"
         let current = try pasteboardIO.read()
+        // Validate the input before the final clipboard identity check. A display read may take
+        // long enough for another client to replace the content we just backed up.
+        try beforeWrite()
         preparationPhase = "verify_backup_identity"
         guard try pasteboardIO.snapshot() == before else {
             throw IPhoneUseError(
@@ -72,9 +76,10 @@ final class NativeTextPasteboard {
                     "Another client changed the clipboard; close this session without restoring over their content"
                 )
             }
-        } else {
-            original = current
         }
+        // Even the final metadata request may stall. This last lifetime check does no I/O.
+        try checkLifetime()
+        if owned == nil { original = current }
         // Every explicit text action gets a new identity, even for identical bytes.
         transactionID = UUID().uuidString
         self.sourceObservationID = sourceObservationID

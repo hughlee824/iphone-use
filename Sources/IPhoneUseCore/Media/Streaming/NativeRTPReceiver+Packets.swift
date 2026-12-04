@@ -34,7 +34,6 @@ extension NativeRTPReceiver {
             if received == 0 { highest = sequence } else if delta > 0 { highest &+= UInt32(delta) }
             received += 1; lastPacket = now()
             let packet = Data(bytes.prefix(count))
-            videoHandler?(packet)
             if snapshotFormatSupported { snapshots?.receive(packet, at: lastPacket!) }
         }
     }

@@ -2,7 +2,7 @@ import Foundation
 import AppleNativeBridge
 
 // Calls are serialized on the capture owner's work queue. The shared recording sink
-// owns its timer/packet queue; signal cancellation only flips a thread-safe flag.
+// owns its timer/frame queue; signal cancellation only flips a thread-safe flag.
 final class RunnerNativeRecording {
     let recording: NativeStreamRecording
     let cancellation: NativeCancellation
@@ -40,10 +40,11 @@ final class RunnerNativeRecording {
         previewDevice: NativePreviewDevice = .unknown,
         previewGeometry: ((NativeDisplay) throws -> RunnerPreviewGeometry)? = nil,
         now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+        recording: NativeStreamRecording? = nil,
         connect: @escaping () throws -> RunnerRecordingConnection
     ) {
         previewEventsURL = root.deletingLastPathComponent().appendingPathComponent("preview-events.jsonl")
-        recording = NativeStreamRecording(root: root); self.cancellation = cancellation
+        self.recording = recording ?? NativeStreamRecording(root: root); self.cancellation = cancellation
         self.connect = connect; self.now = now
         self.previewGeometry = previewGeometry
         self.previewDevice = previewDevice
@@ -59,11 +60,10 @@ final class RunnerNativeRecording {
             connect: { try RunnerMediaConnection.open(device: device, cancellation: cancellation) })
     }
 
-    func start(duration: Double) throws -> [String: Any] {
+    func start(duration: Double, onPreparationFailure: ([String: Any]) -> Void = { _ in }) throws -> [String: Any] {
         _ = try NativeRecordingOptions.duration(["duration": duration])
         try requireReadyToRecord()
-        // Recording readiness must not tear down an independently running
-        // preview (in particular when the screen is locked).
+        // Check the display before touching a running preview, which may be showing the lock screen.
         if preview != nil { try connection?.verifyDisplay() }
         if preview == nil { releaseMedia() }
         guard failure == nil else { throw IPhoneUseError("recording_reconnect_required", failure!) }
@@ -72,26 +72,22 @@ final class RunnerNativeRecording {
         var preparing = true
         do {
             let media = try connection ?? connect(); connection = media
-            if try media.synchronizeRecordingOrientation() {
-                // An explicit recording needs a verified fixed transform even
-                // when the read-only viewer can follow stale-metadata rotations.
+            let clockWaitMs = try media.prepareRecordingSource(cancellation: cancellation) {
                 try validateRefreshedPreview(media)
                 if preview != nil { try attachPreview() }
             }
-            try media.verifyDisplay()
             try cancellation.check()
             preparing = false
-            let result = try recording.start(
+            var result = try recording.start(
                 duration: duration, receiver: media.source, mediaID: media.sessionID,
-                rotation: media.rotation,
-                snapshots: preview == nil ? nil : media.previewReceiver?.snapshots)
+                rotation: media.rotation)
+            result["clockWaitMs"] = clockWaitMs
             currentRecordingID = result["recordingID"] as? String
             return result
         } catch {
-            // A rebound preview can decode before RTCP has confirmed the
-            // recording clock. This pre-writer rejection must not tear down a
-            // healthy shared preview or poison its next explicit recording.
-            if (error as? IPhoneUseError)?.code == "native_recording_format_unavailable",
+            // Recording requires an unlocked display even after the clock wait. A viewer does not.
+            let code = (error as? IPhoneUseError)?.code
+            if code == "native_recording_format_unavailable" || code == "device_locked",
                 preview != nil, !recording.isActive,
                 connection?.source.health()["healthy"] as? Bool == true {
                 throw error
@@ -99,15 +95,14 @@ final class RunnerNativeRecording {
             if recoverPreview(error) { throw error }
             failure = String(describing: error)
             preview?.suspend(failure!); preview?.close(); preview = nil
-            let hadConnection = connection != nil
-            releaseMedia()
-            let ownedCleanup = hadConnection ? cleanup : nil
-            if let facts = (error as? ActionFailure)?.result?["recordingCleanup"] as? [String: Any] {
-                cleanup = facts
-            }
-            // Format/clock validation in recording.start also precedes writer creation.
-            if recordingOnly, preparing || (error as? IPhoneUseError)?.code == "native_recording_format_unavailable" {
-                resetReleasedRecordingPreparation(error, ownedCleanup: ownedCleanup)
+            let ownedCleanup = releaseFailedRecordingStart(error)
+            // Writer setup can throw before an ID exists. Always report the owned close,
+            // but only clear the failure for a proven, recoverable pre-writer rejection.
+            if recordingOnly {
+                onPreparationFailure(cleanup)
+                if preparing || code == "native_recording_format_unavailable" {
+                    resetReleasedRecordingPreparation(error, ownedCleanup: ownedCleanup)
+                }
             }
             throw error
         }
@@ -244,7 +239,6 @@ final class RunnerNativeRecording {
         guard failure == nil else { throw IPhoneUseError("preview_cleanup_failed", failure!) }
         return ["state": "stopped", "mediaRetainedForRecording": recording.isActive]
     }
-
 }
 
 extension RunnerNativeRecording {

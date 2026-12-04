@@ -121,7 +121,9 @@ struct NativeInputPreflight {
             record([
                 "attempt": attempt, "captureError": (error as? IPhoneUseError)?.code ?? "capture_failed",
                 "captureDiagnostics": (error as? IPhoneUseError)?.diagnostics ?? [:],
-                "phase": budget?.validationStartedAt == nil ? "preparation" : "apple_png_validation",
+                "phase": budget?.validationStartedAt == nil ? "preparation" :
+                    (budget?.validationSource == "preview_frame_request"
+                        ? "preview_frame_validation" : "apple_png_validation"),
                 "elapsedMs": (now() - started) * 1000
             ])
             throw error

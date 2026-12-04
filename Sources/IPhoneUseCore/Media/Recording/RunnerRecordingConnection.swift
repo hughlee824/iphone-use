@@ -56,10 +56,42 @@ extension RunnerRecordingConnection {
     func refreshPreview() throws { try verifyDisplay() }
     func preparePreviewValidation() throws {}
     func previewCanResumeAfterUnlock() throws -> Bool { try verifyDisplay(); return true }
-    func synchronizeRecordingOrientation() throws -> Bool {
-        guard let frameRotation = previewReceiver?.snapshots?.previewFrame()?.displayRotation,
-            frameRotation != rotation else { return false }
-        try refreshPreview()
-        return true
+    private var recordingOrientationConflict: Bool {
+        guard let direction = previewReceiver?.snapshots?.previewFrame(includeReducedResolution: true)?.displayRotation
+        else { return false }
+        return direction != rotation
     }
+
+    // A frame can arrive or rotate while RTCP is still establishing the timebase.
+    // Rebind at most once and require the replacement sender to establish its own clock.
+    func prepareRecordingSource(cancellation: NativeCancellation, didRefresh: () throws -> Void) throws -> Double {
+        let needsRefresh = recordingOrientationConflict
+        var waited = needsRefresh ? 0 : try awaitRecordingClock(cancellation: cancellation)
+        if needsRefresh || recordingOrientationConflict {
+            try cancellation.check()
+            try refreshPreview()
+            try didRefresh()
+            waited += try awaitRecordingClock(cancellation: cancellation)
+        }
+        try verifyDisplay()
+        guard !recordingOrientationConflict else {
+            throw IPhoneUseError("native_recording_format_unavailable",
+                                 "Decoded frame orientation conflicts with the recording display")
+        }
+        return waited
+    }
+
+    private func awaitRecordingClock(cancellation: NativeCancellation) throws -> Double {
+        let started = ProcessInfo.processInfo.systemUptime
+        let deadline = started + 3
+        while source.recordingConfiguration()["RTPClockRate"] as? Int32 == nil {
+            try cancellation.check()
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw IPhoneUseError("native_recording_format_unavailable", "RTP sender clock was not confirmed")
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return (ProcessInfo.processInfo.systemUptime - started) * 1000
+    }
+
 }

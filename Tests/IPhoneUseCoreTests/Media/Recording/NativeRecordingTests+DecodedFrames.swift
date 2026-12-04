@@ -9,9 +9,9 @@ extension NativeRecordingTests {
     func testSharedDecodedRecordingStartsOnStaticCacheWithoutKeyframeAndDetectsDamage() throws {
         for damage in [false, true] {
             let dir = try root(), units = try fixture(dir), source = RecordingSource(), clock = RecordingTestClock()
-            let snapshots = fixtureSnapshots()
+            let snapshots = try XCTUnwrap(source.snapshots)
             defer { snapshots.close() }
-            source.setVideoHandler { snapshots.receive($0, at: 98) }
+            source.receiveTime = { 99.75 }
             packets([units[0]], to: source)
             let deadline = Date().addingTimeInterval(2)
             while snapshots.previewFrame() == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
@@ -19,9 +19,9 @@ extension NativeRecordingTests {
             let recorder = NativeStreamRecording(root: dir, now: clock.now)
             defer { _ = recorder.close() }
             let started = try recorder.start(
-                duration: 30, receiver: source, mediaID: "unchanged", rotation: "rot0", snapshots: snapshots)
+                duration: 30, receiver: source, mediaID: "unchanged", rotation: "rot0")
             XCTAssertEqual(source.keyframeRequests, 0)
-            XCTAssertTrue(source.attached, "Decoded subscription must not overwrite the existing packet handler")
+            XCTAssertTrue(source.attached)
             XCTAssertEqual(recorder.status()["state"] as? String, "recording")
             // An observation of a quiet shared stream must fail closed without
             // invoking the backend's destructive orientation recovery callback.
@@ -46,9 +46,9 @@ extension NativeRecordingTests {
             clock.set(102)
             let result = try recorder.stop(id: (try XCTUnwrap(started["recordingID"] as? String)))
             XCTAssertEqual(result["fileValidated"] as? Bool, !damage)
-            XCTAssertEqual(result["initialCachedFrameAgeSeconds"] as? Double, 2)
+            XCTAssertEqual(result["initialCachedFrameAgeSeconds"] as? Double, 0.25)
             XCTAssertEqual(result["clockSource"] as? String, "rtcp_sender_reports_with_host_start_anchor")
-            XCTAssertTrue(source.attached)
+            XCTAssertFalse(source.attached)
             if !damage {
                 XCTAssertEqual(result["writtenFrames"] as? Int, 1)
                 let video = try XCTUnwrap(result["video"] as? [String: Any])
@@ -65,7 +65,7 @@ extension NativeRecordingTests {
             let finished = expectation(description: reason)
             var delivered: [(String, String)] = []
             var recorder: NativeStreamRecording!
-            recorder = fixtureRecorder(
+            recorder = NativeStreamRecording(
                 root: try root(), now: clock.now,
                 onFinish: { id, mediaID in
                     delivery.async {
@@ -92,7 +92,7 @@ extension NativeRecordingTests {
         }
     }
 
-    func testReceiverFeedsSnapshotAndRecordingIndependently() throws {
+    func testReceiverFeedsPreviewAndRecordingFromOneDecoder() throws {
         let units = try fixture(root())
         let socket = try FixtureUDPSocket()
         let sender = socket.descriptor
@@ -105,9 +105,13 @@ extension NativeRecordingTests {
             "RTCPEnabled": true, "RTCPSendInterval": 1.0, "SRTPCipherSuite": 0, "RxPayloadType": 100, "TilesPerFrame": 1
         ])
         endpoint.sin6_port = receiver.port.bigEndian
-        let source = RecordingSource(), recordingPacket = DispatchSemaphore(value: 0)
-        receiver.setVideoHandler { _ in recordingPacket.signal() }
-        source.setVideoHandler { data in
+        let source = RecordingSource()
+        let snapshots = try XCTUnwrap(receiver.snapshots)
+        source.snapshots = snapshots
+        let recorder = NativeStreamRecording(root: try root())
+        defer { _ = recorder.close() }
+        let started = try recorder.start(duration: 30, receiver: source, mediaID: "udp", rotation: "rot0")
+        source.sendPacket = { data in
             let sent = data.withUnsafeBytes { bytes in
                 withUnsafePointer(to: &endpoint) {
                     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -120,10 +124,21 @@ extension NativeRecordingTests {
         }
         let start = ProcessInfo.processInfo.systemUptime
         packets(units, to: source)
-        for _ in 0..<units.reduce(0, { $0 + $1.nals.count }) {
-            XCTAssertEqual(recordingPacket.wait(timeout: .now() + 1), .success)
+        let deadline = Date().addingTimeInterval(3)
+        while snapshots.status()["decodedFrames"] as? Int != units.count, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.005)
         }
-        let snapshots = try XCTUnwrap(receiver.snapshots)
+        XCTAssertEqual(snapshots.status()["decodedFrames"] as? Int, units.count)
+        let result = try recorder.stop(id: XCTUnwrap(started["recordingID"] as? String))
+        XCTAssertTrue(result["fileValidated"] as? Bool == true)
+        XCTAssertEqual(result["writtenFrames"] as? Int, units.count)
+        XCTAssertFalse(source.attached)
+        try verifyPreview(snapshots, receiver: receiver, after: start)
+    }
+
+    private func verifyPreview(
+        _ snapshots: NativeVideoSnapshot, receiver: NativeRTPReceiver, after start: Double
+    ) throws {
         XCTAssertNotNil(try snapshots.frame(after: start, timeout: 1, cancellation: NativeCancellation()))
         XCTAssertNil(
             try snapshots.frame(
@@ -139,11 +154,7 @@ extension NativeRecordingTests {
             try snapshots.frame(
                 after: ProcessInfo.processInfo.systemUptime, timeout: 0, cancellation: NativeCancellation()))
         snapshots.close()
-        // Closing only snapshots must not remove the recording subscription.
-        packets([units[0]], to: source)
-        for _ in units[0].nals { XCTAssertEqual(recordingPacket.wait(timeout: .now() + 1), .success) }
         XCTAssertEqual(snapshots.status()["closed"] as? Bool, true)
-        receiver.setVideoHandler(nil)
     }
     private func display(width: Int, height: Int) throws -> NativeDisplay {
         try NativeDisplay([

@@ -40,7 +40,9 @@ extension PreviewService {
         guard components.count == 4, components[0].isEmpty, components[1] == "v",
             let entry = registry.entry(token: String(components[2])) else { send(connection, code: 404); return }
         let resource = String(components[3])
-        guard ["", "favicon.png", "state", "frame", "gestures", "bezel"].contains(resource) else {
+        let resources = ["", "favicon.png", "state", "frame", "gestures", "bezel", "pin",
+                         "selected", "tap-settle", "tap-refresh", "input-frame"]
+        guard resources.contains(resource) else {
             send(connection, code: 404); return
         }
         lastActivity = ProcessInfo.processInfo.systemUptime
@@ -61,6 +63,16 @@ extension PreviewService {
         forward(target: target, resource: resource, entry: entry, source: source, on: connection)
     }
 
+    private func guardLease(_ url: URL, resource: String, device: String, source: PreviewRegistry.Source)
+        throws -> String? {
+        let expected = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first(where: { $0.name == "inputDevice" })?.value
+        guard resource == "input-frame" || expected != nil else { return nil }
+        guard expected == PreviewGuardProof.digest(device) else { throw PreviewSampleClient.unavailable }
+        let epoch = registry.idleGeneration(device: device)
+        return PreviewGuardProof.digest([device, source.owner, source.url, epoch].joined(separator: "|"))
+    }
+
     private func forward(
         target: String, resource: String, entry: PreviewRegistry.Entry,
         source: PreviewRegistry.Source, on connection: NWConnection
@@ -69,6 +81,11 @@ extension PreviewService {
         guard let url = URL(string: source.url + resource + (query.map { "?" + $0 } ?? "")) else {
             send(connection, code: 503); return
         }
+        let lease: String?
+        do { lease = try guardLease(url, resource: resource, device: entry.device, source: source) } catch {
+            send(connection, code: 409); return
+        }
+        let epoch = registry.idleGeneration(device: entry.device)
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
         session.dataTask(with: request) { [weak self, weak connection] data, response, error in
             guard let self, let connection else { return }
@@ -80,7 +97,8 @@ extension PreviewService {
                 }
                 guard let current = self.registry.source(
                     device: entry.device, now: ProcessInfo.processInfo.systemUptime),
-                    current.owner == source.owner, current.url == source.url else {
+                    current.owner == source.owner, current.url == source.url,
+                    self.registry.idleGeneration(device: entry.device) == epoch else {
                     self.send(connection, code: 409); return
                 }
                 guard error == nil, let response = response as? HTTPURLResponse, let data,
@@ -97,6 +115,7 @@ extension PreviewService {
                         headers[key] = String(describing: value)
                     }
                 }
+                headers["X-Preview-Guard-Lease"] = lease
                 self.send(connection, code: response.statusCode,
                           type: response.mimeType ?? "application/octet-stream", data: body, headers: headers)
             }

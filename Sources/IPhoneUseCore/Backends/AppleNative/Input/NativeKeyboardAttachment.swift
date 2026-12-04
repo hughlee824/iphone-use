@@ -123,7 +123,7 @@ extension AppleInputAttempt {
 
     func attachmentFrame(stage: String, budget: NativeCaptureBudget) throws -> CapturedObservation? {
         guard let attachment else { return nil }
-        let capture = { try self.backend.keyboardFocusFrame(budget: budget) }
+        let capture = { try self.keyboardFocusFrame(budget) }
         if stage == "after_clipboard" {
             let frame = try capture()
             try attachment.confirm(frame)
@@ -133,5 +133,17 @@ extension AppleInputAttempt {
         let frame = try attachment.settledFrame(original: screenGuard, capture: capture)
         visualGuard = try attachment.afterRegistration(frame, original: screenGuard)
         return frame
+    }
+}
+
+extension NativeInputFrames {
+    // Lazy keyboard registration releases the host's preview even if an independent viewer remains.
+    static func checkKeyboardHandoff(source: String?, keyboardAction: Bool,
+                                     registrationWillReleasePreview: Bool) throws {
+        guard source == "preview_decoded_frame", keyboardAction, registrationWillReleasePreview else { return }
+        throw ActionFailure(code: "stale_observation",
+            description: "Run text-prepare, then use its fresh observation before choosing the text action",
+            possiblyExecuted: false, requiresObservation: true,
+            result: ["keyboardPreparationRequired": true, "focusTapQueued": false, "inputReportsSent": 0])
     }
 }

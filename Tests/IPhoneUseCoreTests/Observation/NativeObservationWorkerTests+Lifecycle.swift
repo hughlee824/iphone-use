@@ -33,7 +33,7 @@ extension NativeObservationWorkerTests {
         XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
     }
 
-    func testRepeatedRebuildsAcrossThreadsThenDisconnectReleasesLastProcess() throws {
+    func testDisconnectReleasesLastProcessButPreservesEarlierMissingReceipts() throws {
         let worker = try worker(behavior: "if count == 2: sys.exit(1)")
         for _ in 0..<6 {
             let finished = DispatchSemaphore(value: 0)
@@ -48,8 +48,8 @@ extension NativeObservationWorkerTests {
         }
         let cleanup = worker.close()
         XCTAssertEqual(cleanup["processExited"] as? Bool, true)
-        XCTAssertEqual(cleanup["connectionClosed"] as? Bool, true)
-        XCTAssertEqual(cleanup["tunnelClosed"] as? Bool, true)
+        XCTAssertEqual(cleanup["connectionClosed"] as? Bool, false)
+        XCTAssertEqual(cleanup["tunnelClosed"] as? Bool, false)
         XCTAssertEqual(worker.close()["processExited"] as? Bool, true)
         XCTAssertThrowsError(try worker.read(cancelled: { false }))
     }

@@ -9,13 +9,13 @@ extension NativeRecordingTests {
         for scenario in ["same", "rotation", "cancelled", "deadline", "clock"] {
             let dir = try root(), units = try fixture(dir), clock = RecordingTestClock()
             let old = RecordingSource(), replacement = RecordingSource()
-            let first = try cache(old, units: units, at: 98)
+            let first = try cache(old, units: units, at: 99.75)
             let next = try cache(replacement, units: units, at: 104)
             defer { first.close(); next.close() }
             let recorder = NativeStreamRecording(root: dir, now: clock.now)
             defer { _ = recorder.close() }
             let start = try recorder.start(
-                duration: 20, receiver: old, mediaID: "old", rotation: "rot0", snapshots: first)
+                duration: 20, receiver: old, mediaID: "old", rotation: "rot0")
             let id = try XCTUnwrap(start["recordingID"] as? String)
             XCTAssertEqual(recorder.status()["state"] as? String, "recording")
             clock.set(102)
@@ -28,7 +28,7 @@ extension NativeRecordingTests {
                     if scenario == "cancelled" { throw IPhoneUseError("native_cancelled", "cancelled") }
                     if scenario == "clock" { replacement.configuration["RTPClockRate"] = Int32(90000) }
                     return NativeStreamRecording.SharedSource(
-                        receiver: replacement, snapshots: next,
+                        receiver: replacement,
                         mediaID: "replacement", rotation: scenario == "rotation" ? "rot90" : "rot0",
                         geometryChanged: scenario == "rotation")
                 }
@@ -50,12 +50,12 @@ extension NativeRecordingTests {
     func testColdEncoderPreparationDoesNotSubscribeOrConsumeRecordingDuration() throws {
         let dir = try root(), units = try fixture(dir), source = RecordingSource(),
             clock = RecordingTestClock()
-        let snapshots = fixtureSnapshots()
+        let snapshots = try XCTUnwrap(source.snapshots)
         defer { snapshots.close() }
         let preparation = DispatchSemaphore(value: 0),
             delivered = expectation(description: "preview continues during preparation")
-        source.setVideoHandler { snapshots.receive($0, at: clock.now()) }
-        clock.set(98)
+        source.receiveTime = clock.now
+        clock.set(99.75)
         DispatchQueue.global().async {
             self.packets(
                 units, to: source,
@@ -76,7 +76,7 @@ extension NativeRecordingTests {
                 NativeVideoWriter(
                     url: url, timescale: scale, orientation: orientation,
                     beforeEncoderSetup: {
-                        clock.set(101); preparation.signal()
+                        clock.set(101.75); preparation.signal()
                         let deadline = Date().addingTimeInterval(2)
                         while snapshots.status()["decodedFrames"] as? Int != units.count, Date() < deadline {
                             Thread.sleep(forTimeInterval: 0.005)
@@ -87,7 +87,7 @@ extension NativeRecordingTests {
             })
         defer { _ = recorder.close() }
         let started = try recorder.start(
-            duration: 30, receiver: source, mediaID: "cold", rotation: "rot0", snapshots: snapshots)
+            duration: 30, receiver: source, mediaID: "cold", rotation: "rot0")
         wait(for: [delivered], timeout: 3)
         XCTAssertEqual(recorder.status()["state"] as? String, "recording")
         clock.set(104)
@@ -96,32 +96,34 @@ extension NativeRecordingTests {
         XCTAssertEqual(
             result["writtenFrames"] as? Int, 1, "Only the current seed is admitted after preparation")
         XCTAssertEqual(result["elapsedSeconds"] as? Double, 2)
-        XCTAssertEqual(result["initialCachedFrameAgeSeconds"] as? Double, 1)
+        XCTAssertEqual(result["initialCachedFrameAgeSeconds"] as? Double, 0.25)
         XCTAssertEqual(source.keyframeRequests, 0)
     }
 
-    func testMissingSharedFrameStillWaitsWithoutTakingOverPacketHandler() throws {
-        let source = RecordingSource(), snapshots = NativeVideoSnapshot()
+    func testMissingSharedFrameRequestsKeyframeAndWaitsForDecodedPixels() throws {
+        let source = RecordingSource(), snapshots = try XCTUnwrap(source.snapshots)
         defer { snapshots.close() }
-        source.setVideoHandler { _ in }
         let recorder = NativeStreamRecording(root: try root())
         defer { _ = recorder.close() }
         let result = try recorder.start(
-            duration: 2, receiver: source, mediaID: "empty", rotation: "rot0", snapshots: snapshots)
+            duration: 2, receiver: source, mediaID: "empty", rotation: "rot0")
         XCTAssertEqual(result["state"] as? String, "waiting_for_frame")
         XCTAssertTrue(recorder.isActive)
         XCTAssertTrue(source.attached)
+        XCTAssertEqual(source.keyframeRequests, 1)
     }
 
-    func testSharedDecodedBurstKeepsRTPSpacingWhenReceiveTimesQuantizeTogether() throws {
-        let dir = try root(), units = try fixture(dir), source = RecordingSource(),
-            clock = RecordingTestClock()
-        let snapshots = fixtureSnapshots()
+    func testSharedDecodedBurstKeepsRTPSpacingThroughTimestampWrap() throws {
+        let dir = try root(), source = RecordingSource(), clock = RecordingTestClock()
+        let units = try fixture(dir).map {
+            NativeVideoAccessUnit(timestamp: (UInt32.max - 12000) &+ $0.timestamp, nals: $0.nals, keyframe: $0.keyframe)
+        }
+        let snapshots = try XCTUnwrap(source.snapshots)
         defer { snapshots.close() }
         let recorder = NativeStreamRecording(root: dir, now: clock.now)
         defer { _ = recorder.close() }
-        var id: String?, receivedAt = 98.0
-        source.setVideoHandler { snapshots.receive($0, at: receivedAt) }
+        var id: String?, receivedAt = 99.75
+        source.receiveTime = { receivedAt }
         packets(
             units, to: source,
             beforeUnit: { unit in
@@ -131,11 +133,9 @@ extension NativeRecordingTests {
                         Thread.sleep(forTimeInterval: 0.005)
                     }
                     XCTAssertNotNil(snapshots.previewFrame())
-                    id =
-                        try? recorder.start(
-                            duration: 30, receiver: source, mediaID: "burst", rotation: "rot0",
-                            snapshots: snapshots)[
-                            "recordingID"] as? String
+                    let result = try? recorder.start(
+                        duration: 30, receiver: source, mediaID: "burst", rotation: "rot0")
+                    id = result?["recordingID"] as? String
                     receivedAt = 101
                 }
             })
@@ -153,8 +153,8 @@ extension NativeRecordingTests {
     }
     private func cache(_ source: RecordingSource, units: [NativeVideoAccessUnit], at time: Double) throws
         -> NativeVideoSnapshot {
-        let snapshots = fixtureSnapshots()
-        source.setVideoHandler { snapshots.receive($0, at: time) }
+        let snapshots = try XCTUnwrap(source.snapshots)
+        source.receiveTime = { time }
         self.packets([units[0]], to: source)
         let deadline = Date().addingTimeInterval(2)
         while snapshots.previewFrame() == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }

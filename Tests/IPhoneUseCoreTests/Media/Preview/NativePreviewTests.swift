@@ -34,7 +34,8 @@ final class NativePreviewTests: XCTestCase {
     }
 
     func withPreviewReceiver(
-        profiles: [UInt8: UInt8] = [:], _ body: (NativeRTPReceiver, (UInt8) -> Void) throws -> Void
+        profiles: [UInt8: UInt8] = [:], decode: ((NativeVideoAccessUnit) throws -> NativeDecodedVideoFrame?)? = nil,
+        _ body: (NativeRTPReceiver, (UInt8) -> Void) throws -> Void
     ) throws {
         var pixels: CVPixelBuffer?
         XCTAssertEqual(
@@ -43,7 +44,7 @@ final class NativePreviewTests: XCTestCase {
         let receiver = try NativeRTPReceiver(
             deviceAddress: "::1", captureSnapshots: true,
             makeSnapshots: {
-                NativeVideoSnapshot(decode: { _ in frame }, resetDecoder: {})
+                NativeVideoSnapshot(decode: decode ?? { _ in frame }, resetDecoder: {})
             })
         defer { receiver.close() }
         let sender = socket(AF_INET6, SOCK_DGRAM, 0)

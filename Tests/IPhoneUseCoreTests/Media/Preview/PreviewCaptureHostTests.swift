@@ -54,6 +54,35 @@ final class PreviewCaptureHostTests: XCTestCase {
         XCTAssertNotNil(host.media.previewStatus["url"])
     }
 
+    func testWarmReleaseOnlyStopsUnclaimedSessionStream() throws {
+        let (host, connection) = try fixture()
+        let temporary = try host.media.reservePreview(options: .init(port: 0))
+        let port = try XCTUnwrap(temporary["port"] as? Int)
+        _ = try host.media.stopPreview()
+        let owner = UUID().uuidString
+        let warm: [String: Any] = ["op": "preview-warm", "version": 1, "port": port,
+                                   "owner": owner, "hostPID": getpid()]
+        let release: [String: Any] = ["op": "release-warm", "version": 1, "owner": owner]
+        let warmed = try host.result(warm)
+        let status = try host.result(["op": "status", "version": 1, "owner": owner])
+        let preview = try XCTUnwrap(status["preview"] as? [String: Any])
+        XCTAssertEqual(preview["url"] as? String, try XCTUnwrap(warmed["url"] as? String))
+        _ = try host.result(["op": "release-warm", "version": 1, "owner": UUID().uuidString])
+        XCTAssertEqual(connection.closed, 0)
+        _ = try host.result(release)
+        XCTAssertEqual(connection.closed, 1)
+        _ = try host.result(warm)
+        _ = try host.result(["version": 1, "op": "preview-start", "port": port])
+        _ = try host.result(release)
+        XCTAssertNotNil(host.media.preview)
+        XCTAssertEqual(connection.closed, 1)
+        _ = try host.result(["version": 1, "op": "preview-stop"])
+        _ = try host.result(["version": 1, "op": "preview-start", "port": port])
+        _ = try host.result(warm)
+        _ = try host.result(release)
+        XCTAssertNotNil(host.media.preview)
+    }
+
     func testStoppingPreviewKeepsIndependentRecording() throws {
         let (host, connection) = try fixture()
         _ = try host.media.startPreview(options: .init(port: 0))

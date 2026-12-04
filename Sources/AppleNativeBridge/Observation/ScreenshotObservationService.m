@@ -1,4 +1,4 @@
-#import "ObservationWorker.h"
+#import "InputStateReader.h"
 #import "../Transport/DTXReadOnlyRequest.h"
 #import <objc/message.h>
 #import <dlfcn.h>
@@ -34,45 +34,56 @@ NSDictionary *ASRunScreenshotObservation(NSString *device, ASObservationCommands
         NSError *channelError;
         deviceInfo=[[ASNativeChannel alloc] initWithConnectedFileDescriptor:[provider openService:@"com.apple.coredevice.deviceinfo"] versionFlags:provider.versionFlags handshake:NO peerInfo:NULL error:&channelError];
         if(!deviceInfo) ASNativeChannelFail(channelError, @"DeviceInfo channel failed");
-        [commands ready];
-        while ([commands next]) { @autoreleasepool {
-            NSTimeInterval began = NSDate.date.timeIntervalSince1970;
-            double displayBeforeStarted = Now();
-            NSDictionary *displayBefore = ASReadDisplayInfo(deviceInfo);
-            double requestStarted = Now();
-            if (![commands canStartScreenshotAt:requestStarted]) {
-                [commands publish:@{@"deviceID":device, @"samplingEnded":@YES, @"displayBefore":displayBefore}];
-                continue;
-            }
-            id value = ASDTXReadOnlyRequest(channel, @"takeScreenshot", 4, connectionState, @"Screenshot");
-            double requestFinished = Now();
-            if (![value isKindOfClass:NSData.class] || [value length] < 8 || [value length] > 32 * 1024 * 1024)
-                Fail(@"Invalid screenshot payload");
-            NSData *png = value;
-            const unsigned char magic[] = {137,80,78,71,13,10,26,10};
-            if (memcmp(png.bytes, magic, 8)) Fail(@"Screenshot is not PNG");
-            double displayStarted = Now();
-            NSDictionary *display = ASReadDisplayInfo(deviceInfo);
-            double displayFinished = Now();
-            NSString *encoded = [png base64EncodedStringWithOptions:0];
-            double encodedAt = Now();
-            NSDictionary *timings = @{@"takeScreenshotMs":@((requestFinished-requestStarted)*1000),
-                @"displayBeforeQueryMs":@((requestStarted-displayBeforeStarted)*1000),
-                @"displayQueryMs":@((displayFinished-displayStarted)*1000),
-                @"base64EncodeMs":@((encodedAt-displayFinished)*1000),
-                @"beforePublishMs":@((encodedAt-displayBeforeStarted)*1000),
-                @"requestStartedUptime":@(requestStarted), @"requestFinishedUptime":@(requestFinished)};
-            [commands publish:@{@"deviceID":device, @"png":encoded, @"screenshotTimings":timings,
-                @"displayBefore":displayBefore, @"display":display,
-                @"startedAt":@(began), @"finishedAt":@(NSDate.date.timeIntervalSince1970)}];
-        }}
+        ASWithInputStateReader(device, deviceInfo, cleanup, ^(ASInputStateReader readState) {
+            [commands readyWithInputStateAvailable:readState != nil];
+            while ([commands next]) { @autoreleasepool {
+                if (commands.inputState) {
+                    [commands publish:readState()];
+                    continue;
+                }
+                NSTimeInterval began = NSDate.date.timeIntervalSince1970;
+                double displayBeforeStarted = Now();
+                NSDictionary *displayBefore = ASReadDisplayInfo(deviceInfo);
+                double requestStarted = Now();
+                if (![commands canStartScreenshotAt:requestStarted]) {
+                    [commands publish:@{@"deviceID":device, @"samplingEnded":@YES, @"displayBefore":displayBefore}];
+                    continue;
+                }
+                id value = ASDTXReadOnlyRequest(channel, @"takeScreenshot", 4, connectionState, @"Screenshot");
+                double requestFinished = Now();
+                if (![value isKindOfClass:NSData.class] || [value length] < 8 || [value length] > 32 * 1024 * 1024)
+                    Fail(@"Invalid screenshot payload");
+                NSData *png = value;
+                const unsigned char magic[] = {137,80,78,71,13,10,26,10};
+                if (memcmp(png.bytes, magic, 8)) Fail(@"Screenshot is not PNG");
+                double displayStarted = Now();
+                NSDictionary *display = ASReadDisplayInfo(deviceInfo);
+                double displayFinished = Now();
+                NSString *encoded = [png base64EncodedStringWithOptions:0];
+                double encodedAt = Now();
+                NSDictionary *timings = @{@"takeScreenshotMs":@((requestFinished-requestStarted)*1000),
+                    @"displayBeforeQueryMs":@((requestStarted-displayBeforeStarted)*1000),
+                    @"displayQueryMs":@((displayFinished-displayStarted)*1000),
+                    @"base64EncodeMs":@((encodedAt-displayFinished)*1000),
+                    @"beforePublishMs":@((encodedAt-displayBeforeStarted)*1000),
+                    @"requestStartedUptime":@(requestStarted), @"requestFinishedUptime":@(requestFinished)};
+                [commands publish:@{@"deviceID":device, @"png":encoded, @"screenshotTimings":timings,
+                    @"displayBefore":displayBefore, @"display":display,
+                    @"startedAt":@(began), @"finishedAt":@(NSDate.date.timeIntervalSince1970)}];
+            }}
+        });
     } @catch (NSException *exception) { failure = exception; }
     @finally {
         [deviceInfo cancel];
         if (connection) ((void(*)(id,SEL))objc_msgSend)(connection,NSSelectorFromString(@"cancel"));
-        if (fd >= 0 && !handed) close(fd);
-        cleanup[@"connectionClosed"] = @(handed && dispatch_semaphore_wait(disconnected,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC)) == 0);
-        cleanup[@"tunnelClosed"] = @([provider close]);
+        // Before DTX takes ownership, no disconnect callback can arrive.
+        BOOL transportClosed = handed
+            ? dispatch_semaphore_wait(disconnected, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0
+            : (fd < 0 || close(fd) == 0);
+        BOOL lockdownClosed = !cleanup[@"lockdownClosed"] || [cleanup[@"lockdownClosed"] boolValue];
+        if (fd >= 0) cleanup[@"screenshotTransportClosed"] = @(transportClosed);
+        cleanup[@"connectionClosed"] = (transportClosed && lockdownClosed) ? @YES : @NO;
+        cleanup[@"tunnelClosed"] = provider ? @([provider close]) : (failure.userInfo[@"tunnelReleaseAcknowledged"] ?: @YES);
     }
     if (failure) @throw [NSException exceptionWithName:failure.name reason:failure.reason userInfo:@{@"cleanup":cleanup}];
     return cleanup;

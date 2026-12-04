@@ -11,6 +11,7 @@ final class NativeObservationWorker {
         let mailbox = ObservationWorkerOutput()
         let drained = DispatchGroup()
         let generation = UUID().uuidString
+        var inputStateAvailable = false
         var cleanup: [String: Any]?
     }
     let device: String
@@ -42,24 +43,11 @@ final class NativeObservationWorker {
             if let startBefore, uptime >= startBefore { throw samplingEnded }
             do {
                 let current = try open(deadline: deadline, cancelled: cancelled)
-                let identifier = UUID().uuidString
                 if let startBefore, uptime >= startBefore { throw samplingEnded }
-                var command: [String: Any] = ["op": "capture", "id": identifier, "generation": current.generation]
+                var command: [String: Any] = ["op": "capture"]
                 if let focusPoint { command["focusPoint"] = ["x": focusPoint.x, "y": focusPoint.y] }
                 command["screenshotStartDeadline"] = startBefore
-                try send(command, to: current)
-                let response = try wait(current, deadline: deadline, cancelled: cancelled)
-                guard response["event"] as? String == "result", response["id"] as? String == identifier,
-                    let payload = response["value"] as? [String: Any], payload["deviceID"] as? String == device,
-                    connection === current, !revoked.isCancelled, !cancelled(), uptime < deadline else {
-                    throw IPhoneUseError(
-                        "observation_worker_stale", "Observation response no longer belongs to this request")
-                }
-                var result = payload
-                result["connectionLease"] = [
-                    "generation": current.generation, "requestID": identifier, "state": "current"
-                ]
-                return result
+                return try exchange(command, on: current, deadline: deadline, cancelled: cancelled)
             } catch let error as IPhoneUseError where error.code == "capture_timeout" {
                 throw error // An idle, healthy connection may outlive the sampling window.
             } catch {
@@ -70,6 +58,46 @@ final class NativeObservationWorker {
             }
         }
         throw IPhoneUseError("observation_worker_unavailable", "Observation connection unavailable")
+    }
+    var inputStateGeneration: String? {
+        transaction.lock(); defer { transaction.unlock() }
+        guard let connection, connection.inputStateAvailable else { return nil }
+        return connection.generation
+    }
+
+    // A guard belongs to one prewarmed worker. Never reopen or retry it on a new connection.
+    func readInputState(generation: String, cancelled: () -> Bool) throws -> [String: Any] {
+        transaction.lock(); defer { transaction.unlock() }
+        guard let current = connection, current.inputStateAvailable, current.generation == generation,
+            !revoked.isCancelled, !cancelled() else { throw NativeInputFrames.stale }
+        do {
+            return try exchange(["op": "inputState"], on: current, deadline: uptime + requestTimeout,
+                                cancelled: cancelled)
+        } catch {
+            retire()
+            throw error
+        }
+    }
+
+    private func exchange(_ operation: [String: Any], on current: Connection, deadline: TimeInterval,
+                          cancelled: () -> Bool) throws -> [String: Any] {
+        let identifier = UUID().uuidString
+        var command = operation
+        command["id"] = identifier
+        command["generation"] = current.generation
+        try send(command, to: current)
+        let response = try wait(current, deadline: deadline, cancelled: cancelled)
+        guard response["event"] as? String == "result", response["id"] as? String == identifier,
+            let payload = response["value"] as? [String: Any], payload["deviceID"] as? String == device,
+            connection === current, !revoked.isCancelled, !cancelled(), uptime < deadline else {
+            throw IPhoneUseError(
+                "observation_worker_stale", "Observation response no longer belongs to this request")
+        }
+        var result = payload
+        result["connectionLease"] = [
+            "generation": current.generation, "requestID": identifier, "state": "current"
+        ]
+        return result
     }
     func close() -> [String: Any] {
         revoked.cancel()
@@ -119,6 +147,7 @@ final class NativeObservationWorker {
         guard ready["event"] as? String == "ready" else {
             throw IPhoneUseError("observation_worker_unavailable", "Observation service did not become ready")
         }
+        current.inputStateAvailable = kind == "screenshot" && ready["inputStateAvailable"] as? Bool == true
         return current
     }
     private func send(_ command: [String: Any], to current: Connection) throws {
@@ -134,8 +163,7 @@ final class NativeObservationWorker {
                     throw IPhoneUseError("observation_worker_stale", "Observation connection generation changed")
                 }
                 if value["event"] as? String == "closed" {
-                    cleanup = value["cleanup"] as? [String: Any] ?? [:]
-                    current.cleanup = cleanup
+                    current.cleanup = value["cleanup"] as? [String: Any] ?? [:]
                     let failureCode = value["errorKind"] as? String == "connection"
                         ? "observation_connection_failed" : "observation_service_failed"
                     throw IPhoneUseError(
@@ -151,14 +179,14 @@ final class NativeObservationWorker {
     private func retire() {
         guard let current = connection else { return }
         connection = nil // Revoke publication before requesting shutdown or draining a late result.
-        cleanup = current.cleanup ?? ["connectionClosed": false, "tunnelClosed": false]
+        var facts = current.cleanup ?? ["connectionClosed": false, "tunnelClosed": false]
         try? send(["op": "close", "generation": current.generation], to: current)
         try? current.input.fileHandleForWriting.close()
         let deadline = uptime + 5
         while current.process.isRunning, uptime < deadline {
             if let value = try? current.mailbox.next(), value["event"] as? String == "closed",
                 value["generation"] as? String == current.generation {
-                cleanup = value["cleanup"] as? [String: Any] ?? [:]
+                facts = value["cleanup"] as? [String: Any] ?? [:]
             }
             Thread.sleep(forTimeInterval: 0.01)
         }
@@ -169,15 +197,36 @@ final class NativeObservationWorker {
         if !drained { try? current.output.fileHandleForReading.close() }
         while let value = try? current.mailbox.next() {
             if value["event"] as? String == "closed", value["generation"] as? String == current.generation {
-                cleanup = value["cleanup"] as? [String: Any] ?? [:]
+                facts = value["cleanup"] as? [String: Any] ?? [:]
             }
         }
-        cleanup["processExited"] = exited
+        facts["processExited"] = exited
         if !exited {
-            cleanup["connectionClosed"] = false
-            cleanup["tunnelClosed"] = false
+            facts["connectionClosed"] = false
+            facts["tunnelClosed"] = false
         }
+        mergeCleanup(&facts, expectsLockdown: current.inputStateAvailable)
+        cleanup = facts
     }
+
+    // A replacement can only acknowledge its own resources. Keep one bounded summary
+    // across generations. AX unsubscribe is diagnostic when the owned DTX stream closed.
+    private func mergeCleanup(_ facts: inout [String: Any], expectsLockdown: Bool) {
+        let usb = expectsLockdown || facts["lockdownSessionStarted"] != nil || facts["lockdownClosed"] != nil
+        if usb && facts["lockdownClosed"] as? Bool != true { facts["lockdownClosed"] = false }
+        for key in ["connectionClosed", "tunnelClosed"] where facts[key] as? Bool != true {
+            facts[key] = false
+        }
+        for key in ["connectionClosed", "tunnelClosed", "processExited", "subscriptionStopAcknowledged",
+                    "screenshotTransportClosed",
+                    "lockdownClosed", "lockdownSessionStopped", "lockdownDisconnected"]
+            where cleanup[key] as? Bool == false || facts[key] == nil {
+            facts[key] = cleanup[key]
+        }
+        if cleanup["lockdownSessionStarted"] as? Bool == true { facts["lockdownSessionStarted"] = true }
+        if facts["lockdownClosed"] as? Bool == false { facts["connectionClosed"] = false }
+    }
+
     private func waitForExit(_ process: Process, timeout: TimeInterval) -> Bool {
         // waitUntilExit pumps the calling run loop and can wait indefinitely on Foundation
         // exit notification work, even after isRunning is false. Keep every exit wait bounded.

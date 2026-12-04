@@ -54,6 +54,7 @@ private final class PasteboardTransport: NativeTransport {
 }
 
 final class NativeTextPasteboardTests: XCTestCase {
+
     func testAppleServiceErrorKeepsKnownReasonWithoutPrivateReplyFields() throws {
         for code in [26006, 99999] {
             let reply: [String: Any] = [
@@ -291,5 +292,36 @@ final class NativeTextPasteboardTests: XCTestCase {
         XCTAssertEqual(board.close()["pasteboardRestoreAcknowledged"] as? Bool, false)
         _ = board.close()
         XCTAssertEqual(pasteboardIO.cleanupWrites, 1)
+    }
+}
+
+extension NativeTextPasteboardTests {
+    func testAnotherClipboardWriterDuringGuardVerificationAndExpiredFinalReadBothPreventWrite() throws {
+        let board = PasteboardIO(), clipboard = NativeTextPasteboard(pasteboardIO: board)
+        let other = [NativeTextPasteboard.Item(flavors: ["public.text": Data("other".utf8)])]
+        XCTAssertThrowsError(try clipboard.stage("fixture", beforeWrite: {
+            board.items = other
+            board.count += 1
+        }))
+        XCTAssertThrowsError(try clipboard.stage("fixture", checkLifetime: { throw NativeInputFrames.stale }))
+        XCTAssertEqual(board.items, other)
+        XCTAssertEqual(board.writes, 0)
+        XCTAssertFalse(clipboard.hasAttemptedWrite)
+        XCTAssertNil(clipboard.status["transactionID"])
+    }
+
+    func testPreviewRevocationWhileReadingDoesNotStageOrCreateClipboardOwnership() throws {
+        let board = PasteboardIO(), clipboard = NativeTextPasteboard(pasteboardIO: board)
+        var valid = true
+        board.onRead = { valid = false }
+        XCTAssertThrowsError(try clipboard.stage("fixture", sourceObservationID: "o1", beforeWrite: {
+            if !valid { throw NativeInputFrames.stale }
+        }))
+        XCTAssertEqual(board.writes, 0)
+        XCTAssertFalse(clipboard.hasAttemptedWrite)
+        XCTAssertEqual(clipboard.status["restorePending"] as? Bool, false)
+        XCTAssertEqual(clipboard.status["writeUncertain"] as? Bool, false)
+        XCTAssertNil(clipboard.status["transactionID"])
+        XCTAssertNil(clipboard.status["sourceObservationID"])
     }
 }

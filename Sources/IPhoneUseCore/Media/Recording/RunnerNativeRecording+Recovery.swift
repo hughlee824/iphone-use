@@ -1,6 +1,20 @@
 import Foundation
 
 extension RunnerNativeRecording {
+    func releaseFailedRecordingStart(_ error: Error) -> [String: Any]? {
+        let hadConnection = connection != nil
+        releaseMedia()
+        let ownedCleanup = hadConnection ? cleanup : nil
+        let reported = (error as? ActionFailure)?.result?["recordingCleanup"] as? [String: Any]
+        // Neither old cleanup nor an optimistic error payload can override this connection's failed close.
+        if let ownedCleanup, !RunnerPreviewRecovery.released(ownedCleanup) {
+            cleanup = ownedCleanup
+        } else {
+            cleanup = reported ?? ownedCleanup ?? [:]
+        }
+        return ownedCleanup
+    }
+
     // A rejected pre-writer request remains a failure for its caller, but must
     // not poison the independent daemon after proven cleanup. Only a later
     // explicit record-start may open new media; this never replays the request.

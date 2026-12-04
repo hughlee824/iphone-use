@@ -2,7 +2,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension PreviewCaptureHostTests {
-    private func recordingHost(
+    func recordingHost(
         connect: @escaping () throws -> RunnerRecordingConnection
     ) throws -> PreviewCaptureHost {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -80,7 +80,8 @@ extension PreviewCaptureHostTests {
             let host = try recordingHost { starts += 1; return connection }
             let owner = UUID().uuidString
             XCTAssertThrowsError(try host.result(request("record-start", owner: owner)))
-            _ = try host.result(request("release-recording", owner: owner))
+            let release = try host.result(request("release-recording", owner: owner))
+            XCTAssertEqual(release["recordingCleanupAcknowledged"] as? Bool, false)
             XCTAssertThrowsError(try host.result(request("record-start", owner: UUID().uuidString))) {
                 XCTAssertEqual(($0 as? IPhoneUseError)?.code, "recording_reconnect_required")
             }
@@ -111,7 +112,10 @@ extension PreviewCaptureHostTests {
             host.media.cleanup = released // A previous connection's success proves nothing about this attempt.
             let owner = UUID().uuidString
             XCTAssertThrowsError(try host.result(request("record-start", owner: owner)))
-            _ = try host.result(request("release-recording", owner: owner))
+            let release = try host.result(request("release-recording", owner: owner))
+            // A rejected identity can still have proven release, but cannot reset the failed daemon.
+            let releasedThisAttempt = (failure as? ActionFailure)?.code == "native_device_mismatch"
+            XCTAssertEqual(release["recordingCleanupAcknowledged"] as? Bool, releasedThisAttempt)
             XCTAssertThrowsError(try host.result(request("record-start", owner: UUID().uuidString))) {
                 XCTAssertEqual(($0 as? IPhoneUseError)?.code, "recording_reconnect_required")
             }

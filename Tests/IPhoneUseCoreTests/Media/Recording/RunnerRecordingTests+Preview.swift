@@ -183,6 +183,8 @@ extension RunnerRecordingTests {
         _ = try owner.start(duration: 30)
         _ = try owner.stop(id: id)
         XCTAssertEqual(connections[1].closed, 0); XCTAssertTrue(connections[1].receiver.attached)
+        XCTAssertTrue(owner.recording.current?.snapshots === connections[1].previewReceiver?.snapshots)
+        XCTAssertEqual(owner.recording.current?.mediaID, connections[1].sessionID)
         _ = owner.close(); _ = owner.close()
         XCTAssertEqual(connections[1].closed, 1)
         let old = try owner.stop(id: id)

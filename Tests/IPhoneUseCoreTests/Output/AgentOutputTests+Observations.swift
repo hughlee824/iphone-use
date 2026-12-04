@@ -37,6 +37,26 @@ extension AgentOutputTests {
         }
     }
 
+    func testScopedAndInsufficientPreviewHintsRetainActionOutcome() throws {
+        let region = ["x": 10, "y": 20, "width": 80, "height": 60]
+        let scoped: [String: Any] = ["stable": false, "stableOutsideRegion": true,
+            "reason": "stable_outside_dynamic_region", "dynamicRegionPoints": region]
+        let invalidated: [String: Any] = ["stable": false, "beforeAX": scoped, "reason": "changed_during_ax_capture"]
+        let missing: [String: Any] = ["stable": false, "reason": "insufficient_capture_evidence"]
+        for (facts, expected) in [(scoped, "outside dynamicRegionPoints"),
+                                  (invalidated, "did not confirm"), (missing, "Too few continuous preview frames")] {
+            var reply = response(outcome: "unknown")
+            var attached = observation
+            attached["stability"] = facts
+            reply["observation"] = attached
+            let summary = try XCTUnwrap(AgentOutput.summarize(reply)["agentSummary"] as? [String: Any])
+            XCTAssertEqual(summary["nextStep"] as? String, "inspect_attached_observation")
+            XCTAssertTrue(try XCTUnwrap(summary["recoveryHint"] as? String).contains(expected))
+            XCTAssertEqual(summary["outcome"] as? String, "unknown")
+            XCTAssertEqual(summary["automaticReplayAllowed"] as? Bool, false)
+        }
+    }
+
     func testFailedObservationPreservesErrorAndRequiresObservationWithoutReplay() throws {
         var reply = response(outcome: "unknown")
         reply["observation"] = ["ok": false, "error": "capture_failed"]

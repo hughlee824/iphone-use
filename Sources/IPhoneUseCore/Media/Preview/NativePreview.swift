@@ -21,7 +21,10 @@ final class NativePreview {
     private let connectionStatus: () -> [String: Any]?
     var lastSubmittedFrameAt: Double?
     var discardedEncodes = 0
-    var bindingGeneration = 0
+    var motionHistory: PreviewMotionHistory?
+    var pinnedFrame: PreviewPinnedFrame?
+    var selectionPending = false
+    var bindingGeneration = 0 { didSet { pinnedFrame = nil } }
     let listener: NWListener
     let token = UUID().uuidString
     private let streamID = UUID().uuidString
@@ -37,7 +40,15 @@ final class NativePreview {
     var waitingGestures: [ObjectIdentifier: (sequence: Int, deadline: Double)] = [:]
     var connections: [ObjectIdentifier: NWConnection] = [:]
     var receiver: NativeRTPReceiver?
-    var display: NativeDisplay?
+    private(set) var observationGeometryEpoch = 0
+    var display: NativeDisplay? {
+        didSet {
+            if oldValue?.rotation != display?.rotation {
+                observationGeometryEpoch += 1
+                pinnedFrame = nil
+            }
+        }
+    }
     private var device: NativePreviewDevice
     var bezel: NativePreviewBezel?
     var jpegRotation = "rot0"
@@ -54,7 +65,7 @@ final class NativePreview {
     var maxTickGapMs = 0.0
     var slowFrames: [[String: Double]] = []
     var error: String?
-    private var transitioning = false
+    private(set) var transitioning = false
     private var listenFailure: NWError?
     var closed = false
     var gestures = NativePreviewGestures()
@@ -163,6 +174,9 @@ final class NativePreview {
             }
             let sameSurface = self.display.map { NativePreviewGeometry.sameSurface($0, display) } ?? false
             if self.display?.rotation != display.rotation { gestures.clear() }
+            if self.receiver !== receiver || !sameSurface || self.display?.rotation != display.rotation {
+                replaceMotionHistory(receiver: receiver, display: display)
+            }
             if self.receiver !== receiver || !sameSurface {
                 gestures.clear()
                 jpeg = nil; frameAt = nil; lastSubmittedFrameAt = nil; bindingGeneration += 1
@@ -177,6 +191,7 @@ final class NativePreview {
     func suspend(_ reason: String, transitioning: Bool = false) {
         queue.sync {
             self.transitioning = transitioning
+            replaceMotionHistory()
             gestures.clear(); bindingGeneration += 1; receiver = nil; display = nil; jpeg = nil; frameAt = nil
             firstFrameDeadline = nil; lastSubmittedFrameAt = nil; error = reason
         }
@@ -241,6 +256,7 @@ final class NativePreview {
     func close() {
         queue.sync {
             guard !closed else { return }
+            replaceMotionHistory()
             closed = true; bindingGeneration += 1; timer?.cancel(); timer = nil; receiver = nil; jpeg = nil
             listener.cancel(); connections.values.forEach { $0.cancel() }; connections.removeAll()
             waiting.removeAll()

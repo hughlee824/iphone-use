@@ -1,6 +1,5 @@
 import Foundation
 import VideoToolbox
-import CoreImage
 
 // Apple VideoToolbox owns HEVC decoding. Only complete dependency-checked units
 // from the existing RFC 7798 parser reach this decoder.
@@ -9,16 +8,6 @@ final class NativeSnapshotDecoder {
     private var format: CMVideoFormatDescription?
     private var session: VTDecompressionSession?
     private var nativeDimensions: (Int, Int)?
-    private(set) var withheldResolutionFrames = 0
-    private let convertToBGRA: Bool
-    private let includeReducedResolution: Bool
-    private static let context = CIContext(options: [.cacheIntermediates: false])
-
-    // Recording retains the existing presentation path by default. Geometry
-    // consumers opt out of color conversion, not decoding or frame validation.
-    init(convertToBGRA: Bool = true, includeReducedResolution: Bool = false) {
-        self.convertToBGRA = convertToBGRA; self.includeReducedResolution = includeReducedResolution
-    }
 
     func decode(_ unit: NativeVideoAccessUnit) throws -> NativeDecodedVideoFrame? {
         // No reference chain survives a failed metadata/configuration/decode step.
@@ -60,12 +49,26 @@ final class NativeSnapshotDecoder {
         guard result.status == noErr, !result.flags.contains(.frameDropped), let pixels = result.pixels else {
             throw invalid("Decoded frame unavailable (flags \(result.flags.rawValue))", result.status)
         }
+        return try validatedOutput(pixels, metadata: metadata, canvas: canvas)
+    }
+
+    // Keep the original NV12 buffer and its active rectangle together. Consumers
+    // decide whether a reduced frame is usable after the reference picture decodes.
+    func validatedOutput(
+        _ pixels: CVPixelBuffer, metadata: NativeVideoFrameMetadata, canvas: CMVideoDimensions
+    ) throws -> NativeDecodedVideoFrame {
         guard CVPixelBufferGetWidth(pixels) == Int(canvas.width),
             CVPixelBufferGetHeight(pixels) == Int(canvas.height)
         else {
             throw invalid("Unexpected decoder output geometry", -1)
         }
-        return try presentedFrame(pixels, metadata: metadata, canvas: canvas)
+        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        else {
+            throw invalid("Unexpected decoder output pixel format", -1)
+        }
+        return NativeDecodedVideoFrame(
+            pixels: pixels, nativeWidth: metadata.nativeWidth, nativeHeight: metadata.nativeHeight,
+            activeWidth: metadata.activeWidth, activeHeight: metadata.activeHeight)
     }
 
     private func updateParameterSets(_ nals: [Data]) {
@@ -80,38 +83,6 @@ final class NativeSnapshotDecoder {
         if changed { invalidate() }
     }
 
-    private func presentedFrame(
-        _ pixels: CVPixelBuffer, metadata: NativeVideoFrameMetadata,
-        canvas: CMVideoDimensions
-    ) throws -> NativeDecodedVideoFrame? {
-        // Always decode reference pictures. Only the browser preview opts into
-        // raw reduced pictures and normalizes their active rectangle for display.
-        if !metadata.hasFullResolution(canvas: canvas), !includeReducedResolution {
-            withheldResolutionFrames += 1; return nil
-        }
-        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        else {
-            throw invalid("Unexpected decoder output pixel format", -1)
-        }
-        if !convertToBGRA {
-            return NativeDecodedVideoFrame(
-                pixels: pixels, nativeWidth: metadata.nativeWidth, nativeHeight: metadata.nativeHeight,
-                activeWidth: metadata.activeWidth, activeHeight: metadata.activeHeight)
-        }
-        var bgra: CVPixelBuffer?
-        let created = CVPixelBufferCreate(
-            kCFAllocatorDefault, Int(canvas.width), Int(canvas.height), kCVPixelFormatType_32BGRA,
-            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &bgra)
-        guard created == kCVReturnSuccess, let bgra else { throw invalid("BGRA allocation", created) }
-        Self.context.render(CIImage(cvPixelBuffer: pixels), to: bgra)
-        // Metadata syntax, canvas bounds and reference-chain consistency were
-        // validated above. Decoded padding may contain lossy edge data; it must
-        // not invalidate otherwise complete reference pictures. Observation
-        // additionally checks this exact rectangle against Apple display facts.
-        return NativeDecodedVideoFrame(
-            pixels: bgra, nativeWidth: metadata.nativeWidth, nativeHeight: metadata.nativeHeight,
-            activeWidth: metadata.activeWidth, activeHeight: metadata.activeHeight)
-    }
     private func createSession(keyframe: Bool) throws -> Bool {
         guard keyframe, let vps = parameterSets[32], let sps = parameterSets[33], let pps = parameterSets[34]
         else { return false }

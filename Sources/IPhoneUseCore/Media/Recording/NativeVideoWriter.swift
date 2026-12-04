@@ -13,22 +13,16 @@ enum NativeVideoOrientation: String {
     }
 }
 
-// Decode Apple VRA before encoding portable HEVC. No pixel rotation or synthetic frames.
+// Encode shared full-resolution pixels as portable HEVC. No pixel rotation or synthetic frames.
 // Used on the recording queue, never the socket's RTP/RTCP queue.
 final class NativeVideoWriter {
     private let url: URL
     let timescale: Int32
     private let orientation: NativeVideoOrientation
-    private var parameterSets: [Int: Data] = [:]
-    private let decoder = NativeSnapshotDecoder()
-    private let injectedDecode: ((NativeVideoAccessUnit) throws -> CVPixelBuffer?)?
     private let beforeEncoderSetup: () -> Void
     private var format: CMVideoFormatDescription?
-    var withheldResolutionFrames: Int { decoder.withheldResolutionFrames }
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
-    private var lastDecodedTimestamp: UInt32?
-    private var lastTimestamp: UInt32?
     private var ticks: Int64 = 0
     private var pending: (pixels: CVPixelBuffer, time: CMTime)?
     private var closed = false
@@ -42,61 +36,10 @@ final class NativeVideoWriter {
 
     init(
         url: URL, timescale: Int32, orientation: NativeVideoOrientation = .portrait,
-        decode: ((NativeVideoAccessUnit) throws -> CVPixelBuffer?)? = nil,
         beforeEncoderSetup: @escaping () -> Void = {}
     ) {
-        self.url = url; self.timescale = timescale; self.orientation = orientation; injectedDecode = decode
+        self.url = url; self.timescale = timescale; self.orientation = orientation
         self.beforeEncoderSetup = beforeEncoderSetup
-    }
-
-    func append(_ unit: NativeVideoAccessUnit) throws {
-        guard !closed else {
-            throw IPhoneUseError("recording_writer_closed", "Recording encoder has been released")
-        }
-        guard unit.nals.allSatisfy({ $0.count >= 2 }) else {
-            throw IPhoneUseError("recording_format_invalid", "Truncated video NAL")
-        }
-        try updateParameterSets(unit.nals)
-        let video = unit.nals.contains(where: { ($0[0] >> 1) & 63 <= 31 })
-        if video, let lastDecodedTimestamp {
-            let delta = Int32(bitPattern: unit.timestamp &- lastDecodedTimestamp)
-            guard delta > 0, delta < timescale * 30 else {
-                throw IPhoneUseError(
-                    "recording_timestamp_invalid", "Non-monotonic or discontinuous decoder timestamp")
-            }
-        }
-        let pixels: CVPixelBuffer?
-        if let injectedDecode {
-            pixels = try injectedDecode(unit)
-        } else {
-            pixels = try decoder.decode(unit)?.pixels
-        }
-        if video { lastDecodedTimestamp = unit.timestamp }
-        guard let pixels else { return }
-        if let lastTimestamp {
-            let delta = Int32(bitPattern: unit.timestamp &- lastTimestamp)
-            guard delta > 0, delta < timescale * 30 else {
-                throw IPhoneUseError(
-                    "recording_timestamp_invalid", "Non-monotonic or discontinuous video timestamp")
-            }
-            ticks += Int64(delta)
-        }
-        try appendPixels(
-            pixels, time: CMTime(value: ticks, timescale: timescale), receivedAt: unit.firstPacketAt)
-        lastTimestamp = unit.timestamp
-    }
-
-    private func updateParameterSets(_ nals: [Data]) throws {
-        for nal in nals {
-            let type = Int((nal[0] >> 1) & 63)
-            if (32...34).contains(type) {
-                if writer != nil, parameterSets[type] != nal {
-                    throw IPhoneUseError(
-                        "recording_format_changed", "HEVC parameter sets changed; this segment ended")
-                }
-                parameterSets[type] = nal
-            }
-        }
     }
 
     // The existing stream has already decoded these reference-dependent pictures.
@@ -206,7 +149,7 @@ final class NativeVideoWriter {
     func finish(lastFrameDurationSeconds: Double = 1.0 / 60) throws {
         guard let writer, let input, let pending else {
             throw IPhoneUseError(
-                "recording_no_keyframe", "No complete HEVC IDR with VPS/SPS/PPS was received")
+                "recording_no_keyframe", "No fresh full-resolution frame was received")
         }
         guard lastFrameDurationSeconds.isFinite, lastFrameDurationSeconds > 0, lastFrameDurationSeconds <= 330
         else {
@@ -233,7 +176,6 @@ final class NativeVideoWriter {
         // Jobs retain their result for idempotent record-stop. They must not
         // retain an encoder/pixel pool while validating or starting a new job.
         closed = true; input = nil; writer = nil; format = nil; pending = nil
-        decoder.resetReferences()
     }
     func cancel() { writer?.cancelWriting(); releaseEncoder() }
 }

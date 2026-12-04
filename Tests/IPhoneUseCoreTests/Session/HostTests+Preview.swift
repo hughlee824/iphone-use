@@ -70,6 +70,7 @@ extension HostTests {
                 paths, session: session, op: "relaunch", fields: ["bundleId": "com.example.fixture"])
             XCTAssertEqual(result["ok"] as? Bool, true)
             XCTAssertEqual(backend.appLifecycleCount, 1)
+            XCTAssertEqual(backend.recoveryQueries, native ? 1 : 0)
             if native {
                 XCTAssertEqual((result["observation"] as? [String: Any])?["ok"] as? Bool, true)
                 XCTAssertEqual((result["result"] as? [String: Any])?["afterObservationID"] as? String, "o2")

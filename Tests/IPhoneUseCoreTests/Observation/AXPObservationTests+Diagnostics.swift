@@ -38,11 +38,34 @@ extension AXPObservationTests {
         XCTAssertEqual(comparison.result["afterMissingContextKeys"] as? [String], ["displayUniqueID"])
         XCTAssertEqual(comparison.result["pixelComparisonPerformed"] as? Bool, false)
         XCTAssertNil(comparison.result["pixelComparison"])
+        XCTAssertEqual(comparison.frameChange["status"] as? String, "context_mismatch")
+        XCTAssertNil(comparison.frameChange["changedPixels"])
         metadata = initial.metadata; metadata["displayUniqueID"] = NSNull()
         let nullDisplay = CapturedObservation(nodes: [], metadata: metadata, screenshot: initial.screenshot)
         XCTAssertTrue(try AXPScreenComparison(nullDisplay, nullDisplay).equivalent)
         XCTAssertThrowsError(try AXPScreenComparison(
             initial, CapturedObservation(nodes: [], metadata: initial.metadata, screenshot: Data())))
+    }
+
+    func testUnchangedAXPairPreservesEarlierTimeoutAndDoesNotInventMotionForDifferentSizes() throws {
+        let base = try screenshot()
+        var metadata = base.metadata
+        metadata["postActionStability"] = ["stable": false, "reason": "insufficient_stable_samples"]
+        let previous = CapturedObservation(nodes: [], metadata: metadata, screenshot: base.screenshot)
+        let observation = try AXPObservation.capture(device: "device", generation: "generation", previous: previous,
+            read: { _ in self.payload() }, screenshot: { base }, checkCancellation: {})
+        let facts = try XCTUnwrap(observation.metadata["postActionStability"] as? [String: Any])
+        let before = try XCTUnwrap(facts["beforeAX"] as? [String: Any])
+        XCTAssertEqual(before["reason"] as? String, "insufficient_stable_samples")
+        XCTAssertEqual(facts["stable"] as? Bool, false)
+        let change = try XCTUnwrap(facts["axFrameChange"] as? [String: Any])
+        XCTAssertEqual(change["status"] as? String, "unchanged")
+        XCTAssertEqual(change["changedPixels"] as? Int, 0)
+        XCTAssertNil(change["changedBoundsPoints"])
+        let resized = CapturedObservation(nodes: [], metadata: base.metadata, screenshot: try screenPNG(width: 195))
+        let incomparable = try AXPScreenComparison(base, resized).frameChange
+        XCTAssertEqual(incomparable["status"] as? String, "dimensions_mismatch")
+        XCTAssertNil(incomparable["changedPixels"])
     }
 
     func testFailureAndStaleSnapshotKeepTimingAndRemainDistinct() throws {

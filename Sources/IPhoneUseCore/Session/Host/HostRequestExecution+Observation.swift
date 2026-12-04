@@ -12,7 +12,11 @@ extension HostRequestExecution {
                 let capture: CapturedObservation
                 let sentText = config.backend == "apple-native" && action?.isKeyboardTextEdit == true
                     && (response["result"] as? [String: Any])?["transportStatus"] as? String == "sent"
-                if sentText {
+                if let prepared = automaticPreview, let native = backend as? AppleDeviceBackend {
+                    let facts = response["result"] as? [String: Any]
+                    capture = try native.observePreviewAction(prepared, actionResult: facts,
+                        context: postActionSourceContext, ignoring: action?.ignoredScreenRect)
+                } else if sentText {
                     capture = try backend.observeAfterTextEdit(textObservationOptions)
                 } else if operation == "text-finish" || action?.touchPaste == true {
                     capture =
@@ -25,16 +29,7 @@ extension HostRequestExecution {
                         sourceContext: postActionSourceContext)
                 }
                 let after = try observations.store(capture)
-                var observation: [String: Any] = ["ok": true, "result": after]
-                if let stability = capture.metadata["postActionStability"] as? [String: Any] {
-                    observation["stability"] = stability
-                    if stability["stable"] as? Bool != true {
-                        let reason = stability["reason"] as? String ?? "frame_stability_timeout"
-                        observation["warning"] =
-                            "\(reason): inspect the latest screenshot and capture diagnostics; do not replay input"
-                    }
-                }
-                response["observation"] = observation
+                attach(after, capture: capture)
                 var result = response["result"] as? [String: Any] ?? [:]
                 result["afterObservationID"] = after["observation"]
                 response["result"] = result
@@ -42,6 +37,19 @@ extension HostRequestExecution {
                 recordCaptureFailure(error)
             }
         }
+    }
+
+    private func attach(_ after: [String: Any], capture: CapturedObservation) {
+        var observation: [String: Any] = ["ok": true, "result": after]
+        if let stability = capture.stabilityReceipt {
+            observation["stability"] = stability
+            if stability["stable"] as? Bool != true {
+                let reason = stability["reason"] as? String ?? "frame_stability_timeout"
+                observation["warning"] =
+                    "\(reason): inspect the latest screenshot and capture diagnostics; do not replay input"
+            }
+        }
+        response["observation"] = observation
     }
 
     private func recordCaptureFailure(_ error: Error) {

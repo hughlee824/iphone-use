@@ -105,6 +105,44 @@ extension NativePreview {
         _ frame: NativeVideoSnapshot.Frame, display: NativeDisplay, context: CIContext, longEdge: Int = 960
     )
         throws -> EncodedJPEG {
+        let oriented = try orientedImage(frame, bound: display)
+        let image = oriented.image
+        // Never invent pixels, including when the phone sends a reduced active
+        // rectangle inside a larger negotiated canvas (VRA).
+        let limit = CGFloat(max(1, longEdge))
+        let scale = min(1, 1 / oriented.sourceScale, limit / max(image.extent.width, image.extent.height))
+        let output = CGRect(
+            x: 0, y: 0, width: min(limit, ceil(image.extent.width * scale)),
+            height: min(limit, ceil(image.extent.height * scale)))
+        // The short edge is often fractional (1170 × 960 / 2532 = 443.60).
+        // Extend the validated native edge, not the decoder padding, before
+        // resampling. Otherwise the last JPEG column composites partial alpha
+        // against white, leaving a visible gray seam even on a black screen.
+        let outputImage = image.clampedToExtent().transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            .cropped(to: output)
+        // Let Core Image render directly for JPEG export instead of materializing
+        // an RGBA CGImage and handing it to a separate ImageIO destination. Keep
+        // color management, the native crop, output dimensions and quality intact.
+        // Rendering and compression are fused: report their combined wall time,
+        // never zero-valued timings pretending to measure the individual stages.
+        guard
+            let data = context.jpegRepresentation(
+                of: outputImage, colorSpace: CGColorSpaceCreateDeviceRGB(),
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.7])
+        else {
+            throw IPhoneUseError("preview_encoding_failed", "JPEG encoding failed")
+        }
+        return EncodedJPEG(data: data, rotation: oriented.rotation)
+    }
+
+    struct OrientedImage {
+        let image: CIImage
+        let rotation: String
+        let sourceScale: Double
+    }
+
+    static func orientedImage(_ frame: NativeVideoSnapshot.Frame, bound display: NativeDisplay) throws
+        -> OrientedImage {
         let display = try NativePreviewGeometry.display(for: frame, bound: display)
         let native = try NativeSnapshotImage.validateGeometry(
             frame, display: display, allowReducedResolution: true, allowScaledCanvas: true)
@@ -130,31 +168,6 @@ extension NativePreview {
         if display.rotation == "rot90" { image = image.oriented(.right) }
         if display.rotation == "rot180" { image = image.oriented(.down) }
         if display.rotation == "rot270" { image = image.oriented(.left) }
-        // Never invent pixels, including when the phone sends a reduced active
-        // rectangle inside a larger negotiated canvas (VRA).
-        let limit = CGFloat(max(1, longEdge))
-        let scale = min(1, 1 / max(scaleX, scaleY), limit / max(image.extent.width, image.extent.height))
-        let output = CGRect(
-            x: 0, y: 0, width: min(limit, ceil(image.extent.width * scale)),
-            height: min(limit, ceil(image.extent.height * scale)))
-        // The short edge is often fractional (1170 × 960 / 2532 = 443.60).
-        // Extend the validated native edge, not the decoder padding, before
-        // resampling. Otherwise the last JPEG column composites partial alpha
-        // against white, leaving a visible gray seam even on a black screen.
-        image = image.clampedToExtent().transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .cropped(to: output)
-        // Let Core Image render directly for JPEG export instead of materializing
-        // an RGBA CGImage and handing it to a separate ImageIO destination. Keep
-        // color management, the native crop, output dimensions and quality intact.
-        // Rendering and compression are fused: report their combined wall time,
-        // never zero-valued timings pretending to measure the individual stages.
-        guard
-            let data = context.jpegRepresentation(
-                of: image, colorSpace: CGColorSpaceCreateDeviceRGB(),
-                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.7])
-        else {
-            throw IPhoneUseError("preview_encoding_failed", "JPEG encoding failed")
-        }
-        return EncodedJPEG(data: data, rotation: display.rotation)
+        return OrientedImage(image: image, rotation: display.rotation, sourceScale: max(scaleX, scaleY))
     }
 }

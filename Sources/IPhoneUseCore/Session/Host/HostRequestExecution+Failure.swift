@@ -46,7 +46,7 @@ extension HostRequestExecution {
         if config.backend == "apple-native",
             appAction || action != nil || operation == "text-prepare"
                 || (operation == "observe" && response["ok"] as? Bool == false) {
-            NativeRecovery.enrich(&response, control: try? backend.status())
+            NativeRecovery.enrich(&response, control: try? backend.recoveryStatus())
         }
     }
 }

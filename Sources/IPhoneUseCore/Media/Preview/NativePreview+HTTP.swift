@@ -61,26 +61,51 @@ extension NativePreview {
                 connection, type: "image/png", data: NativePreviewPage.faviconPNG,
                 cache: "private, max-age=86400")
         case "/\(self.token)/bezel":
-            if let data = self.bezel?.png {
-                self.send(connection, type: "image/png", data: data, cache: "private, max-age=86400")
-            } else {
-                self.send(connection, code: "404 Not Found", type: "text/plain", data: Data())
-            }
+            sendBezel(connection)
         case "/\(self.token)/state":
-            self.send(connection, type: "application/json", data: (try? jsonData(self.facts())) ?? Data())
+            self.send(connection, type: "application/json", data: (try? jsonData(observationState(target))) ?? Data())
         case "/\(self.token)/gestures":
-            let query = URLComponents(string: "http://localhost" + target)?.queryItems
-            let after = query?.first(where: { $0.name == "after" })?.value.flatMap(Int.init)
-            if let after, after == self.gestures.sequence {
-                self.waitingGestures[ObjectIdentifier(connection)] = (
-                    after, ProcessInfo.processInfo.systemUptime + 1
-                )
-            } else {
-                self.sendGestures(connection, after: after)
-            }
+            respondWithGestures(to: target, on: connection)
         case "/\(self.token)/frame":
             respondWithFrame(to: target, on: connection)
+        default:
+            routeObservation(path: path, target: target, on: connection)
+        }
+    }
+
+    private func routeObservation(path: String, target: String, on connection: NWConnection) {
+        switch path {
+        case "/\(self.token)/pin":
+            sendCurrentPin(connection)
+        case "/\(self.token)/input-frame":
+            sendInputFrame(connection, target: target)
+        case "/\(self.token)/tap-settle":
+            sendSettledTap(connection, target: target)
+        case "/\(self.token)/tap-refresh":
+            sendRefreshedTap(connection, target: target)
+        case "/\(self.token)/selected":
+            sendPinnedFrame(connection, target: target)
         default: self.send(connection, code: "404 Not Found", type: "text/plain", data: Data())
+        }
+    }
+
+    private func sendBezel(_ connection: NWConnection) {
+        if let data = self.bezel?.png {
+            self.send(connection, type: "image/png", data: data, cache: "private, max-age=86400")
+        } else {
+            self.send(connection, code: "404 Not Found", type: "text/plain", data: Data())
+        }
+    }
+
+    private func respondWithGestures(to target: String, on connection: NWConnection) {
+        let query = URLComponents(string: "http://localhost" + target)?.queryItems
+        let after = query?.first(where: { $0.name == "after" })?.value.flatMap(Int.init)
+        if let after, after == self.gestures.sequence {
+            self.waitingGestures[ObjectIdentifier(connection)] = (
+                after, ProcessInfo.processInfo.systemUptime + 1
+            )
+        } else {
+            self.sendGestures(connection, after: after)
         }
     }
 
@@ -133,7 +158,7 @@ extension NativePreview {
         }
     }
 
-    private func send(
+    func send(
         _ connection: NWConnection, code: String = "200 OK", type: String, data: Data, headers: String = "",
         cache: String = "no-store"
     ) {

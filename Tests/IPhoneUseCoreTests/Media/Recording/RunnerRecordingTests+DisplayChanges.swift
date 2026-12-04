@@ -45,9 +45,7 @@ extension RunnerRecordingTests {
             if stopPreviewFirst {
                 _ = try owner.stopPreview()
                 XCTAssertEqual(connection.closed, 0)
-                XCTAssertFalse(
-                    connection.receiver.attached,
-                    "Preview recordings subscribe to decoded frames, not a new packet decoder")
+                XCTAssertTrue(connection.receiver.attached, "Stopping preview must retain the recording sink")
                 _ = try owner.stop(id: (try XCTUnwrap(recording["recordingID"] as? String)))
             } else {
                 _ = try owner.stop(id: (try XCTUnwrap(recording["recordingID"] as? String)))
@@ -57,6 +55,24 @@ extension RunnerRecordingTests {
             }
             XCTAssertEqual(connection.closed, 1)
         }
+    }
+
+    func testPreviewStartsBeforeClockAndRecordingWaitsForSenderReport() throws {
+        let connection = RunnerRecordingConnectionStub()
+        let owner = RunnerNativeRecording(root: try root(), cancellation: NativeCancellation()) { connection }
+        defer { _ = owner.close() }
+        connection.receiver.clockConfirmed = false
+        var reads = 0
+        connection.receiver.onReadConfiguration = {
+            reads += 1
+            if reads == 2 { connection.receiver.clockConfirmed = true }
+        }
+        _ = try owner.startPreview(options: .init(port: 0))
+        XCTAssertEqual(reads, 0)
+        let recording = try owner.start(duration: 5)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(recording["clockWaitMs"] as? Double), 45)
+        XCTAssertTrue(connection.receiver.clockConfirmed)
+        XCTAssertNotNil(recording["recordingID"])
     }
 
     func testUnconfirmedRecordingClockPreservesOnlyHealthyExistingPreview() throws {
@@ -74,7 +90,7 @@ extension RunnerRecordingTests {
             XCTAssertThrowsError(try owner.start(duration: 30)) {
                 XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_recording_format_unavailable")
             }
-            XCTAssertFalse(connection.receiver.attached, "No writer or packet subscription was started")
+            XCTAssertFalse(connection.receiver.attached, "No recording subscription was started")
             XCTAssertEqual(opens, 1, "Rejected starts never reconnect automatically")
             if healthy {
                 XCTAssertEqual(connection.closed, 0)
