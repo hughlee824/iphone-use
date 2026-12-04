@@ -241,9 +241,9 @@ Details: [observations](docs/observations.md), [actions](docs/actions.md), and [
   <img src="assets/architecture/architecture-en-light.svg" alt="iPhone-use runtime architecture: agent, CLI, session host, standard and runner control paths, observation cache, read-only preview, and recording.">
 </picture>
 
-Current source uses an independent capture process for read-only preview and recording; the control host delegates optional media requests. See [architecture and repository layout](docs/architecture.md) for component responsibilities, shared modules and session lifecycle.
+An independent capture process decodes the screen once for read-only preview and [recording](docs/runner-recording.md). Recording also works with preview off. See [architecture and repository layout](docs/architecture.md) for component responsibilities, shared modules and session lifecycle.
 
-Standard observations and pre-input image checks use Apple CoreDevice PNG exclusively; media starts for explicit recording or preview requests, in an independent process. Screenshot failures never fall back to media pixels.
+Standard observations can use a CoreDevice screenshot or a fresh full-resolution frame from a ready preview. Pre-input checks use the same image source as the observation.
 
 `connect` starts the host and fixes the selected mode. Standard connects to Apple native services and owns its HID connection; Runner starts the already-installed XCTest app in the background and sends authenticated commands through USB loopback. Deployment belongs to explicit `setup`. The host retains the connection between CLI calls, serializes requests, caches observations and manages cleanup. It never switches control routes automatically.
 
