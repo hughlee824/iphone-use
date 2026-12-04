@@ -125,6 +125,8 @@ iphone-use connect --device "$IOS_UDID" --mode runner
 
 Source validation and physical acceptance are described in the [testing guide](docs/testing.md).
 
+For real-app tasks and evaluation instructions, see [iphone-use-benchmark](https://github.com/hughlee824/iphone-use-benchmark).
+
 ## Commands
 
 Use `iphone-use --help` or `iphone-use <command> --help` for all options. Session commands use `iphone-use --session "$SESSION" <command>`.
