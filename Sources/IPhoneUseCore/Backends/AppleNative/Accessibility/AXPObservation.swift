@@ -54,9 +54,9 @@ enum AXPObservation {
             strategy: "selected_frame_parallel_export_ax", checkCancellation: checkCancellation)
     }
 
-    private static func finishSelected(_ image: CapturedObservation, reply: AXPParallelRead.Reply,
-                                       identity: (String, String), strategy: String,
-                                       checkCancellation: () throws -> Void) throws -> CapturedObservation {
+    static func finishSelected(_ image: CapturedObservation, reply: AXPParallelRead.Reply,
+                               identity: (String, String), strategy: String,
+                               checkCancellation: () throws -> Void) throws -> CapturedObservation {
         guard let start = image.metadata["captureStartedAt"] as? Double,
             let end = image.metadata["captureCompletedAt"] as? Double else {
             throw IPhoneUseError("invalid_action_frame", "Missing selected screenshot acquisition interval")

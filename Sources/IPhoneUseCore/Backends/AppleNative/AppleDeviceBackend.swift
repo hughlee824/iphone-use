@@ -84,7 +84,7 @@ final class AppleDeviceBackend: SessionBackend {
             try input.prepare(displayUniqueID: display.uniqueID)
             input.registeredKeyboard = RegisteredKeyboard { [weak self] in
                 guard let self else { throw IPhoneUseError("native_session_closing", "Keyboard session closed") }
-                return try self.openKeyboardConnection(identifier: identifier)
+                return try self.openKeyboardConnection()
             }
             hid = input
         } catch { try recordStartupFailure(error) }

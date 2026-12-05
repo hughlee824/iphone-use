@@ -47,8 +47,12 @@ final class RegisteredKeyboardTests: XCTestCase {
                                    wait: { now += $0 }, uptime: { now })
         try hid.prepare()
         hid.registeredKeyboard = RegisteredKeyboard { opens += 1; return direct }
+        XCTAssertEqual(hid.keyboardStatus["requiresMediaStream"] as? Bool, false)
         try hid.prepareKeyboard()
         try hid.prepareKeyboard()
+        XCTAssertEqual(hid.keyboardStatus["prepared"] as? Bool, true)
+        XCTAssertEqual(hid.keyboardStatus["requiresMediaStream"] as? Bool, false)
+        XCTAssertNil(hid.keyboardStatus["mediaRTPConfirmedAtPrepare"])
         _ = try hid.paste()
         XCTAssertEqual(opens, 1)
         XCTAssertEqual(direct.creations, 1)

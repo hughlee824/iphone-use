@@ -15,7 +15,9 @@ extension AppleDeviceBackend {
         let started = ProcessInfo.processInfo.systemUptime
         let diagnostics = NativePostActionDiagnostics.fromEnvironment()
         do {
-            let frame = try captureAXP(textOptions: options, deadline: started + 30, axFirst: true)
+            let frame = try observeWithPreview(options: options, axFirst: true) {
+                try self.captureAXP(textOptions: options, deadline: started + 30, axFirst: true)
+            }
             diagnostics?.record(frame, phase: "finalObservation", started: started)
             return diagnostics?.complete(frame) ?? frame
         } catch {
@@ -133,18 +135,22 @@ extension AppleDeviceBackend {
             generation: generation, budget: budget,
             prepareDisplay: { _ in try self.cancellation.check() },
             validateDisplay: { _, _ in ["verification": "apple_png_and_stable_display_metadata"] })
-        var metadata = captured.metadata
-        if let textOptions {
-            guard let rawContext = captured.metadata["screenContext"] as? [String: Any] else {
-                throw ScreenGuard.Failure.invalidGuard
-            }
-            let context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(rawContext))
-            _ = try ScreenGuard(
-                png: captured.screenshot, context: context,
-                rects: [textOptions.field], policy: .init(), ignoring: textOptions.ignoring)
-            metadata["textObservationOptions"] = try textOptions.result
+        return try captured.validatingTextOptions(textOptions)
+    }
+}
+
+extension CapturedObservation {
+    func validatingTextOptions(_ textOptions: NativeTextObservationOptions?) throws -> CapturedObservation {
+        guard let textOptions else { return self }
+        var metadata = self.metadata
+        guard let rawContext = metadata["screenContext"] as? [String: Any] else {
+            throw ScreenGuard.Failure.invalidGuard
         }
-        return CapturedObservation(nodes: captured.nodes, metadata: metadata, screenshot: captured.screenshot,
-            validatedPixels: captured.validatedPixels)
+        let context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(rawContext))
+        _ = try ScreenGuard(png: screenshot, context: context, rects: [textOptions.field],
+                            policy: .init(), ignoring: textOptions.ignoring)
+        metadata["textObservationOptions"] = try textOptions.result
+        return CapturedObservation(nodes: nodes, metadata: metadata, screenshot: screenshot,
+                                   validatedPixels: validatedPixels, axComparisonScreenshot: axComparisonScreenshot)
     }
 }

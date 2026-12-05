@@ -106,7 +106,7 @@ static NSDictionary *TextResponder(id connection, ASAXReaderTarget *target, ASDT
     }
 }
 
-NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue * _Nullable (^_Nullable focusPoint)(void), BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
+NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue * _Nullable (^_Nullable focusPoint)(void), void (^beforeFocus)(void), BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
     id connection; BOOL subscribed = NO;
     dispatch_semaphore_t disconnected = dispatch_semaphore_create(0);
@@ -161,6 +161,9 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
             return ReadAttribute(connection, target, state, 2, parameters, token, attribute, fullTree ? timings : nil);
         });
         mark = ASNativeTimingCollect(timings, @"ax.tree", mark);
+        // Finish the slow tree walk before taking the guard image. Recheck the root,
+        // hit point, display and responder only after the parent has received that image.
+        if (beforeFocus) beforeFocus();
         if (!ASAXSame(root, Read(connection, target, state, 1, @{@"pid": pid}, nil))) ASAXFail(@"AX root changed");
         mark = ASNativeTimingCollect(timings, @"ax.root_after", mark);
         id after = Read(connection, target, state, 6, hitParameters, nil);
@@ -174,6 +177,7 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
             result[@"focusHit"] = @{@"pid": [hit valueForKey:@"pid"], @"objectID": [[hit valueForKey:@"objectID"] stringValue],
                 @"x": @(point.x), @"y": @(point.y)};
         }
+        result[@"focusCheckUptime"] = @(NSProcessInfo.processInfo.systemUptime);
         if (HasTextEditor(collection[@"tree"])) result[@"textResponder"] = TextResponder(connection, target, state, root);
         [result addEntriesFromDictionary:@{@"display": screen, @"rootStable": @YES, @"selectionStable": @YES}];
         result[@"startedAt"] = @(observedAt); result[@"finishedAt"] = @(NSDate.date.timeIntervalSince1970);
@@ -202,4 +206,4 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
     return result;
 }
 
-NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void)) { return ASAXReadTreeLoop(fd, display, nil, nil, nil); }
+NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void)) { return ASAXReadTreeLoop(fd, display, nil, nil, nil, nil); }

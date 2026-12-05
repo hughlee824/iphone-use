@@ -40,6 +40,8 @@ extension NativePreview {
             NativeVideoSnapshot.isFresh(frame, after: 0, now: ProcessInfo.processInfo.systemUptime) {
             if query?.contains(where: { $0.name == "inputDevice" }) != true || display.backlightOn {
                 state["observationGeometry"] = observationGeometry(frame, display: display)
+                state["observationContext"] = try? jsonObject(JSONEncoder().encode(display.context))
+                state["observationRotation"] = display.rotation
             }
         }
         return state

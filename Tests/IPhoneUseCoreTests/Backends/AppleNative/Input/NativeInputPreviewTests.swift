@@ -9,6 +9,23 @@ final class NativeInputPreviewTests: XCTestCase {
         .init(requestDeadline: ProcessInfo.processInfo.systemUptime + 3)
     }
 
+    func testKeyboardGuardRejectsMissingOrEarlierFocusEvidence() throws {
+        let now = ProcessInfo.processInfo.systemUptime
+        let route = try NativeInputFrames(source: source) {
+            .init(read: { _ in
+                .init(nodes: [], metadata: ["captureStartedUptime": now, "previewFrameCompletedUptime": now],
+                      screenshot: Data())
+            }, verify: { _, _ in XCTFail("No input dispatch") })
+        }
+        for cutoff: Double? in [nil, now - 1, .nan, .infinity] {
+            XCTAssertThrowsError(try route.keyboardFocus(budget: budget(), identity: ("device", "lease"),
+                read: { frame in try frame(); return cutoff.map { ["focusCheckUptime": $0] } ?? [:] },
+                checkCancellation: {})) {
+                XCTAssertEqual(($0 as? ActionFailure)?.code, "stale_observation")
+            }
+        }
+    }
+
     func testNativeTargetsStayNativeAndMissingPreviewCannotSwitchSources() throws {
         var nativeReads = 0
         let frame = CapturedObservation(nodes: [], metadata: [:], screenshot: Data())
@@ -106,19 +123,5 @@ final class NativeInputPreviewTests: XCTestCase {
         XCTAssertThrowsError(try frames.checkLifetime(budget: budget))
         XCTAssertEqual(reads, 2)
         XCTAssertEqual(remoteVerifications, 0)
-    }
-
-    func testKeyboardHandoffPrecedesInputOnlyWhenRegistrationWouldReleaseTheOriginalPreview() throws {
-        XCTAssertThrowsError(try NativeInputFrames.checkKeyboardHandoff(
-            source: source, keyboardAction: true, registrationWillReleasePreview: true)) {
-                XCTAssertEqual(($0 as? ActionFailure)?.possiblyExecuted, false)
-                XCTAssertEqual(($0 as? ActionFailure)?.requiresObservation, true)
-                XCTAssertEqual(($0 as? ActionFailure)?.result?["inputReportsSent"] as? Int, 0)
-            }
-        for (source, keyboard, releases) in [(source, true, false), (source, false, true),
-                                            ("instruments_screenshot", true, true)] {
-            try NativeInputFrames.checkKeyboardHandoff(
-                source: source, keyboardAction: keyboard, registrationWillReleasePreview: releases)
-        }
     }
 }

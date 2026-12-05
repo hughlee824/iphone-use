@@ -81,9 +81,6 @@ final class AppleInputAttempt {
     }
 
     func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
-        try NativeInputFrames.checkKeyboardHandoff(source: target.context["captureSource"] as? String,
-            keyboardAction: keyboardAction, registrationWillReleasePreview:
-                !hid.keyboardReady && hid.registeredKeyboard != nil && hid.registeredKeyboard?.serviceID == nil)
         if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
         try prepareControls()
         let check = try checkBeforeInput()
@@ -102,6 +99,7 @@ final class AppleInputAttempt {
         } else { result["screenGuard"] = check }
         result["preInputCaptures"] = captures
         result["preInputChecks"] = preInputChecks
+        inputFrames.reads.record(in: &result)
         if keyboardAction && !validatesTextResponder, let rect = visualGuard?.regions.first?.rect {
             result["textFieldRect"] = [
                 "x": rect.originX, "y": rect.originY, "width": rect.width, "height": rect.height

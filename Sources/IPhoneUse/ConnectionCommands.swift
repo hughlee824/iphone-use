@@ -84,7 +84,7 @@ struct Connect: ParsableCommand {
              Requires --progress; never opens a browser automatically.
             """
     ) var preview = false
-    @Flag(inversion: .prefixedNo, help: "Prewarm standard tap/swipe preview (default for Codex).")
+    @Flag(inversion: .prefixedNo, help: "Prewarm standard preview for observations and actions (default for Codex).")
     var prewarmPreview: Bool?
     @Option(help: "Port for --preview; otherwise use the saved preview port (default 8765).") var port: Int?
 

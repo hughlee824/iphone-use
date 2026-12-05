@@ -2,7 +2,7 @@ import Foundation
 import IPhoneUseRunnerSupport
 
 enum PreviewActionKind: String, Codable {
-    case tap, swipe
+    case tap, swipe, keyboard
 }
 
 struct PreparedActionPreview {
@@ -27,7 +27,7 @@ struct PreviewTapRequest: Codable {
 
     init?(actionResult: [String: Any]?, rotation: String, context: ScreenContext, ignoring: ScreenRect?,
           kind: PreviewActionKind = .tap, protectedBounds: [ScreenRect]? = nil) {
-        guard actionResult?["contactReleaseQueued"] as? Bool == true,
+        guard kind != .keyboard, actionResult?["contactReleaseQueued"] as? Bool == true,
             let release = actionResult?["hostCompletedUptime"] as? Double, release.isFinite,
             let check = (actionResult?["preInputChecks"] as? [[String: Any]])?.last,
             check["stage"] as? String == "before_input", check["inTime"] as? Bool == true,
@@ -47,8 +47,24 @@ struct PreviewTapRequest: Codable {
         self.ignoring = ignoring
     }
 
+    // Keyboard preparation has no finger release. Start a new window after registration.
+    init?(keyboardAt start: Double, binding: PreviewObservationBinding, ignoring: ScreenRect?,
+          sourceContext: ScreenContext? = nil) {
+        guard start.isFinite, start > 0, let context = binding.context, context.valid,
+            let rotation = binding.rotation, ["rot0", "rot90", "rot180", "rot270"].contains(rotation)
+        else { return nil }
+        kind = .keyboard
+        motionBaselineBefore = nil
+        protectedBounds = nil
+        release = start
+        earliestFirstPacket = start
+        self.rotation = rotation
+        self.context = context
+        self.ignoring = sourceContext?.matches(context) == false ? nil : ignoring
+    }
+
     var validFloor: Bool {
-        earliestFirstPacket == (kind == .swipe ? release : release + Self.tapFloor)
+        earliestFirstPacket == (kind == .swipe || kind == .keyboard ? release : release + Self.tapFloor)
     }
 
     // Only observation may use this region; input guards keep their original pixels.

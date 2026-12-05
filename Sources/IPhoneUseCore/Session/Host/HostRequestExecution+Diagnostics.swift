@@ -152,6 +152,8 @@ extension HostRequestExecution {
         facts["samples"] = stability?["samples"] as? Int
         facts["settlingMs"] = stability?["elapsedMs"] as? Double
         facts["preInputCaptures"] = result["preInputCaptures"] as? Int
+        facts["previewFrameReads"] = result["previewFrameReads"] as? Int
+        facts["previewFrameReadFailures"] = result["previewFrameReadFailures"] as? Int
         let checks = result["preInputChecks"] as? [[String: Any]]
         facts["preInputSampleMs"] = checks?.compactMap { $0["elapsedMs"] as? Double }
         let acquisition = metadata["observationAcquisition"] as? [String: Any]

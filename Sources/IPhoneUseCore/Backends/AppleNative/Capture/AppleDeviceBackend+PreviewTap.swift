@@ -24,8 +24,8 @@ extension AppleDeviceBackend {
         return defaultPreviewResult(native, samples: [], failure: failure)
     }
 
-    private func parallelPreviewObservation(_ selection: PreviewTapSelection, prepared: PreparedPreviewFrame,
-                                            context: ScreenContext, device: String) throws -> CapturedObservation {
+    func parallelPreviewObservation(_ selection: PreviewTapSelection, prepared: PreparedPreviewFrame,
+                                    context: ScreenContext, device: String) throws -> CapturedObservation {
         let result = try AXPObservation.captureParallelSelected(device: device, generation: generation,
             read: accessibilityRead(device: device, deadline: selection.decision + 30), export: {
                 try prepared.exportTap(selection, context: context, identity: (device, self.generation))

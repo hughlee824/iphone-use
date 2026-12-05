@@ -12,6 +12,20 @@ final class NativeInputFrames {
 
     private let preview: Preview?
     private var last: (frame: CapturedObservation, budget: NativeCaptureBudget)?
+    private(set) var reads = PreviewReads()
+
+    // Count actual preview read attempts, separately from completed preflight checks.
+    // A failed display check before reading pixels and a later lease verification are not frame reads.
+    struct PreviewReads {
+        var attempts = 0
+        var failures = 0
+
+        func record(in facts: inout [String: Any], since start: Self = .init()) {
+            guard attempts > start.attempts else { return }
+            facts["previewFrameReads"] = attempts - start.attempts
+            facts["previewFrameReadFailures"] = failures - start.failures
+        }
+    }
 
     init(source: String?, prepare: () -> Preview?) throws {
         switch source {
@@ -36,7 +50,11 @@ final class NativeInputFrames {
         let frame: CapturedObservation
         do {
             try preview.checkDisplay(budget)
-            frame = try preview.read(budget.deadline)
+            reads.attempts += 1
+            do { frame = try preview.read(budget.deadline) } catch {
+                reads.failures += 1
+                throw error
+            }
         } catch {
             try budget.check()
             throw unavailable(error)
@@ -44,6 +62,34 @@ final class NativeInputFrames {
         try budget.check()
         last = (frame, budget)
         return frame
+    }
+
+    // The AX worker pauses after collecting the tree and before rechecking the target.
+    // It cannot finish the responder query until this request has a fresh guard frame.
+    func keyboardFocus(budget: NativeCaptureBudget, identity: (String, String),
+                       read: (@escaping () throws -> Void) throws -> [String: Any],
+                       checkCancellation: @escaping () throws -> Void) throws -> CapturedObservation {
+        try checkCancellation()
+        try budget.beginValidation(source: "preview_frame_request")
+        let started = Date().timeIntervalSince1970
+        var image: CapturedObservation?
+        let payload = try Self.focusPayload({
+            try read {
+                try checkCancellation()
+                guard image == nil else { throw Self.stale }
+                image = try self.capture(budget: budget) { throw Self.stale }
+            }
+        }, checkCancellation: checkCancellation)
+        try checkCancellation()
+        guard let image, let completed = image.metadata["previewFrameCompletedUptime"] as? Double,
+            let cutoff = payload["focusCheckUptime"] as? Double, cutoff.isFinite,
+            completed > 0, completed <= cutoff, cutoff <= ProcessInfo.processInfo.systemUptime
+        else { throw Self.stale }
+        try checkLifetime(budget: budget)
+        let reply = AXPParallelRead.Reply(startedAt: started, finishedAt: Date().timeIntervalSince1970,
+                                          payload: .success(payload))
+        return try AXPObservation.finishSelected(image, reply: reply, identity: identity,
+            strategy: "preview_before_focus_check", checkCancellation: checkCancellation)
     }
 
     func verify(budget: NativeCaptureBudget) throws {

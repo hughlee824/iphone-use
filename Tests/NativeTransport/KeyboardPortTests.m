@@ -7,7 +7,6 @@
 // the provider that would normally contact MobileDevice/RSD is substituted.
 @implementation ASDeviceServiceTransport {
     NSString *_mode;
-    BOOL _mediaStarted;
     int _hidPeer, _boardPeer;
 }
 - (instancetype)initWithUDID:(NSString *)device sessionLifetime:(BOOL)sessionLifetime {
@@ -18,12 +17,10 @@
     }
     return self;
 }
-- (ASKeyboardMediaEndpoint *)openKeyboardMedia {
-    assert(!_mediaStarted); _mediaStarted = YES;
-    return (ASKeyboardMediaEndpoint *)self;
-}
 - (int)openKeyboardService:(BOOL)pasteboard {
-    assert(_mediaStarted);
+    assert(pasteboard ? (_hidPeer >= 0 && _boardPeer == -1) : _hidPeer == -1);
+    if (!pasteboard && [_mode hasPrefix:@"hid-refused"])
+        @throw [NSException exceptionWithName:@"Test" reason:@"HID unavailable" userInfo:nil];
     if (pasteboard && [_mode isEqual:@"refuse"])
         @throw [NSException exceptionWithName:@"Test" reason:@"Pasteboard unavailable" userInfo:nil];
     int pair[2]; assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
@@ -32,9 +29,9 @@
     return pair[0];
 }
 - (BOOL)close {
-    if ([_mode hasPrefix:@"media-busy"]) {
-        assert(_mediaStarted && _hidPeer == -1 && _boardPeer == -1);
-        return ![_mode isEqual:@"media-busy-provider-close-failed"];
+    if ([_mode hasPrefix:@"hid-refused"]) {
+        assert(_hidPeer == -1 && _boardPeer == -1);
+        return ![_mode isEqual:@"hid-refused-close-failed"];
     }
     // The client can still dispatch on the original HID socket after it opens
     // the pasteboard, including when that second service refuses to open.
@@ -42,7 +39,7 @@
     assert(read(_hidPeer, &key, 1) == 1 && key == 'V');
     close(_hidPeer);
     if (_boardPeer >= 0) close(_boardPeer);
-    return YES;
+    return ![_mode isEqual:@"close-failed"];
 }
 @end
 
@@ -50,15 +47,12 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(argc == 3);
     NSString *mode = @(argv[2]);
     if (strcmp(argv[1], "provider") == 0)
-        return ASProvideKeyboardPort(mode, ^NSString *(ASKeyboardMediaEndpoint *media) {
-            assert(media != nil);
-            return [mode hasPrefix:@"media-busy"] ? @"Media busy" : nil;
-        }, ^BOOL{ return ![mode isEqual:@"media-busy-stop-failed"]; }) ? 0 : 1;
+        return ASProvideKeyboardPort(mode) ? 0 : 1;
     NSError *error = nil;
     assert(write(STDIN_FILENO, "H", 1) == 1);
     int hid = ASReceiveKeyboardPort(STDIN_FILENO, &error);
-    if ([mode hasPrefix:@"media-busy"]) {
-        assert(hid < 0 && [error.localizedDescription isEqual:@"Media busy"]);
+    if ([mode hasPrefix:@"hid-refused"]) {
+        assert(hid < 0 && [error.localizedDescription isEqual:@"HID unavailable"]);
         return 0;
     }
     char marker = 0;
