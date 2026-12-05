@@ -8,6 +8,7 @@ final class SessionHost {
     let backend: SessionBackend
     let touchPaste: TouchPasteSession
     let observations: ObservationCache
+    private let upgrade = HostUpgrade()
     private let control = DispatchQueue(label: "iphone-use.host.control")
     private let work = DispatchQueue(label: "iphone-use.host.device")
     private let done = DispatchSemaphore(value: 0)
@@ -134,6 +135,10 @@ final class SessionHost {
         let operation = admission.operation
         let id = admission.id
         let reply = admission.reply
+        if operation == "upgrade-check" || operation == "upgrade-disconnect" {
+            receiveUpgrade(admission)
+            return
+        }
         if operation == "disconnect", lifecycle.phase == .starting {
             backend.cancelCurrent()
             close(reason: "disconnect", requestID: id, reply: reply)
@@ -158,6 +163,7 @@ final class SessionHost {
                 var response = execution.response
                 if operation == "status" {
                     response["pendingOperationsAtRequest"] = pendingAtAdmission
+                    response["hostRuntime"] = UpgradeRuntime.identity
                     response["hostPid"] = ProcessInfo.processInfo.processIdentifier
                     response["idleTimeoutSeconds"] = config.idleTimeoutSeconds
                     response["idleRemainingSeconds"] = max(
@@ -166,6 +172,30 @@ final class SessionHost {
                             - (ProcessInfo.processInfo.systemUptime - lifecycle.lastActivity))
                 }
                 reply(response, {})
+            }
+        }
+    }
+
+    private func receiveUpgrade(_ admission: HostRequest) {
+        guard upgrade.matches(admission) else { return upgrade.reply(admission, .changed) }
+        guard lifecycle.pending == 0, lifecycle.accept(at: ProcessInfo.processInfo.systemUptime) else {
+            return upgrade.reply(admission, .busy)
+        }
+        // Read ownership on the device queue. If another command was admitted meanwhile,
+        // it must finish undisturbed before a new upgrade attempt can close this host.
+        work.async { [self] in
+            let hardware = backend.upgradeDevice
+            let blocker = touchPaste.pending ? .clipboard : backend.upgradeBlocker
+            control.sync {
+                lifecycle.finish(effective: false, at: ProcessInfo.processInfo.systemUptime)
+                guard lifecycle.phase == .ready, lifecycle.pending == 0 else {
+                    return upgrade.reply(admission, .busy)
+                }
+                if blocker == nil, admission.operation == "upgrade-disconnect" {
+                    close(reason: "disconnect", requestID: admission.id, reply: admission.reply)
+                } else {
+                    upgrade.reply(admission, blocker, hardware: hardware)
+                }
             }
         }
     }

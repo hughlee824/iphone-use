@@ -22,8 +22,8 @@ class KeyboardPortTests(unittest.TestCase):
                 str(ROOT / "Tests/NativeTransport/KeyboardPortTests.m"), "-o", str(binary),
             ], check=True, capture_output=True)
             for mode, expected_exit in [
-                ("available", 0), ("refuse", 0), ("media-busy", 0),
-                ("media-busy-stop-failed", 1), ("media-busy-provider-close-failed", 1),
+                ("available", 0), ("refuse", 0), ("hid-refused", 0),
+                ("close-failed", 1), ("hid-refused-close-failed", 1),
             ]:
                 client, server = socket.socketpair()
                 with self.subTest(mode=mode), client, server:

@@ -16,7 +16,7 @@ Standalone standard `observe` requests a full-resolution decoded frame from a re
 
 Input preflight keeps the image source of the original observation. A preview-backed target requires a fresh full-resolution frame from the same device, session, preview generation and display geometry. The host reads the active display and lock state before fetching pixels and again before dispatch. If the screenshot worker supports live state queries at action admission, both checks use its DeviceInfo channel and paired USB Lockdown session. They require distinct requests on the same worker generation and an increasing read sequence on the same Lockdown session. Otherwise both checks use independent `devicectl` queries. The host never changes query paths during an action. Only a JSON boolean `false` for `passcodeRequired` confirms unlock. A missing, invalid or stale reply, a locked device, a dark backlight or a display mismatch blocks dispatch. Obtain a new observation and choose the target again. The guard cannot switch to a native screenshot and continue the same input.
 
-For preview-backed `tap` and `swipe`, the capture process compares decoded frames over a continuous 100 ms window. Only a tap requires the selected frame’s first packet to arrive at least 400 ms after host-side release. The two intervals overlap. See [post-action observation](actions.md#动作后观察) for the parallel AX read, refreshed PNG and recovery behavior. Coordinates use the observation’s screen-point rectangle and actual image dimensions.
+For preview-backed `tap`, `swipe`, `text-prepare` and non-editing key presses, the capture process compares decoded frames over a continuous 100 ms window. Only a tap requires the selected frame’s first packet to arrive at least 400 ms after host-side release. The two intervals overlap. See [post-action observation](actions.md#动作后观察) for the parallel AX read, refreshed PNG and recovery behavior. Coordinates use the observation’s screen-point rectangle and actual image dimensions.
 
 Native `open` acknowledges launch separately from foreground readiness. `connect` can establish an observation-only session: require `result.controlAvailable=true` before input and inspect capabilities and recovery. [AXP observations](standard-ax.md) add read-only AX data through an isolated USB helper; ordinary observe requests AX and its selected image source concurrently, records both request intervals and publishes them as non-atomic evidence under one ID. AX failure leaves screenshot observations. There is no OCR, focus traversal or built-in planning model.
 
@@ -37,22 +37,20 @@ editor may move partly offscreen. Typing and default Backspace stop if that edit
 hidden or moves fully offscreen. For landscape typing, prepare the keyboard with
 `text-prepare`, visually confirm focus and supply the full field bounds with `--field-rect`. Explicit `--field-rect` on `type oN` retains visual checks. Subsequent actions reuse the prepared keyboard.
 `text-prepare --rsd-keyboard` remains a compatibility alias. A connection used only for
-observation or touch leaves the keyboard media stream unopened. After preparation, status
+observation or touch leaves the keyboard unregistered. After preparation, status
 reports `keyboard.serviceSource=rsd_registered`, `prepared=true` and the assigned service ID.
 
 This path holds a dedicated USB CoreDeviceProxy userspace tunnel, verifies the RSD device identity
-and starts an owned display stream on that tunnel. The receiver drains video without storing
-frames. After a settling interval and receipt of RTP from the negotiated source, it opens
-the advertised HID port. The host performs the service RemoteXPC handshake, reads replies
+and opens the advertised HID port. The keyboard reports `keyboard.requiresMediaStream=false`.
+It opens no display service and leaves preview and recording ownership unchanged. The host performs the service RemoteXPC handshake, reads replies
 and requests service ID `0x100002001`. It verifies its keyboard by its unique name or by matching the assigned ID in the create reply to the sole new inventory entry.
 For Chinese or explicit paste, a second RemoteXPC socket on the same tunnel writes the general
 pasteboard under the usual backup and restoration rules. Modifier-down, Command-V and key release
 all use the original HID socket. Disconnect removes only the verified session keyboard.
 A lost registration reply or unconfirmed removal is reported as uncertain.
 
-Disconnect also stops the display stream by its verified session identity. An existing media
-session prevents preparation. Check the actual editor after dispatch:
-the device can accept the connection and reports while the focused app receives no text.
+Check the actual editor after dispatch. The device can accept the connection and reports
+while the focused app receives no text.
 The initial standard session and its observation checks still use the regular standard backend.
 
 Standard `type` supports ASCII key reports and literal clipboard paste. Editing shortcuts request selection or caret movement; the host cannot prove their app-specific effect. Unicode/multiline paste uses a transaction that preserves the original clipboard in memory. `text-finish` restores it only while ownership still matches. Process crashes, lost replies and concurrent clipboard writers limit restoration guarantees.
@@ -78,6 +76,6 @@ Recovery includes `automaticReplayAllowed=false`. Local IPC response loss does n
 
 ## Media and runtime limits
 
-Explicit preview/recording starts an independently owned media connection, without depending on either control mode. Touch input is independent of media inventory or health. Keyboard preparation requires its own display stream; the input guard still requires fresh pixels and validated display geometry. Lock state, backlight state and black pixels do not by themselves invalidate an observation. Both share streaming, decoding, recording and cleanup code; Runner input still uses XCTest. Ownership conflicts fail rather than stopping another client's stream. See [preview](local-preview.md) and [recording](runner-recording.md) for freshness recovery, orientation changes, validation and resource limits.
+Explicit preview/recording starts an independently owned media connection, without depending on either control mode. Touch and keyboard connections work independently of media. Input guards still require fresh pixels from the original source and validated display geometry. Lock state, backlight state and black pixels do not by themselves invalidate an observation. Both share streaming, decoding, recording and cleanup code; Runner input still uses XCTest. Ownership conflicts fail rather than stopping another client's stream. See [preview](local-preview.md) and [recording](runner-recording.md) for freshness recovery, orientation changes, validation and resource limits.
 
 Apple runtime/service interfaces are checked at their adapter boundaries but are not a stable public SDK contract. Unsupported shapes or signatures fail explicitly. Last-check-to-event races, app-defined shortcut behavior and transport uncertainty remain limitations. Test affected device paths after toolchain changes; host fakes alone cannot establish compatibility.

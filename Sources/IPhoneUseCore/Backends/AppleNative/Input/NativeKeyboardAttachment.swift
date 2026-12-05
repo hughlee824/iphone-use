@@ -135,15 +135,3 @@ extension AppleInputAttempt {
         return frame
     }
 }
-
-extension NativeInputFrames {
-    // Lazy keyboard registration releases the host's preview even if an independent viewer remains.
-    static func checkKeyboardHandoff(source: String?, keyboardAction: Bool,
-                                     registrationWillReleasePreview: Bool) throws {
-        guard source == "preview_decoded_frame", keyboardAction, registrationWillReleasePreview else { return }
-        throw ActionFailure(code: "stale_observation",
-            description: "Run text-prepare, then use its fresh observation before choosing the text action",
-            possiblyExecuted: false, requiresObservation: true,
-            result: ["keyboardPreparationRequired": true, "focusTapQueued": false, "inputReportsSent": 0])
-    }
-}

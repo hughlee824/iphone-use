@@ -7,6 +7,8 @@ final class PreviewService {
     let queue = DispatchQueue(label: "iphone-use.preview.service")
     let registry: PreviewRegistry
     private let requestedPort: UInt16
+    private let generation = UUID().uuidString
+    private let runtimeID = UpgradeRuntime.identity
     var port: UInt16 { listener.port?.rawValue ?? requestedPort }
     let directory: URL
     let listener: NWListener
@@ -58,7 +60,9 @@ final class PreviewService {
             self.queue.async {
                 let response = self.control(request)
                 reply(response) {
-                    if request["op"] as? String == "stop", response["ok"] as? Bool == true { self.onStop?() }
+                    if response["state"] as? String == "stop_requested", response["ok"] as? Bool == true {
+                        self.onStop?()
+                    }
                 }
             }
         }
@@ -90,6 +94,14 @@ final class PreviewService {
         guard !isStopping else {
             throw IPhoneUseError("preview_service_stopping", "Preview service is stopping; wait for it to exit")
         }
+        if request["op"] as? String == "upgrade-stop" || request["serviceGeneration"] != nil {
+            guard request["serviceGeneration"] as? String == generation else {
+                throw IPhoneUseError("preview_service_changed", "Preview service generation changed")
+            }
+        }
+        if request["op"] as? String == "attach-current", request["runtimeID"] as? String != runtimeID {
+            throw IPhoneUseError("upgrade_runtime_conflict", "The preview service changed. Restart preview.")
+        }
         lastActivity = ProcessInfo.processInfo.systemUptime
     }
 
@@ -97,10 +109,17 @@ final class PreviewService {
         var response: [String: Any] = ["id": request["id"] ?? NSNull(), "ok": false]
         do {
             try admit(request)
-            if ["ping", "stop"].contains(request["op"] as? String ?? "") {
-                if request["op"] as? String == "stop" {
+            let operation = request["op"] as? String ?? ""
+            if ["ping", "stop", "upgrade-stop"].contains(operation) {
+                response["pid"] = Int(getpid())
+                response["serviceGeneration"] = generation
+                response["runtimeID"] = runtimeID
+                if operation == "upgrade-stop", registry.hasLiveSource(now: lastActivity) {
+                    throw IPhoneUseError("upgrade_preview_active", "Stop the remaining preview before upgrading.")
+                }
+                if operation != "ping" {
                     beginStopping()
-                    response["state"] = "stop_requested"; response["pid"] = Int(getpid())
+                    response["state"] = "stop_requested"
                 }
                 response["ok"] = true; return response
             }
@@ -109,7 +128,7 @@ final class PreviewService {
             }
             let owner = request["owner"] as? String ?? ""
             switch request["op"] as? String {
-            case "attach":
+            case "attach", "attach-current":
                 let entry = try registry.attach(
                     device: device, owner: owner, url: request["url"] as? String ?? "", now: lastActivity)
                 response["url"] = "http://127.0.0.1:\(port)/v/\(entry.token)/"

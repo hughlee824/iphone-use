@@ -1,6 +1,6 @@
 import Foundation
 
-/// The host takes a snapshot at tap/swipe admission. Only cleanup/keyboard handoff joins startup.
+/// The host takes a snapshot at tap/swipe admission. Only cleanup joins startup.
 final class TapPreviewWarmup {
     private let lock = NSLock()
     private let worker = DispatchQueue(label: "iphone-use.tap-preview-warmup")
@@ -23,7 +23,7 @@ final class TapPreviewWarmup {
     // Borrow only an existing stream. This path never acquires media or a warm owner.
     func useExisting(_ status: [String: Any], explicitlyOpened: Bool = false) {
         lock.withLock {
-            if explicitlyOpened, ["stopped", "keyboard"].contains(phase) { phase = "passive" }
+            if explicitlyOpened, phase == "stopped" { phase = "passive" }
             guard ["passive", "unavailable"].contains(phase), status["state"] as? String == "streaming",
                 status["mediaHealthy"] as? Bool == true else { return }
             phase = "refreshing"
@@ -136,7 +136,6 @@ final class TapPreviewWarmup {
                 }
                 self.warmGeneration = nil
             } catch let failure as ActionFailure {
-                // The uncertainty belongs to media startup, never to a pending keyboard input.
                 throw IPhoneUseError("preview_cleanup_failed", "Preview cleanup unconfirmed: \(failure)",
                                      diagnostics: failure.result ?? [:])
             }

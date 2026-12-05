@@ -59,6 +59,20 @@ final class NativeObservationWorker {
         }
         throw IPhoneUseError("observation_worker_unavailable", "Observation connection unavailable")
     }
+    // A focus check must stay on its existing AX lease. Do not reopen or retry it.
+    func readFocus(point: CGPoint?, frame: @escaping () throws -> Void,
+                   cancelled: () -> Bool) throws -> [String: Any] {
+        transaction.lock(); defer { transaction.unlock() }
+        guard kind == "ax", let current = connection, !revoked.isCancelled, !cancelled()
+        else { throw NativeInputFrames.stale }
+        var command: [String: Any] = ["op": "capture", "focusFrame": true]
+        if let point { command["focusPoint"] = ["x": point.x, "y": point.y] }
+        do {
+            return try exchange(command, on: current, deadline: uptime + requestTimeout,
+                                focusFrame: frame, cancelled: cancelled)
+        } catch { retire(); throw error }
+    }
+
     var inputStateGeneration: String? {
         transaction.lock(); defer { transaction.unlock() }
         guard let connection, connection.inputStateAvailable else { return nil }
@@ -80,12 +94,20 @@ final class NativeObservationWorker {
     }
 
     private func exchange(_ operation: [String: Any], on current: Connection, deadline: TimeInterval,
-                          cancelled: () -> Bool) throws -> [String: Any] {
+                          focusFrame: (() throws -> Void)? = nil, cancelled: () -> Bool) throws -> [String: Any] {
         let identifier = UUID().uuidString
         var command = operation
         command["id"] = identifier
         command["generation"] = current.generation
         try send(command, to: current)
+        if let focusFrame {
+            let event = try wait(current, deadline: deadline, cancelled: cancelled)
+            guard event["event"] as? String == "focusFrame", event["id"] as? String == identifier,
+                !revoked.isCancelled, !cancelled(), uptime < deadline else { throw NativeInputFrames.stale }
+            try focusFrame()
+            guard !revoked.isCancelled, !cancelled(), uptime < deadline else { throw NativeInputFrames.stale }
+            try send(["op": "focusReady", "generation": current.generation, "id": identifier], to: current)
+        }
         let response = try wait(current, deadline: deadline, cancelled: cancelled)
         guard response["event"] as? String == "result", response["id"] as? String == identifier,
             let payload = response["value"] as? [String: Any], payload["deviceID"] as? String == device,

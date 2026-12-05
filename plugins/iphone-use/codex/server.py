@@ -28,7 +28,7 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
         if key in NUMBERS:
             schema = {"type": "number"}
         elif key == "prewarm":
-            schema = {"type": "boolean", "description": "Default true. Set false when preview is declined."}
+            schema = {"type": "boolean", "description": "Defaults to true, including for text input. Set false only when the user declines preview."}
         elif key == "protect":
             schema = {"type": "array", "items": {"type": "string"}, "maxItems": 3}
         else:

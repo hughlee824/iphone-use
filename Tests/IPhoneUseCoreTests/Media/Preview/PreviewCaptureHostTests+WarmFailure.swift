@@ -98,7 +98,7 @@ extension PreviewCaptureHostTests {
             warmup.status["state"] as? String == "unavailable"
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [unavailable], timeout: 3), .completed)
-        for reason in ["keyboard", "closed"] {
+        for reason in ["stopped", "closed"] {
             XCTAssertThrowsError(try warmup.release(reason: reason)) {
                 let error = $0 as? IPhoneUseError
                 XCTAssertEqual(error?.code, "preview_cleanup_failed")

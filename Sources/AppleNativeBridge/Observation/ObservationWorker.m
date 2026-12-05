@@ -5,7 +5,7 @@
     NSString *_generation, *_request;
     NSTimeInterval _lastActivity;
     NSNumber *_screenshotStartDeadline;
-    BOOL _inputStateAvailable;
+    BOOL _inputStateAvailable, _focusFrame;
 }
 - (instancetype)initWithGeneration:(NSString *)generation {
     if ((self = [super init])) { _generation = [generation copy]; _lastActivity = NSProcessInfo.processInfo.systemUptime; }
@@ -58,12 +58,26 @@
                     || !isfinite(x.doubleValue) || !isfinite(y.doubleValue)) ASAXFail(@"Invalid focus point");
                 _focusPoint = [NSValue valueWithPoint:NSMakePoint(x.doubleValue, y.doubleValue)];
             }
+            _focusFrame = [command[@"focusFrame"] isEqual:@YES];
             _screenshotStartDeadline = cutoff;
             _request = command[@"id"]; return YES;
         }
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
     }}
     return NO;
+}
+- (void)awaitFocusFrame {
+    if (!_focusFrame) return;
+    [self write:@{@"event":@"focusFrame", @"generation":_generation, @"id":_request}];
+    struct pollfd fd = {STDIN_FILENO, POLLIN, 0};
+    char line[4096];
+    if (poll(&fd, 1, 8000) <= 0 || !fgets(line, sizeof(line), stdin)) ASAXFail(@"Focus frame unavailable");
+    size_t length = strlen(line);
+    if (!length || line[length - 1] != '\n') ASAXFail(@"Invalid focus frame reply");
+    id reply = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:line length:length] options:0 error:nil];
+    if (![reply isKindOfClass:NSDictionary.class] || ![reply[@"op"] isEqual:@"focusReady"]
+        || ![reply[@"generation"] isEqual:_generation] || ![reply[@"id"] isEqual:_request])
+        ASAXFail(@"Mismatched focus frame reply");
 }
 - (void)publish:(NSDictionary *)value {
     [self write:@{@"event":@"result", @"generation":_generation, @"id":_request, @"value":value}];

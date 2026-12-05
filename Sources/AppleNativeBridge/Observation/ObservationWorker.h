@@ -6,6 +6,7 @@
 - (BOOL)canStartScreenshotAt:(NSTimeInterval)uptime;
 @property(nonatomic, readonly) NSValue *focusPoint;
 @property(nonatomic, readonly) BOOL inputState;
+- (void)awaitFocusFrame;
 - (void)ready;
 - (void)readyWithInputStateAvailable:(BOOL)available;
 - (BOOL)next;

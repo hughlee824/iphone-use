@@ -4,6 +4,36 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension NativePreviewTests {
+    func testKeyboardPreparationUsesDisplayFromLivePreviewBinding() throws {
+        try withStandalonePreview { _, prepared, _, _, _ in
+            let deadline = ProcessInfo.processInfo.systemUptime + 2
+            let binding = try prepared.observationBinding(identity: ("fixture", "session"), deadline: deadline)
+            let display = try previewDisplay(backlight: "activeOn")
+            let request = try XCTUnwrap(PreviewTapRequest(keyboardAt: ProcessInfo.processInfo.systemUptime,
+                                                         binding: binding, ignoring: nil))
+            XCTAssertTrue(request.context.matches(display.context))
+            XCTAssertEqual(request.rotation, display.rotation)
+        }
+    }
+
+    func testTextRegionValidationPreservesPreviewEvidenceAndRejectsOverlappingMask() throws {
+        let field = ScreenRect(CGRect(x: 20, y: 100, width: 200, height: 40))
+        let context = try jsonObject(JSONEncoder().encode(screenTestContext()))
+        let png = try screenPNG()
+        let image = CapturedObservation(
+            nodes: [AXNode(index: 0, parent: nil, role: "text_field", attributes: [:])],
+            metadata: ["screenContext": context, "previewGuardLease": "lease"],
+            screenshot: png, validatedPixels: try FrameFingerprint(png: png), axComparisonScreenshot: Data([1]))
+        let result = try image.validatingTextOptions(.init(field: field, ignoring: nil))
+        XCTAssertEqual(result.nodes.first?.role, "text_field")
+        XCTAssertEqual(result.metadata["previewGuardLease"] as? String, "lease")
+        XCTAssertNotNil(result.metadata["textObservationOptions"])
+        XCTAssertEqual(result.screenshot, png)
+        XCTAssertEqual(result.validatedPixels?.hash, image.validatedPixels?.hash)
+        XCTAssertEqual(result.axComparisonScreenshot, image.axComparisonScreenshot)
+        XCTAssertThrowsError(try image.validatingTextOptions(.init(field: field, ignoring: field)))
+    }
+
     func testStandaloneFrameIsNewFullSizeAndCanBeReusedForInput() throws {
         try withStandalonePreview { preview, prepared, receiver, send, detach in
             let identity = ("fixture", "session"), now = ProcessInfo.processInfo.systemUptime

@@ -3,25 +3,64 @@ import IPhoneUseRunnerSupport
 
 extension AppleDeviceBackend {
     func observeStandalone() throws -> CapturedObservation {
+        try observeWithPreview { try self.observe() }
+    }
+
+    func observeKeyboard(options: NativeTextObservationOptions?, settle: Bool, ignoring: ScreenRect?,
+                         sourceContext: ScreenContext?, actionKind: String?) throws -> CapturedObservation {
+        try observeWithPreview(options: options, settle: settle, ignoring: ignoring, sourceContext: sourceContext) {
+            if settle {
+                return try self.observeAfterAction(actionKind: actionKind, textOptions: options,
+                                                    ignoring: ignoring, sourceContext: sourceContext)
+            }
+            return try options.map { try self.observeText($0) } ?? self.observe()
+        }
+    }
+
+    func observeWithPreview(options: NativeTextObservationOptions? = nil, axFirst: Bool = false,
+                            settle: Bool = false, ignoring: ScreenRect? = nil,
+                            sourceContext: ScreenContext? = nil,
+                            native: () throws -> CapturedObservation) throws -> CapturedObservation {
         guard let cli else { throw IPhoneUseError("backend_unavailable", "Native backend not started") }
         let deadline = ProcessInfo.processInfo.systemUptime + 30
+        // Only keyboard preparation can join a nearly ready warmup. A cold observe stays nonblocking.
+        if settle, let tapWarmup {
+            let limit = ProcessInfo.processInfo.systemUptime + 0.5
+            while tapWarmup.status["state"] as? String == "starting", ProcessInfo.processInfo.systemUptime < limit {
+                try cancellation.check()
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
         let prepared = tapWarmup?.frameForTap()
         let identity = (device: cli.device, generation: generation)
         return try NativeStandaloneObservation.capture(
             bind: { try prepared?.observationBinding(identity: identity, deadline: deadline) },
             preview: { binding in
                 guard let prepared else { throw PreviewSampleClient.unavailable }
-                let result = try AXPObservation.capture(
-                    device: identity.device, generation: identity.generation,
-                    read: self.accessibilityRead(device: identity.device, deadline: deadline),
-                    screenshot: { try prepared.observationFrame(binding, deadline: deadline) },
-                    checkCancellation: { try self.cancellation.check() })
+                let result: CapturedObservation
+                if settle {
+                    guard let request = PreviewTapRequest(keyboardAt: ProcessInfo.processInfo.systemUptime,
+                                                          binding: binding, ignoring: ignoring,
+                                                          sourceContext: sourceContext) else {
+                        throw PreviewSampleClient.unavailable
+                    }
+                    let selection = try prepared.selectTap(request)
+                    result = try self.parallelPreviewObservation(selection, prepared: prepared,
+                                                                 context: request.context, device: identity.device)
+                } else {
+                    result = try AXPObservation.capture(
+                        device: identity.device, generation: identity.generation, axFirst: axFirst,
+                        read: self.accessibilityRead(device: identity.device, deadline: deadline),
+                        screenshot: { try prepared.observationFrame(binding, deadline: deadline) },
+                        checkCancellation: { try self.cancellation.check() })
+                }
+                let checked = try result.validatingTextOptions(options)
                 try prepared.verifyObservation(binding, frame: result, deadline: deadline)
                 guard self.tapWarmup?.frameForTap()?.state === prepared.state else {
                     throw PreviewSampleClient.unavailable
                 }
-                return result
-            }, native: { try self.captureAXP(textOptions: nil, deadline: deadline) },
+                return checked
+            }, native: native,
             checkCancellation: { try self.cancellation.check() },
             invalidate: { if let prepared { self.tapWarmup?.invalidate(prepared) } })
     }

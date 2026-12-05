@@ -18,6 +18,12 @@ extension HostRequestExecution {
                         context: postActionSourceContext, ignoring: action?.ignoredScreenRect)
                 } else if sentText {
                     capture = try backend.observeAfterTextEdit(textObservationOptions)
+                } else if let native = backend as? AppleDeviceBackend,
+                          ["text-prepare", "text-finish", "type", "press"].contains(operation) {
+                    capture = try native.observeKeyboard(options: textObservationOptions,
+                        settle: operation != "text-finish" && action?.touchPaste != true,
+                        ignoring: action?.ignoredScreenRect ?? textObservationOptions?.ignoring,
+                        sourceContext: postActionSourceContext, actionKind: action?.kind)
                 } else if operation == "text-finish" || action?.touchPaste == true {
                     capture =
                         try textObservationOptions.map { try backend.observeText($0) } ?? backend.observe()

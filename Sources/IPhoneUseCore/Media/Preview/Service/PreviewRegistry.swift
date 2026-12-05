@@ -87,6 +87,10 @@ final class PreviewRegistry {
         return entry
     }
 
+    func hasLiveSource(now: Double) -> Bool {
+        sources.values.contains { $0.deadline > now }
+    }
+
     func source(device: String, now: Double) -> Source? {
         if let source = sources[device], source.deadline <= now {
             detach(device: device, owner: source.owner)

@@ -71,7 +71,7 @@ public enum SessionDiscovery {
     static func reuse(
         candidates: [Candidate], mode: ControlMode, xctestrun: String? = nil,
         endpointInventory: String? = nil, previewPort: Int? = nil,
-        status: (String) throws -> [String: Any]
+        expectedRuntime: String = UpgradeRuntime.identity, status: (String) throws -> [String: Any]
     ) throws -> [String: Any]? {
         guard !candidates.isEmpty else { return nil }
         guard candidates.count == 1 else {
@@ -111,6 +111,7 @@ public enum SessionDiscovery {
                 """
             )
         }
+        try UpgradeRuntime.requireCurrent(response["hostRuntime"], expected: expectedRuntime)
         try validateReuse(result, config: config, mode: mode, previewPort: previewPort)
         return reusedResponse(response, candidate: candidate)
     }

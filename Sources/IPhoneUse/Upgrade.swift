@@ -1,3 +1,4 @@
+import IPhoneUseCore
 import ArgumentParser
 import Foundation
 
@@ -53,5 +54,15 @@ struct Upgrade: ParsableCommand {
         try process.run()
         process.waitUntilExit()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else { throw ExitCode.failure }
+    }
+}
+
+struct PrepareUpgrade: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "_prepare-upgrade", shouldDisplay: false)
+
+    func run() throws {
+        do { try UpgradeRuntime.prepareInstallation() } catch {
+            throw ValidationError(String(describing: error))
+        }
     }
 }

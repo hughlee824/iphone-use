@@ -24,6 +24,24 @@ final class SessionDiscoveryTests: XCTestCase {
         ]
     }
 
+    func testReleaseNeverReusesALateHostFromAnotherRuntime() throws {
+        for runtime in [nil, "0.10.0", "0.12.0", "development", "0.11.0"] {
+            var response = reply()
+            response["hostRuntime"] = runtime
+            func reuse() throws -> [String: Any]? {
+                try SessionDiscovery.reuse(candidates: [candidate()], mode: .runner,
+                                           expectedRuntime: "0.11.0") { _ in response }
+            }
+            if runtime == "0.11.0" {
+                XCTAssertEqual(try reuse()?["reused"] as? Bool, true)
+            } else {
+                XCTAssertThrowsError(try reuse()) {
+                    XCTAssertEqual(($0 as? IPhoneUseError)?.code, "upgrade_runtime_conflict")
+                }
+            }
+        }
+    }
+
     func testReuseKeepsHostPreviewAndTimeoutInBothModes() throws {
         for mode: ControlMode in [.standard, .runner] {
             var calls = 0

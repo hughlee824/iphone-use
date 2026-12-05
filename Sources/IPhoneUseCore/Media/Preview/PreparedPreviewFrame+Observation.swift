@@ -1,10 +1,13 @@
 import Foundation
+import IPhoneUseRunnerSupport
 
 struct PreviewObservationBinding {
     let identity: (device: String, generation: String)
     let previewGeneration: String
     let geometry: String
     let lease: String
+    var context: ScreenContext?
+    var rotation: String?
 }
 
 extension PreparedPreviewFrame {
@@ -24,7 +27,11 @@ extension PreparedPreviewFrame {
             let geometry = facts["observationGeometry"] as? String, !geometry.isEmpty,
             let lease = response.value(forHTTPHeaderField: "X-Preview-Guard-Lease"), !lease.isEmpty,
             ProcessInfo.processInfo.systemUptime < deadline else { throw PreviewSampleClient.unavailable }
-        return .init(identity: identity, previewGeneration: state.generation, geometry: geometry, lease: lease)
+        let context = (facts["observationContext"] as? [String: Any]).flatMap {
+            try? JSONDecoder().decode(ScreenContext.self, from: jsonData($0))
+        }
+        return .init(identity: identity, previewGeneration: state.generation, geometry: geometry, lease: lease,
+                     context: context, rotation: facts["observationRotation"] as? String)
     }
 
     func observationFrame(_ binding: PreviewObservationBinding, deadline: Double) throws -> CapturedObservation {

@@ -6,13 +6,18 @@ import Darwin
 final class PreviewCaptureHost {
     let media: RunnerNativeRecording
     private let generation = UUID().uuidString
+    private let runtimeID = UpgradeRuntime.identity
     private var recordingProcess: CaptureSessionProcess?
-    private var recordingOwners: [String: String] = [:]
+    private var recordingOwners: [String: (owner: String, attempt: String?)] = [:]
+    private var previewLease = UUID().uuidString
+    private var lastRequest = ProcessInfo.processInfo.systemUptime
     private var activeRecording: String?
     private var warmOwner: (id: String, process: CaptureSessionProcess)?
     // An unconfirmed close blocks further media opens on this daemon, even without a recording ID.
     private var failedRecordingOwner: String?
     private var failedWarmCleanup: (owner: String, failure: ActionFailure)?
+    private(set) var stoppingForUpgrade = false
+    private var upgradeCleanupFailed = false
 
     init(media: RunnerNativeRecording) { self.media = media }
 
@@ -28,13 +33,20 @@ final class PreviewCaptureHost {
 
     func result(_ request: [String: Any]) throws -> [String: Any] {
         try validateVersion(request)
+        guard !stoppingForUpgrade else {
+            throw IPhoneUseError("upgrade_in_progress", "The capture service is shutting down for an upgrade")
+        }
         switch request["op"] as? String {
-        case "ping": return ["independentPreview": true, "pid": Int(getpid()), "captureGeneration": generation]
+        case "ping":
+            return ["independentPreview": true, "pid": Int(getpid()), "captureGeneration": generation,
+                    "runtimeID": runtimeID]
+        case "upgrade-check", "upgrade-stop": return try upgrade(request)
         case "status": return status(owner: request["owner"] as? String)
         case "preview-warm": return try warm(request)
         case "release-warm": return try releaseWarm(owner: request["owner"] as? String)
         case "preview-start":
             let result = try media.startPreview(options: NativePreviewOptions(request: request))
+            previewLease = UUID().uuidString
             warmOwner = nil // An explicit viewer now owns the stream across disconnects.
             return result
         case "preview-stop":
@@ -44,6 +56,41 @@ final class PreviewCaptureHost {
         case "gesture": return try decorate(request)
         default: return try recordingResult(request)
         }
+    }
+
+    // The ordinary status response intentionally hides another owner's recording.
+    // Inspect the real sink on the same serial queue as recording admission, including at stop time.
+    private func upgrade(_ request: [String: Any]) throws -> [String: Any] {
+        guard request["version"] as? Int == 2 else {
+            throw IPhoneUseError("invalid_request", "Upgrade requires a generation-bound capture request")
+        }
+        guard !media.recording.isActive else {
+            throw IPhoneUseError("upgrade_recording_active", "Finish recording before upgrading")
+        }
+        let uncertain = IPhoneUseError("upgrade_cleanup_unconfirmed",
+                                       "Capture cleanup unconfirmed. Stop consumers and allow 10 idle minutes.")
+        guard failedRecordingOwner == nil, failedWarmCleanup == nil, !upgradeCleanupFailed,
+            media.cleanup.isEmpty ? media.failure == nil : RunnerPreviewRecovery.released(media.cleanup)
+        else { throw uncertain }
+        let previewActive = media.preview != nil
+        let stop = request["op"] as? String == "upgrade-stop"
+        if stop {
+            // Normal host disconnect can release a warm stream. Only a new acquisition
+            // (including explicit takeover in this same process) invalidates the check.
+            guard request["previewLease"] as? String == previewLease else {
+                throw IPhoneUseError("upgrade_preview_changed", "Preview changed during upgrade. Retry when idle.")
+            }
+            let connected = media.connection != nil
+            upgradeCleanupFailed = true
+            do { _ = try media.stopPreview() } catch { throw uncertain }
+            guard !media.hasConsumers, media.connection == nil,
+                !connected || RunnerPreviewRecovery.released(media.cleanup) else { throw uncertain }
+            warmOwner = nil
+            upgradeCleanupFailed = false
+            stoppingForUpgrade = true
+        }
+        return ["runtimeID": runtimeID, "captureGeneration": generation, "previewLease": previewLease,
+                "previewActive": previewActive, "stopped": stop]
     }
 
     private func recordingResult(_ request: [String: Any]) throws -> [String: Any] {
@@ -65,6 +112,7 @@ final class PreviewCaptureHost {
         let opening = !media.hasConsumers && media.connection == nil && media.failure == nil
         do {
             var result = try media.startPreview(options: options)
+            previewLease = UUID().uuidString
             if !existing { warmOwner = (owner, process) }
             if request["version"] as? Int == 2 { result["ownsWarmPreview"] = warmOwner?.id == owner }
             return result
@@ -113,9 +161,9 @@ final class PreviewCaptureHost {
 
     private func status(owner: String?) -> [String: Any] {
         let recording = media.status()
-        let visible = activeRecording.map { recordingOwners[$0] == owner } ?? false
+        let visible = activeRecording.map { recordingOwners[$0]?.owner == owner } ?? false
         let selected: [String: Any] = visible ? recording : ["state": "idle"]
-        return ["preview": media.previewStatus, "recording": selected]
+        return ["preview": media.previewStatus, "recording": selected, "runtimeID": runtimeID]
     }
     private func decorate(_ request: [String: Any]) throws -> [String: Any] {
         guard let gesture = NativePreviewGesture(facts: request) else {
@@ -126,13 +174,15 @@ final class PreviewCaptureHost {
     }
     private func stopRecording(_ request: [String: Any]) throws -> [String: Any] {
         guard let identifier = request["recordingID"] as? String,
-            let owner = request["owner"] as? String, recordingOwners[identifier] == owner else {
+            let owner = request["owner"] as? String, recordingOwners[identifier]?.owner == owner else {
             throw IPhoneUseError("recording_not_owned", "This client does not own the recording")
         }
-        return try media.stop(id: identifier)
+        var result = try media.stop(id: identifier)
+        result["recordingAttempt"] = recordingOwners[identifier]?.attempt
+        return result
     }
     private func releaseRecording(owner: String?) throws -> [String: Any] {
-        if let identifier = activeRecording, recordingOwners[identifier] == owner {
+        if let identifier = activeRecording, recordingOwners[identifier]?.owner == owner {
             _ = try media.stop(id: identifier)
         }
         return ["recordingCleanupAcknowledged": failedRecordingOwner == nil || failedRecordingOwner != owner,
@@ -166,13 +216,21 @@ final class PreviewCaptureHost {
                 requiresObservation: true, result: details)
         }
         if let identifier = result["recordingID"] as? String {
-            activeRecording = identifier; recordingOwners[identifier] = owner
+            activeRecording = identifier
+            recordingOwners[identifier] = (owner, request["recordingAttempt"] as? String)
             recordingProcess = process
         }
         return result
     }
 
-    func reply(_ request: [String: Any]) -> [String: Any] {
+    func expired(at now: TimeInterval) -> Bool {
+        !media.hasConsumers && now - lastRequest > 600
+    }
+
+    func reply(_ request: [String: Any], now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [String: Any] {
+        let operation = request["op"] as? String
+        let probe = operation == "ping" && request["upgradeProbe"] as? Bool == true
+        if !probe && operation != "upgrade-check" && operation != "upgrade-stop" { lastRequest = now }
         do {
             let result = try result(request)
             return ["id": request["id"] ?? NSNull(), "ok": true, "captureGeneration": generation, "result": result]
@@ -206,11 +264,11 @@ public func runPreviewCapture(device: String) throws {
     try? FileManager.default.removeItem(atPath: socket)
     let server = try JSONServer(path: socket)
     let ready = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
-    var lastRequest = ProcessInfo.processInfo.systemUptime
     server.onFailure = { _ in ready.signal(); done.signal() }
     server.onRequest = { request, reply in queue.async {
-        lastRequest = ProcessInfo.processInfo.systemUptime
-        reply(host.reply(request)) {}
+        let response = host.reply(request)
+        let stop = host.stoppingForUpgrade && response["ok"] as? Bool == true
+        reply(response) { if stop { done.signal() } }
     } }
     server.start { ready.signal() }
     guard ready.wait(timeout: .now() + 4) == .success else {
@@ -219,9 +277,10 @@ public func runPreviewCapture(device: String) throws {
     let timer = DispatchSource.makeTimerSource(queue: queue)
     timer.schedule(deadline: .now() + 2, repeating: 2)
     timer.setEventHandler {
+        guard !host.stoppingForUpgrade else { return }
         host.reapSessionOwners()
         media.checkDisplay()
-        if !media.hasConsumers, ProcessInfo.processInfo.systemUptime - lastRequest > 600 { done.signal() }
+        if host.expired(at: ProcessInfo.processInfo.systemUptime) { done.signal() }
     }
     timer.resume()
     let signalQueue = DispatchQueue(label: "iphone-use.preview.capture.signals")

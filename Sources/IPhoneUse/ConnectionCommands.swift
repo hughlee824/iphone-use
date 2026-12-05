@@ -84,7 +84,7 @@ struct Connect: ParsableCommand {
              Requires --progress; never opens a browser automatically.
             """
     ) var preview = false
-    @Flag(inversion: .prefixedNo, help: "Prewarm standard tap/swipe preview (default for Codex).")
+    @Flag(inversion: .prefixedNo, help: "Prewarm standard preview for observations and actions (default for Codex).")
     var prewarmPreview: Bool?
     @Option(help: "Port for --preview; otherwise use the saved preview port (default 8765).") var port: Int?
 
@@ -100,6 +100,8 @@ struct Connect: ParsableCommand {
             guard port == nil || preview else { throw ValidationError("connect --port requires --preview") }
             let previewPort =
                 preview ? try PreviewConfiguration().startFields(port: port)["port"] as? Int : nil
+            let admission = try UpgradeRuntime.admission()
+            defer { withExtendedLifetime(admission) {} }
             let report = progressReporter(enabled: progress)
             if reuse,
                 let existing = try SessionDiscovery.reuse(
@@ -207,6 +209,9 @@ struct Setup: ParsableCommand {
             }
             guard port == nil || showPreview else { throw ValidationError("setup --port requires --preview") }
             let previewPort = showPreview ? try PreviewConfiguration().startFields(port: port)["port"] as? Int : nil
+            // Setup verifies deployment through a real control session, even with --no-preview.
+            let admission = try UpgradeRuntime.admission()
+            defer { withExtendedLifetime(admission) {} }
             return [
                 "ok": true,
                 "result": try RunnerSetup.setup(

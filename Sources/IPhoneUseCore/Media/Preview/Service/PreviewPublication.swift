@@ -17,7 +17,9 @@ final class PreviewPublication {
         self.client = client; port = client.port
         fields = ["device": device, "owner": owner]
         var attach = fields; attach["url"] = sourceURL
-        let response = try client.call("attach", fields: attach)
+        // A legacy replacement would ignore extra fields on the old attach operation.
+        attach["runtimeID"] = UpgradeRuntime.identity
+        let response = try client.call("attach-current", fields: attach)
         guard let url = response["url"] as? String else {
             throw IPhoneUseError("preview_service_failed", "Service did not return a viewer URL")
         }

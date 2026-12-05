@@ -5,6 +5,16 @@ extension AppleInputAttempt {
     func preflight(stage: String) throws -> [String: Any] {
         let budget = try timing.captureBudget(now: ProcessInfo.processInfo.systemUptime)
         inputBudget = budget
+        let start = inputFrames.reads, countBefore = preInputChecks.count
+        defer {
+            let reads = inputFrames.reads
+            if reads.attempts > start.attempts {
+                if preInputChecks.count == countBefore {
+                    preInputChecks.append(["stage": stage])
+                }
+                reads.record(in: &preInputChecks[preInputChecks.count - 1], since: start)
+            }
+        }
         if validatesTextResponder { return try confirmTextFocus(stage: stage, budget: budget) }
         let deadline = budget.requestDeadline
         let phaseStarted = ProcessInfo.processInfo.systemUptime

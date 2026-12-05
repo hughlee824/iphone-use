@@ -7,14 +7,14 @@ import Darwin
 final class DeviceLock {
     private let descriptor: Int32
 
-    init(root: URL, device: String) throws {
+    init(root: URL, device: String, shared: Bool = false) throws {
         guard device.range(of: "^[A-Za-z0-9-]+$", options: .regularExpression) != nil else {
             throw IPhoneUseError("invalid_device_id", "CoreDevice returned an invalid UDID")
         }
         let path = root.appendingPathComponent("device-\(device).lock").path
         descriptor = Darwin.open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw IPhoneUseError("device_lock_failed", "Cannot open device lock") }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+        guard flock(descriptor, (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0 else {
             Darwin.close(descriptor)
             throw IPhoneUseError("device_busy", "This device already has an iPhone-use session")
         }

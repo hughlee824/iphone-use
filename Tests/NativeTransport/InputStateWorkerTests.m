@@ -65,7 +65,7 @@ id ASDTXReadOnlyRequest(id c, NSString *s, NSTimeInterval timeout, ASDTXReadConn
 }
 NSDictionary *ASAXDisplayGeometry(NSDictionary *info, NSError **error) { return info; }
 NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *(^focus)(void),
-                               BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
+                               void (^beforeFocus)(void), BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
     close(fd);
     while (next(^{})) consume(@{});
     return @{@"cleanup":@{@"connectionClosed":@YES}};

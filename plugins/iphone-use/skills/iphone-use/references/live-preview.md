@@ -10,7 +10,7 @@ When the user leaves the browser choice open, Codex follows the [Codex default o
 
 ## Background preview for Codex standard sessions
 
-If connect returns `tapPreviewWarmup`, proceed to the first observe immediately. While choosing the action, let the CLI prepare the stream. After the first action, a read-only status supplies the viewer URL when available. If this task already has a tab for this device, follow the [reconnect rules](#reconnect-without-opening-another-tab). Otherwise open it once using the Codex rules below. Use this URL directly so the session retains responsibility for cleanup and can release the stream for keyboard preparation. A borrowed or explicitly started viewer keeps its independent ownership. For a custom shell connection on CLIs advertising the flag, pass `--prewarm-preview`, or `--no-prewarm-preview` when the user declined preview or requested a keyboard task.
+If connect returns `tapPreviewWarmup`, proceed to the first observe immediately. While choosing the action, let the CLI prepare the stream. After the first action, a read-only status supplies the viewer URL when available. If this task already has a tab for this device, follow the [reconnect rules](#reconnect-without-opening-another-tab). Otherwise open it once using the Codex rules below. Use this URL directly so the session retains responsibility for cleanup. Keep the preview running during keyboard preparation and typing. A borrowed or explicitly started viewer keeps its independent ownership.
 
 ## Independent capture in newer source builds
 
@@ -20,7 +20,7 @@ Disconnect or idle expiry releases the session’s own background preview. An in
 
 ## Start once per owned session
 
-Default to preview after a successful connection. For a standard keyboard task with `keyboard.serviceSource=rsd_registered`, use action screenshots. The keyboard needs its own media stream and preparation can fail if preview or recording already holds one. Do not ask an extra preference question. Honor an explicit request such as “no preview”, “don't open a browser”, or “只操作手机，不要预览” for the entire task, including reconnects, until the user changes it. Skip starting the service as well as opening the page. If the user later opts out, stop only a preview created by this task with `preview --stop` and obtain fresh references before further input.
+Default to preview after a successful connection. A standard keyboard with `keyboard.requiresMediaStream=false` works with or without preview. For a text task on an older CLI reporting `keyboard.serviceSource=rsd_registered` without that flag or a background warmup, skip manual preview startup to leave media available for the keyboard. Do not ask an extra preference question. Honor an explicit request such as “no preview”, “don't open a browser”, or “只操作手机，不要预览” for the entire task, including reconnects, until the user changes it. Skip starting the service as well as opening the page. If the user later opts out, stop only a preview created by this task with `preview --stop` and obtain fresh references before further input.
 
 Preflight reports **Live preview: available** only when the selected CLI supports `preview`, `--no-open` and `--stop`. If unavailable, continue the supported phone workflow and briefly explain that preview needs a CLI with these supported command forms. Do not automatically upgrade, switch binaries or modes, or repeatedly probe help.
 
@@ -42,9 +42,9 @@ If preview startup fails or finishes with an uncertain outcome, inspect status o
 
 ## Reconnect without opening another tab
 
-For a device with an existing task-recorded tab, keep the tab ID and respect the task's preview opt-out and keyboard requirements.
+For a device with an existing task-recorded tab, keep the tab ID and respect the task's preview opt-out.
 
-- If the connection reports `tapPreviewWarmup`, reuse `result.preview.url` from read-only `status` when available. Do not run `preview --no-open` to fetch it, even while warming up. An explicit start makes the stream independent, preventing session cleanup from releasing it for the keyboard or on disconnect.
+- If the connection reports `tapPreviewWarmup`, reuse `result.preview.url` from read-only `status` when available. Do not run `preview --no-open` to fetch it, even while warming up. An explicit start makes the stream independent, preventing session cleanup from releasing it on disconnect.
 - Otherwise reuse an active preview URL. Only if preview still needs explicit startup, use `preview --no-open` or Runner `connect --progress --preview`.
 
 Do not call the system browser opener on reconnect. If the URL matches, leave the tab alone. It resumes automatically when the source returns. Only navigate the same tab if the URL changes, such as after an upgrade or explicit revocation. Do not open a replacement after an uncertain browser operation or reopen a user-closed tab without an explicit request.

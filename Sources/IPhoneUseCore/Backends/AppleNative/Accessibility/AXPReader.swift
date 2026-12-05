@@ -20,6 +20,12 @@ final class AXPReader {
         self.arguments = arguments
     }
 
+    func readFocus(device: String, point: CGPoint?, frame: @escaping () throws -> Void,
+                   cancelled: () -> Bool) throws -> [String: Any] {
+        guard let persistent, persistent.device == device else { throw NativeInputFrames.stale }
+        return try persistent.readFocus(point: point, frame: frame, cancelled: cancelled)
+    }
+
     func read(device: String, focusPoint: CGPoint? = nil, cancelled: () -> Bool) throws -> [String: Any] {
         if let persistent { return try persistent.read(focusPoint: focusPoint, cancelled: cancelled) }
         let process = Process(), pipe = Pipe(), output = AXPOutput()

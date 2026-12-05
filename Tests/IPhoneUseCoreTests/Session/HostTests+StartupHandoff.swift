@@ -164,6 +164,11 @@ extension HostTests {
     }
 
     func testDisconnectLostReplyRecoversOnlyMatchingReceiptAndNeverReplays() throws {
+        try verifyDisconnectRecovery(operation: "disconnect")
+        try verifyDisconnectRecovery(operation: "upgrade-disconnect")
+    }
+
+    private func verifyDisconnectRecovery(operation: String) throws {
         let (paths, config) = try handoffFixture()
         let server = try JSONServer(path: paths.socket)
         defer { server.stopAccepting() }
@@ -179,7 +184,7 @@ extension HostTests {
         }
         server.start { ready.signal() }
         XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
-        let response = try SessionClient.call(paths: paths, session: config.session, operation: "disconnect",
+        let response = try SessionClient.call(paths: paths, session: config.session, operation: operation,
                                               fields: [:], timeout: 0.2)
         wait(for: [requests], timeout: 1)
         XCTAssertEqual(response["ok"] as? Bool, true)

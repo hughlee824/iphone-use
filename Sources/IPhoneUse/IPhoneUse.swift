@@ -16,10 +16,10 @@ struct SessionOptions: ParsableArguments {
 struct IPhoneUse: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "iphone-use", abstract: "Eyes and hands for agents operating a real iPhone.",
-        version: RunnerSetup.releaseVersion,
+        version: UpgradeRuntime.identity,
         subcommands: [
             Diagnostics.self, Configuration.self, Setup.self, BuildRunner.self, Devices.self, Sessions.self,
-            Upgrade.self, Connect.self,
+            Upgrade.self, PrepareUpgrade.self, Connect.self,
             Status.self,
             Apps.self, Open.self, Terminate.self, Relaunch.self, Observe.self, Inspect.self, Tap.self,
             DoubleTap.self,

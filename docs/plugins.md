@@ -150,7 +150,7 @@ OpenCode 使用 `--agent opencode`。默认安装到当前项目 `.cursor/skills
 
 当前工作流在 CLI 支持时默认使用 `connect --device UDID --reuse`。新聊天可发现同一设备的健康连接，无需 handoff 或手工 session ID；已有预览保持原 URL，短任务结束后保留借用的连接。准备阶段需明确保留连接与预览，两次任务顺序执行，并使用相同的 `IPHONE_USE_STATE_DIR`（或默认状态目录）。模式冲突、多个候选、未完成的剪贴板事务或不可用连接会拒绝复用，可用 `sessions --device UDID` 诊断；不会自动关闭旧连接或延长其空闲超时。
 
-Codex 的连接工具默认请求新建的 standard 会话后台预热预览。返回 `tapPreviewWarmup` 时可立即观察，无需先启动浏览器。首次动作后从 `status` 获取可用的预览链接，沿用同一地址开页。用户拒绝预览或任务需要 standard 键盘时，连接工具传 `prewarm=false`。预热不会接管独立启动的预览。
+Codex 的连接工具默认请求新建的 standard 会话后台预热预览。返回 `tapPreviewWarmup` 时可立即观察，无需先启动浏览器。首次动作后从 `status` 获取可用的预览链接，沿用同一地址开页。文字任务也默认预热，只有用户拒绝预览时才传 `prewarm=false`。预热不会接管独立启动的预览。
 
 需要显式启动预览时，指定浏览器或内嵌面板的客户端用 `--no-open`，只向指定目标交付同一链接。目标不可用或开页结果不确定时，在聊天里发链接。未指定时，Codex 执行 `preview --no-open`，优先用内置浏览器打开返回的 URL。Claude Code 和 DeepSeek Harness 执行 `preview`，由 CLI 打开 Mac 默认浏览器。
 

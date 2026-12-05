@@ -54,13 +54,18 @@ struct Preview: ParsableCommand {
                 throw ValidationError("Use --device or --session, not both")
             }
             guard !stop || port == nil else { throw ValidationError("--port cannot be combined with --stop") }
-            let fields = stop ? [:] : try PreviewConfiguration().startFields(port: port)
+            var fields = stop ? [:] : try PreviewConfiguration().startFields(port: port)
+            if device == nil { _ = try options.requiredSession() }
+            let admission = stop ? nil : try UpgradeRuntime.admission()
+            defer { withExtendedLifetime(admission) {} }
             let response: [String: Any]
             if let device {
                 response = try independentPreview(device: device, stop: stop, port: port)
             } else {
+                if admission != nil { fields["hostRuntime"] = UpgradeRuntime.identity }
+                let start = admission == nil ? "preview-start" : "preview-start-current"
                 response = try SessionClient.call(session: options.requiredSession(),
-                    operation: stop ? "preview-stop" : "preview-start", fields: fields)
+                    operation: stop ? "preview-stop" : start, fields: fields)
             }
             if !stop, !noOpen, response["ok"] as? Bool == true,
                 let result = response["result"] as? [String: Any], let url = result["url"] as? String {

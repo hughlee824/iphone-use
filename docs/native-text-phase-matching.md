@@ -1,6 +1,6 @@
 # Native text: observation-bound caret exception
 
-The current algorithm is `field-bound-caret-exclusion-v3`. Standard-mode input uses **one fresh Apple PNG per pre-input stage**. It does not sample a blink cycle. Clipboard-based input still checks before staging and again before HID dispatch; both stages refer to the same original observation. The eight-second stage and thirty-second request deadlines remain.
+The current algorithm is `field-bound-caret-exclusion-v3`. Each visual pre-input stage uses **one fresh image from the original observation’s source**, either a full-resolution preview frame or a native screenshot. For preview focus checks, the AX worker waits after collecting the tree until the host receives the guard frame. It then rechecks the application, hit point, display and responder. This does not sample a blink cycle. Clipboard-based input still checks before staging and again before HID dispatch; both stages refer to the same original observation. The eight-second stage and thirty-second request deadlines remain.
 
 ## Confirming the region
 
@@ -11,7 +11,7 @@ iphone-use --session SESSION type oN --mode replace --text '中文' \
   --field-rect X,Y,W,H --caret-rect CX,CY,CW,CH --observe --agent-output
 ```
 
-`--caret-rect` is optional and applies only to native screenshot `type`/`press`, with `--field-rect`. The host resolves the current `oN` from its own cache and constructs the exception from those original pixels and screen context. It never constructs a mask from live differences. This assertion is action-local, consumed with the reference, and never inherited by a new post-edit observation. The Agent must re-evaluate the next image. `text-prepare` does not confirm a caret in its future image.
+`--caret-rect` is optional and applies only to screenshot-bound standard `type`/`press`, with `--field-rect`. The host resolves the current `oN` from its own cache and constructs the exception from those original pixels and screen context. It never constructs a mask from live differences. This assertion is action-local, consumed with the reference, and never inherited by a new post-edit observation. The Agent must re-evaluate the next image. `text-prepare` does not confirm a caret in its future image.
 
 The rectangle must lie inside the complete field, be no wider than four screen points, 8–80 points high, and have aspect ratio >=3. It is rounded outward to native pixels, then extended by one native pixel at each vertical tip and clipped to the field. Sideways bounds never expand. Receipts report the confirmed `caretRect` and effective `caretExclusionRect`. These are geometry checks only. The Agent, not a pixel classifier, confirms that the region is a caret. There is no color, foreground-shape, matching-background or opacity requirement, and no automatic region search or difference-driven expansion.
 

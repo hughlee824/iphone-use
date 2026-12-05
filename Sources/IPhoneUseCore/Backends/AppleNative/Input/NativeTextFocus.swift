@@ -5,12 +5,17 @@ extension AppleInputAttempt {
     func run(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         do { return try perform(onInputStarted: onInputStarted) } catch {
             let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
-            guard focusTapQueued else { throw failure ?? error }
+            guard focusTapQueued || (failure != nil && inputFrames.reads.attempts > 0) else {
+                throw failure ?? error
+            }
             var facts = failure?.result ?? [:]
-            facts["focusTapQueued"] = true
+            inputFrames.reads.record(in: &facts)
+            if focusTapQueued { facts["focusTapQueued"] = true }
             throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
-                                description: String(describing: error), possiblyExecuted: true,
-                                requiresObservation: true, result: facts, rejectedCapture: failure?.rejectedCapture)
+                                description: String(describing: error),
+                                possiblyExecuted: focusTapQueued || failure?.possiblyExecuted == true,
+                                requiresObservation: focusTapQueued || failure?.requiresObservation == true,
+                                result: facts, rejectedCapture: failure?.rejectedCapture)
         }
     }
 
@@ -55,6 +60,7 @@ extension AppleInputAttempt {
         captures += 1
         let confirmed = target.textEditor?.hasVisibleFocus(in: frame, on: screenContext.screen) == true
         let facts: [String: Any] = ["stage": stage, "sameTextResponderConfirmed": confirmed,
+                                    "captureSource": frame.metadata["captureSource"] ?? "unknown",
                                     "validation": "foreground_text_responder"]
         preInputChecks.append(facts)
         guard confirmed else { throw focusFailure("The original editor no longer has confirmed keyboard focus", frame) }
@@ -83,6 +89,16 @@ extension AppleInputAttempt {
     }
 
     func keyboardFocusFrame(_ budget: NativeCaptureBudget, hit point: CGPoint? = nil) throws -> CapturedObservation {
+        if target.context["captureSource"] as? String == "preview_decoded_frame" {
+            guard let cli = backend.cli else { throw NativeInputFrames.stale }
+            return try inputFrames.keyboardFocus(budget: budget, identity: (cli.device, backend.generation),
+                read: { frame in
+                    guard let reader = self.backend.axpReader else { throw NativeInputFrames.stale }
+                    return try reader.readFocus(device: cli.device, point: point, frame: frame) {
+                        self.backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= budget.deadline
+                    }
+                }, checkCancellation: { try self.backend.cancellation.check() })
+        }
         let image = try captureInputFrame(budget)
         return try backend.keyboardFocusFrame(image: image, budget: budget, hit: point)
     }

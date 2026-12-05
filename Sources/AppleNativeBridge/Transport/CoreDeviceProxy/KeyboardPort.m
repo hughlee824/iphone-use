@@ -28,7 +28,7 @@ static BOOL ReportOpenFailure(NSException *exception) {
     return written > 0 && (size_t)written == length;
 }
 
-BOOL ASProvideKeyboardPort(NSString *udid, NSString *(^startMedia)(ASKeyboardMediaEndpoint *), BOOL (^stopMedia)(void)) {
+BOOL ASProvideKeyboardPort(NSString *udid) {
     ASDeviceServiceTransport *provider;
     BOOL orderly = NO, released = NO;
     @try {
@@ -41,10 +41,6 @@ BOOL ASProvideKeyboardPort(NSString *udid, NSString *(^startMedia)(ASKeyboardMed
             if (count != 1) { orderly = count == 0; break; }
             if ((command == 'H' && !openedHID) || (command == 'P' && openedHID && !openedPasteboard)) {
                 alarm(command == 'H' ? 32 : 16);
-                if (command == 'H') {
-                    NSString *error = startMedia([provider openKeyboardMedia]);
-                    if (error) @throw [NSException exceptionWithName:@"KeyboardMedia" reason:error userInfo:nil];
-                }
                 int port;
                 @try {
                     port = [provider openKeyboardService:command == 'P'];
@@ -66,12 +62,11 @@ BOOL ASProvideKeyboardPort(NSString *udid, NSString *(^startMedia)(ASKeyboardMed
         }
     } @catch (NSException *exception) {
         // The parent receives the open error on the socket. A reported refusal
-        // can still end with acknowledged media and transport cleanup.
+        // can still end with acknowledged transport cleanup.
         orderly = ReportOpenFailure(exception);
     } @finally {
         alarm(32);
-        BOOL mediaStopped = stopMedia();
-        released = [provider close] && mediaStopped;
+        released = [provider close];
     }
     return orderly && released;
 }
