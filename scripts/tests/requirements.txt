@@ -1,2 +1,2 @@
 # Development/CI tests only; not an installed CLI or plugin dependency.
-PyYAML==6.0.3
+PyYAML==6.0.4
