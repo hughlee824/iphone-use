@@ -51,6 +51,7 @@ FOUNDATION_EXPORT BOOL ASReadDeviceLog(NSString *udid, void (^ready)(void),
 // Runs only in the bounded native AX subprocess; never sends input or starts Runner.
 FOUNDATION_EXPORT NSDictionary * _Nullable ASReadAXSnapshot(NSString *udid, NSError **error);
 FOUNDATION_EXPORT NSDictionary * _Nullable ASAXDisplayGeometry(NSDictionary *info, NSError **error);
+FOUNDATION_EXPORT BOOL ASIsWirelessDisplayPlaceholder(NSDictionary<NSString *, id> *display);
 // Session-owned USB/RSD keyboard tunnel. The caller owns the received service descriptor.
 @interface ASKeyboardMediaEndpoint : NSObject
 @property(nonatomic, readonly) ASNativeChannel *channel;

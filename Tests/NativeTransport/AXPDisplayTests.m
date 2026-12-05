@@ -29,6 +29,21 @@ int main(void) { @autoreleasepool {
     Validate(@[Primary()], nil);
     NSMutableDictionary *wireless = [@{@"primary": @NO, @"backlightState": @"off", @"type": @{@"wireless": @{}}} mutableCopy];
     Validate(@[Primary(), wireless], nil);
+    NSDictionary *slot = @{@"primary": @NO, @"backlightState": @"unknown", @"type": @{@"wireless": @{}},
+                           @"bounds": @[@[@0, @0], @[@0, @0]]};
+    Validate(@[slot, Primary(), wireless, slot], nil);
+    for (NSArray *mutation in @[
+        @[@"active", @YES], @[@"active", @NO], @[@"type", @{@"integrated": @{}}],
+        @[@"type", @{@"wireless": @{}, @"integrated": @{}}], @[@"type", @{@"wireless": NSNull.null}],
+        @[@"bounds", @[@[@0, @0], @[@0, @1]]], @[@"bounds", @[@[@0, @0], @[@NO, @0]]],
+        @[@"bounds", @[@[@0], @[@0, @0]]], @[@"bounds", @[@[@1, @0], @[@0, @0]]],
+        @[@"backlightState", @"activeOn"], @[@"primary", @0]]) {
+        NSMutableDictionary *row = [slot mutableCopy];
+        row[mutation[0]] = mutation[1];
+        Validate(@[Primary(), row], @"displays[1].backlightState");
+    }
+    NSMutableDictionary *active = Primary(); active[@"active"] = @YES;
+    Validate(@[active, slot], @"displays[0].active");
     NSArray *mutations = @[
         @[@"primary", NSNull.null, @"primary"],
         @[@"backlightState", @"unknown", @"backlightState"],

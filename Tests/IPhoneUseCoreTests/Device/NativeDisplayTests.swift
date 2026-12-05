@@ -40,6 +40,28 @@ final class NativeDisplayTests: XCTestCase {
         }
     }
 
+    func testEmptyWirelessSlotsAfterBootPreserveMainDisplayForCaptureAndPreview() throws {
+        let rows = try XCTUnwrap(legacyMediaInventory()["displays"] as? [[String: Any]])
+        let primary = try NativeDisplay(["displays": [rows[0]]])
+        let slots: [[String: Any]] = (3...6).map { identifier in
+            ["displayId": identifier, "primary": false, "type": ["wireless": [:]],
+             "backlightState": "unknown", "bounds": [[0, 0], [0, 0]]]
+        }
+        let facts: [String: Any] = ["displays": rows + slots, "backlightState": "unknown"]
+        XCTAssertEqual(try NativeDisplay(facts), primary)
+        XCTAssertEqual(try NativePreviewDisplay.read { _ in facts }, primary)
+
+        for change: [String: Any] in [
+            ["primary": true], ["active": true], ["active": false], ["backlightState": "activeDimmed"],
+            ["type": ["integrated": [:]]], ["type": ["wireless": [:], "integrated": [:]]],
+            ["bounds": [[0, 0], [0, 1]]], ["bounds": [[0, 1], [0, 0]]],
+            ["bounds": [[0, 0], [0]]], ["bounds": [[false, false], [false, false]]]
+        ] {
+            let extra = slots[0].merging(change) { _, new in new }
+            XCTAssertThrowsError(try NativeDisplay(["displays": rows + [extra]]))
+        }
+    }
+
     // Sanitized topology observed on a foldable: primary stays on the outer screen.
     func inventory(inner: Bool) -> [String: Any] {
         ["backlightState": "activeOn", "displays": [
