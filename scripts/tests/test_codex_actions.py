@@ -323,6 +323,22 @@ class CodexActionTests(unittest.TestCase):
             self.assertIn("Not dispatched", result["content"][0]["text"])
         self.assertFalse((self.root / "calls").exists())
 
+    def test_text_task_keeps_default_preview(self):
+        (self.root / "continue").touch()
+        self.set_reply({"ok": True, "session": SESSION, "result": {
+            "keyboard": {"serviceSource": "rsd_registered", "requiresMediaStream": False},
+            "tapPreviewWarmup": {"state": "starting"},
+        }})
+        self.send("tools/call", {"name": "connect", "arguments": {"cli_path": str(self.cli), "device": "fixture"},
+                                 "_meta": {"progressToken": "connect"}})
+        self.assertEqual(self.read()["method"], "notifications/progress")
+        self.assertFalse(self.read()["result"]["isError"])
+        self.assertEqual((self.root / "prewarm").read_text(), "1")
+        self.set_reply({"ok": True, "observation": {"ok": True, "result": {"observation": "o2"}}})
+        self.assertFalse(self.call("text_prepare")["isError"])
+        self.assertFalse(self.call("type", reference="o2", text="abc")["isError"])
+        self.assertEqual([args[0] for args, _ in self.calls()], ["connect", "text-prepare", "type"])
+
     def test_connect_preview_opt_out(self):
         (self.root / "continue").touch()
         self.send("tools/call", {"name": "connect", "arguments": {"cli_path": str(self.cli), "device": "fixture",

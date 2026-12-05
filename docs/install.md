@@ -89,7 +89,7 @@ iphone-use --session "$SESSION" disconnect
 
 标准模式在预览就绪时可以用全尺寸新帧观察，未就绪时直接请求原生截图。动作前须从原观察的图源重新取图核对。Codex 连接工具默认请求后台预热预览，手动连接可用 `--prewarm-preview` 启用。详见[本地预览](local-preview.md)和[动作前截图来源](screen-guard.md#标准模式的动作前截图来源)。
 
-触控不依赖媒体会话列表。预览、录屏或准备键盘时若遇到 `native_media_busy`，请检查 Device Hub 等客户端是否占用媒体流。释放自己占用的资源后，按返回的 `recovery` 处理；需要重连时只断开自己的会话，不关闭他人的全部媒体会话，也不自动重放原动作。解锁、信任和系统授权仍需用户在设备上完成。
+触控与键盘注册均无需视频流。预览或录屏时若遇到 `native_media_busy`，请检查 Device Hub 等客户端是否占用媒体流。释放自己占用的资源后，按返回的 `recovery` 处理；需要重连时只断开自己的会话，不关闭他人的全部媒体会话，也不自动重放原动作。解锁、信任和系统授权仍需用户在设备上完成。
 
 连接返回 `ok:true` 仍需检查 `result.controlAvailable=true`；若为 false，读取 `controlErrorCode`、`controlError` 和 `recovery`，关闭本次会话后解决原因，再显式连接。不要通过运行 Runner setup 修复标准模式的媒体占用或设备授权问题。常见情况按下表处理；完整排错说明见源码仓库的 `docs/onboarding.md`。
 

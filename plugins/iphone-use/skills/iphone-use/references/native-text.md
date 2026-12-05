@@ -3,8 +3,8 @@
 Read this once before native text input. Reuse the established executable, execution context, session, keyboard readiness, latest inspected observation and any pending clipboard transaction.
 
 Standard mode registers its USB/RSD keyboard on the first keyboard-backed `type`, `press` or
-`text-prepare`. The keyboard holds its own display stream until disconnect and requires an
-available media session. The prepared keyboard handles printable single-line ASCII as key
+`text-prepare`. With `keyboard.requiresMediaStream=false`, leave any preview running during
+input. When preview is off, typing still works. The prepared keyboard handles printable single-line ASCII as key
 reports and Unicode or multiline text as a clipboard paste. Inspect the resulting field.
 
 ## Normal path
@@ -30,7 +30,7 @@ Commands below follow `iphone-use --session SESSION`. Substitute actual values a
 
 `replace` selects all at current focus. Native `append` moves to document-end, without reading/reconstructing text. `insert` uses the actual selection. Unicode/multiline auto input uses a clipboard transaction: respect existing authorization; never discard unbacked content without explicit permission. Without `--observe`, pasteboard facts are under `result` rather than `action.result`.
 
-For another input, reuse the keyboard and latest inspected observation; re-select geometry if it moved. Scoped type/press and text-finish also return new Apple PNG observations with the field options retained. Do not repeat prepare/status/observe just because another operation follows or the observation is older than 30 seconds: execution revalidates it. A focused native field can start with input → finish. Preparing before opening the editor is also supported. Subsequent input → finish reuses the prepared keyboard; focus actions are needed only when the current image shows they are necessary.
+For another input, reuse the keyboard and latest inspected observation; re-select geometry if it moved. Scoped type/press and text-finish retain the field options. Inspect the returned PNG whether it comes from a fresh full-resolution preview frame or a native screenshot. Do not repeat prepare/status/observe just because another operation follows or the observation is older than 30 seconds: execution revalidates it. A focused native field can start with input → finish. Preparing before opening the editor is also supported. Subsequent input → finish reuses the prepared keyboard; focus actions are needed only when the current image shows they are necessary.
 
 ## Recover from evidence, once
 
@@ -47,7 +47,7 @@ Unchanged repeated failure needs new evidence, not a retry loop. On task complet
 
 ## Single-frame caret contract
 
-Each visual pre-input check requests a fresh image from the original observation’s source. If keyboard preparation releases that preview, inspect the new `text-prepare` observation before selecting a target. `--caret-rect` is bound to the action's current observation and original pixels, field and screen context; pixels inside that fixed narrow rectangle are excluded from field and screen comparison. The host checks geometry and binding only, not color, matching backgrounds, caret shape or opacity. In `field-bound-caret-exclusion-v3`, the native-pixel rectangle additionally includes one original pixel above and below its tips, clipped to the field; it never expands sideways. `caretRect` reports the confirmed bounds and `caretExclusionRect` the effective exclusion. Older builds exclude only the supplied bounds. Changes outside the effective rectangle retain the normal checks. No blink-cycle sampling or difference-driven mask expansion occurs. It is consumed with the action and never inherited by an edited observation. Re-evaluate the next screenshot and specify a new visible caret only when appropriate. The existing clipboard-before/after checks both remain; each uses the same original bound assertion.
+Each visual pre-input check requests a fresh image from the original observation’s source. If the original preview is no longer available, inspect a fresh observation before selecting the next target. `--caret-rect` is bound to the action's current observation and original pixels, field and screen context; pixels inside that fixed narrow rectangle are excluded from field and screen comparison. The host checks geometry and binding only, not color, matching backgrounds, caret shape or opacity. In `field-bound-caret-exclusion-v3`, the native-pixel rectangle additionally includes one original pixel above and below its tips, clipped to the field; it never expands sideways. `caretRect` reports the confirmed bounds and `caretExclusionRect` the effective exclusion. Older builds exclude only the supplied bounds. Changes outside the effective rectangle retain the normal checks. No blink-cycle sampling or difference-driven mask expansion occurs. It is consumed with the action and never inherited by an edited observation. Re-evaluate the next screenshot and specify a new visible caret only when appropriate. The existing clipboard-before/after checks both remain; each uses the same original bound assertion.
 
 - `caret_confirmation_required`: inspect the attached current image. Confirm a visible caret there for the next action, or explicitly observe once if it is hidden. Do not replay the old reference or loop on the same rejection. An ambiguous stroke requires visual judgment, not a wider rectangle.
 - `invalid_caret_region`: correct invalid geometry or choose a suitable original observation.

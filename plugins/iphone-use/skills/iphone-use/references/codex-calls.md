@@ -26,7 +26,7 @@ text(await tools.exec_command({
 
 The permissions above apply to a known restricted environment: request approved host execution before the first device command to avoid the CoreDevice sandbox timeout. An unrestricted environment keeps its existing context. Every command remains subject to approval; never bypass a rejection. Keep the selected CLI and execution context through disconnect. Local preflight and file reads need no device permissions. Use a normal wait (for example 10000 ms) for ordinary commands, so brief actions can finish without an extra polling turn. Use a short wait (for example 1000 ms) for connect/setup progress so authorization messages remain visible.
 
-Do not generate a JavaScript runner, reusable function, `eval`/`store` wrapper, JSON parser or custom polling loop. The CLI already returns execution facts. Read them directly. Invoke `connect --device DEVICE_ID --reuse --progress`, then the chosen session command, for example:
+Do not generate a JavaScript runner, reusable function, `eval`/`store` wrapper, JSON parser or custom polling loop. The CLI already returns execution facts. Read them directly. Invoke `connect --device DEVICE_ID --reuse --progress`. For standard mode when preflight reports background preview support, add `--prewarm-preview` even for text tasks, or `--no-prewarm-preview` on opt-out. Then run the chosen session command, for example:
 
 ```sh
 '/ABSOLUTE/CLI/FROM/PREFLIGHT' --session SESSION tap o1:e2 --observe --agent-output

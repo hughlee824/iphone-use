@@ -76,6 +76,9 @@ fi
 if printf '%s\n' "$connect_help" | grep -q -- '--reuse'; then
   echo 'Session reuse: available. Use connect --reuse; record reused/lifecycle. Borrowed sessions and their preview remain running at task completion unless explicitly asked to disconnect. sessions lists existing endpoints.'
 fi
+if printf '%s\n' "$connect_help" | grep -q -- '--prewarm-preview'; then
+  echo 'Background preview: available. For Codex standard shell connects, add --prewarm-preview including for text tasks, or --no-prewarm-preview on opt-out.'
+fi
 if printf '%s\n' "$connect_help" | grep -q -- '--progress'; then
   echo 'Connection progress: available. Use --progress; relay human-action events and resume the same execution.'
 fi
