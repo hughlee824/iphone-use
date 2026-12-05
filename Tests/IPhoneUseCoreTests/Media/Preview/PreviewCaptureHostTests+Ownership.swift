@@ -84,7 +84,7 @@ extension PreviewCaptureHostTests {
         XCTAssertThrowsError(try host.result(request))
     }
 
-    private func fixtureClient(_ handle: @escaping ([String: Any]) -> [String: Any]) throws -> PreviewCaptureClient {
+    func fixtureClient(_ handle: @escaping ([String: Any]) -> [String: Any]) throws -> PreviewCaptureClient {
         let client = try PreviewCaptureClient(device: UUID().uuidString)
         let server = try JSONServer(path: client.directory.appendingPathComponent("ipc.sock").path)
         let ready = expectation(description: "Capture fixture started")
@@ -218,13 +218,16 @@ extension PreviewCaptureHostTests {
         }
     }
 
-    func testLegacyDaemonRetainsOrdinaryPreviewWithoutUntrackedRecording() throws {
+    func testLegacyDaemonCanStopButCannotStartUnboundPreviewOrRecording() throws {
         let client = try fixtureClient { request in
             XCTAssertEqual(request["version"] as? Int, 1)
-            XCTAssertTrue(["ping", "preview-start"].contains(request["op"] as? String ?? ""))
+            XCTAssertTrue(["ping", "preview-stop"].contains(request["op"] as? String ?? ""))
             return ["ok": true, "result": ["independentPreview": true, "state": "streaming"]]
         }
-        XCTAssertEqual(try client.startPreview(options: .init(port: 0))["state"] as? String, "streaming")
+        XCTAssertThrowsError(try client.startPreview(options: .init(port: 0))) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "capture_update_required")
+        }
+        _ = try client.stopPreview()
         XCTAssertThrowsError(try client.start(duration: 30)) {
             XCTAssertEqual(($0 as? IPhoneUseError)?.code, "capture_update_required")
         }

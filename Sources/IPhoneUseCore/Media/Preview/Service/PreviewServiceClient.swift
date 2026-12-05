@@ -25,8 +25,14 @@ final class PreviewServiceClient {
         authorization = try PreviewRegistry(directory: self.directory).authorization
     }
 
+    private func ready() throws -> Bool {
+        guard let reply = try? call("ping") else { return false }
+        try UpgradeRuntime.requireCurrent(reply["runtimeID"])
+        return true
+    }
+
     func ensureRunning() throws {
-        if (try? call("ping")) != nil { return }
+        if try ready() { return }
         let lock = try Self.startupLock(directory: directory)
         defer { withExtendedLifetime(lock) {} }
         if try waitForService() { return }
@@ -50,7 +56,7 @@ final class PreviewServiceClient {
     private func waitForService() throws -> Bool {
         let deadline = ProcessInfo.processInfo.systemUptime + 6
         repeat {
-            if (try? call("ping")) != nil { return true }
+            if try ready() { return true }
             do {
                 let lock = try DeviceLock(root: directory, device: "service")
                 withExtendedLifetime(lock) {}
@@ -76,7 +82,10 @@ final class PreviewServiceClient {
         process.arguments = ["_preview-service", "--directory", directory.path, "--port", String(port)]
         process.standardInput = FileHandle.nullDevice; process.standardOutput = log; process.standardError = log
         try process.run()
-        if try PreviewServiceProcess.waitForStartup(process, ready: { (try? call("ping")) != nil }) { return }
+        if try PreviewServiceProcess.waitForStartup(process, ready: { (try? call("ping")) != nil }) {
+            try UpgradeRuntime.requireCurrent(call("ping")["runtimeID"])
+            return
+        }
         if let data = try? Data(contentsOf: errorURL), let error = try? jsonObject(data) {
             throw IPhoneUseError(error["code"] as? String ?? "preview_service_failed",
                                  error["message"] as? String ?? "Preview service failed to start")
@@ -84,11 +93,21 @@ final class PreviewServiceClient {
         throw IPhoneUseError("preview_service_unavailable", "Cannot start preview service; see \(logURL.path)")
     }
 
-    func stopAndWait(timeout: TimeInterval = 6) throws -> [String: Any] {
+    func stopAndWait(timeout: TimeInterval = 6, expectedGeneration: String? = nil) throws -> [String: Any] {
         // Keep a replacement from taking ownership before exit is confirmed.
         let lock = try Self.startupLock(directory: directory)
         defer { withExtendedLifetime(lock) {} }
-        let response = try call("stop") // Once only; never start a daemon merely to stop it.
+        // A legacy replacement would ignore extra fields on ordinary stop. Use a distinct operation.
+        let response: [String: Any]
+        if let expectedGeneration {
+            response = try call("upgrade-stop", fields: ["serviceGeneration": expectedGeneration])
+            guard response["serviceGeneration"] as? String == expectedGeneration,
+                response["state"] as? String == "stop_requested" else {
+                throw IPhoneUseError("preview_service_changed", "Preview shutdown could not be verified")
+            }
+        } else {
+            response = try call("stop")
+        }
         var result: [String: Any] = ["state": "stop_requested", "stopAccepted": true,
                                      "exited": false, "port": Int(port)]
         guard let pid = response["pid"] as? Int, let identifier = Int32(exactly: pid),
@@ -124,7 +143,8 @@ public func revokePreview(device: String, port: Int?) throws -> [String: Any] {
     let fields = try PreviewConfiguration().startFields(port: port)
     let selectedPort = fields["port"] as? Int ?? PreviewConfiguration.defaultPort
     let client = try PreviewServiceClient(port: PreviewConfiguration.validate(port: selectedPort))
-    try client.ensureRunning()
+    // Revocation must remain available on a previous release while migration is blocked.
+    if (try? client.call("ping")) == nil { try client.ensureRunning() }
     try client.call("revoke", fields: ["device": device])
     return ["ok": true, "result": ["state": "revoked", "requiresPreviewRestart": true]]
 }

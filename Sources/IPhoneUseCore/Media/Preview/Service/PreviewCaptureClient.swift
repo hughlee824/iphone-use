@@ -7,16 +7,22 @@ final class PreviewCaptureClient {
     let directory: URL
     private let recordingOwner: String
     // Only the session's serial recording commands touch this state. Background preview status stays read-only.
-    private var pendingRecording: (generation: String, id: String?)?
+    private struct PendingRecording {
+        let generation: String
+        let attempt: String
+        var id: String?
+    }
+    private var pendingRecording: PendingRecording?
+    var hasPendingRecording: Bool { pendingRecording != nil }
     private var lastStop: (generation: String, receipt: [String: Any])?
     private let events = DispatchQueue(label: "iphone-use.preview.decorations")
 
-    init(device: String, recordingOwner: String = UUID().uuidString) throws {
+    init(device: String, recordingOwner: String = UUID().uuidString, root: URL = SessionPaths.defaultRoot) throws {
         guard device.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else {
             throw IPhoneUseError("invalid_device_id", "Use the exact hardware UDID")
         }
         self.device = device; self.recordingOwner = recordingOwner
-        directory = SessionPaths.defaultRoot.appendingPathComponent("preview-\(device)")
+        directory = root.appendingPathComponent("preview-\(device)")
         try SessionPaths.secureDirectory(directory)
         guard directory.appendingPathComponent("ipc.sock").path.utf8.count < 104 else {
             throw IPhoneUseError("state_path_too_long", "Preview capture socket path is too long")
@@ -38,6 +44,7 @@ final class PreviewCaptureClient {
 
     private func ownedGeneration() throws -> String {
         let ping = try ensureRunning()
+        try UpgradeRuntime.requireCurrent(ping["runtimeID"])
         guard let generation = ping["captureGeneration"] as? String, UUID(uuidString: generation) != nil else {
             throw IPhoneUseError("capture_update_required",
                 "The capture service is outdated. Allow its owners to finish recording and close their previews. "
@@ -99,9 +106,10 @@ final class PreviewCaptureClient {
     }
 
     func startPreview(options: NativePreviewOptions) throws -> [String: Any] {
-        _ = try ensureRunning()
-        return try call("preview-start", fields: ["port": Int(options.port), "portExplicit": options.explicitPort],
-                        timeout: 60)
+        let generation = try ownedGeneration()
+        return try call("preview-start", fields: [
+            "port": Int(options.port), "portExplicit": options.explicitPort, "captureGeneration": generation
+        ], timeout: 60)
     }
     func warmPreview(beforeRequest: (String) throws -> Void) throws -> [String: Any] {
         let options = try PreviewConfiguration().startFields(port: nil)
@@ -119,19 +127,28 @@ final class PreviewCaptureClient {
         status().preview
     }
     func status() -> (recording: [String: Any], preview: [String: Any]) {
-        let reply = try? call("status")
-        return (reply?["recording"] as? [String: Any] ?? ["state": "idle"],
-                reply?["preview"] as? [String: Any] ?? ["state": "unavailable"])
+        Self.status(try? call("status"), expected: UpgradeRuntime.identity)
+    }
+    static func status(_ reply: [String: Any]?, expected: String)
+        -> (recording: [String: Any], preview: [String: Any]) {
+        // Keep recovery information accessible, but never borrow pixels from an older replacement.
+        let recording = reply?["recording"] as? [String: Any] ?? ["state": "idle"]
+        do { try UpgradeRuntime.requireCurrent(reply?["runtimeID"], expected: expected) } catch {
+            return (recording, ["state": "unavailable"])
+        }
+        return (recording, reply?["preview"] as? [String: Any] ?? ["state": "unavailable"])
     }
     func start(duration: Double) throws -> [String: Any] {
         let generation = try pendingRecording?.generation ?? ownedGeneration()
         var fields = try CaptureSessionProcess.fields(generation: generation)
         fields["duration"] = duration
         let previous = pendingRecording
-        pendingRecording = (generation, nil) // Bind before dispatch, even if the start reply is lost.
+        let attempt = UUID().uuidString
+        fields["recordingAttempt"] = attempt
+        pendingRecording = PendingRecording(generation: generation, attempt: attempt)
         do {
             let result = try call("record-start", fields: fields, timeout: 60)
-            pendingRecording = (generation, result["recordingID"] as? String)
+            pendingRecording?.id = result["recordingID"] as? String
             return result
         } catch let failure as ActionFailure where Self.releasedRejection(failure) {
             pendingRecording = previous
@@ -146,13 +163,16 @@ final class PreviewCaptureClient {
         guard let generation = pendingRecording?.generation ?? lastStop?.generation else {
             throw IPhoneUseError("recording_not_owned", "This client does not own the recording")
         }
-        let result = try call("record-stop", fields: ["recordingID": id, "captureGeneration": generation],
+        var result = try call("record-stop", fields: ["recordingID": id, "captureGeneration": generation],
                               timeout: 60)
+        let attempt = result.removeValue(forKey: "recordingAttempt") as? String
         guard result["recordingID"] as? String == id, result["sinkDetached"] as? Bool == true else {
             throw ActionFailure(code: "recording_cleanup_unconfirmed", description: "Unverified recording stop",
                                 possiblyExecuted: true, requiresObservation: true)
         }
-        if pendingRecording?.id == id {
+        // The start reply may have been lost. A historical receipt for another start by this
+        // same owner must not clear the outstanding attempt.
+        if let pending = pendingRecording, pending.id == id || (pending.id == nil && pending.attempt == attempt) {
             pendingRecording = nil
             lastStop = (generation, result)
         }

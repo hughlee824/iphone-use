@@ -146,6 +146,15 @@ iphone-use --version
 
 手动安装用户按上述流程校验新版本、安装到新的版本目录，再切换软链接。保留旧版本目录可以回退；不要将新旧包文件混合。
 
+### 升级时的连接处理
+
+支持升级清理的官网安装器在切换入口前检查旧连接。Homebrew 和手动安装在新版首次 `connect`、启动预览或执行 `setup` 时补查。即使关闭预览，`setup` 也需要建立临时连接来验证安装。仅运行 `--version` 不会断开连接。自动检查只用于能核对发布包的正式版。
+
+- 先检查所有可发现的会话、采集进程和预览服务，再依次关闭较旧且支持安全退出的进程。控制会话或预览将关闭时，终端会提示。升级后重新连接并获取新的观察。相同版本的连接保留。普通建连可以并行，升级清理与建连互斥。若提示忙碌，等待正在进行的操作结束后重试。复用时仍会核对进程版本。
+- 遇到正在执行的动作，等它完成再重试。录屏先用 `record-stop` 收尾，待恢复的剪贴板先用 `text-finish` 处理。使用自定义状态目录时，在原目录下断开连接。不能确认归属或释放结果时停止升级，不强杀进程。已断开的会话不会自动恢复。
+- 如果断开时进程异常退出，重试会核对同一次请求的退出记录。遇到 `upgrade_cleanup_unconfirmed` 时，先按错误提示检查对应的 `exit.json`。仅在人工确认旧进程已退出、相关连接已释放且剪贴板已恢复后，才可将提示中的 `upgrade-pending.json` 移到其他私有目录留存，再重试。
+- 从 v0.10.0 等缺少安全退出协议的旧版升级时，如仍有连接，按提示先用 `sessions` 找到会话并 `disconnect --session SESSION`，用 `preview --device UDID --stop` 停止独立预览。旧采集进程可能还需空闲约 10 分钟才退出。旧网页服务可用 `preview-service-stop --port PORT` 关闭。官网安装器检查失败会保留原入口，Homebrew 已切换的二进制不会回滚。
+
 仅 Runner 模式：若 Runner 内容改变、profile 到期或文件被改动，connect 会明确要求重新 setup。在 Xcode 更新签名资料后重跑 setup；无需寻找 `.xctestrun`。不要将包含个人 provisioning profile 的本机准备目录上传到公开 issue。
 
 卸载前断开会话。Homebrew 用户运行 `brew uninstall iphone-use`；手动安装用户删除自己创建的入口软链接及版本目录。卸载 CLI 会保留 `~/Library/Application Support/iphone-use` 中的设备准备状态和手机上的 Runner；需要完全移除时，再删除该状态目录并在 iPhone 上卸载 iPhone-use Runner。模式偏好单独位于 `~/.iphone-use/config.json`，卸载不会自动删除。标准模式没有 Runner 准备产物。不会删除 Keychain 证书或 Xcode 的签名资料。

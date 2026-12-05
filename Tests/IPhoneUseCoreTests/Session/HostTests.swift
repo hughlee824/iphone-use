@@ -50,6 +50,7 @@ final class ControlledBackend: SessionBackend {
         if blockStart { startEntered.signal(); _ = releaseStart.wait(timeout: .now() + 5) }
         return ["runnerSession": "controlled-runner", "runnerPid": 123]
     }
+    var upgradeBlocker: HostUpgrade.Blocker?
     var statusInfo: [String: Any]?
     func status() throws -> [String: Any] { try statusInfo ?? start() }
     private(set) var recoveryQueries = 0

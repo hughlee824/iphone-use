@@ -100,6 +100,8 @@ struct Connect: ParsableCommand {
             guard port == nil || preview else { throw ValidationError("connect --port requires --preview") }
             let previewPort =
                 preview ? try PreviewConfiguration().startFields(port: port)["port"] as? Int : nil
+            let admission = try UpgradeRuntime.admission()
+            defer { withExtendedLifetime(admission) {} }
             let report = progressReporter(enabled: progress)
             if reuse,
                 let existing = try SessionDiscovery.reuse(
@@ -207,6 +209,9 @@ struct Setup: ParsableCommand {
             }
             guard port == nil || showPreview else { throw ValidationError("setup --port requires --preview") }
             let previewPort = showPreview ? try PreviewConfiguration().startFields(port: port)["port"] as? Int : nil
+            // Setup verifies deployment through a real control session, even with --no-preview.
+            let admission = try UpgradeRuntime.admission()
+            defer { withExtendedLifetime(admission) {} }
             return [
                 "ok": true,
                 "result": try RunnerSetup.setup(

@@ -3,6 +3,8 @@ import Foundation
 
 // The host depends on these few operations, not XCTest objects or an agent-facing Runner protocol.
 protocol SessionBackend: AnyObject {
+    var upgradeDevice: String? { get }
+    var upgradeBlocker: HostUpgrade.Blocker? { get }
     func setEventDeliveryQueue(_ queue: DispatchQueue)
     func start() throws -> [String: Any]
     func status() throws -> [String: Any]
@@ -34,6 +36,8 @@ protocol SessionBackend: AnyObject {
 }
 
 extension SessionBackend {
+    var upgradeDevice: String? { nil }
+    var upgradeBlocker: HostUpgrade.Blocker? { .unknown }
     func observeStandalone() throws -> CapturedObservation { try observe() }
 
     func recoveryStatus() throws -> [String: Any] { try status() }

@@ -150,6 +150,7 @@ public enum SessionClient {
             guard remaining > 0 else { break }
             if let response = try? call(session: session, operation: "status", timeout: min(4, remaining)),
                 response["ok"] as? Bool == true {
+                try UpgradeRuntime.requireCurrent(response["hostRuntime"])
                 var response = response
                 response["directory"] = paths.directory.path
                 response["device"] = device
@@ -173,8 +174,7 @@ public enum SessionClient {
     }
 
     static func call(paths: SessionPaths, session: String, operation: String, fields: [String: Any],
-                     timeout: TimeInterval) throws -> [String: Any] {
-        let id = UUID().uuidString
+                     timeout: TimeInterval, requestID id: String = UUID().uuidString) throws -> [String: Any] {
         var request = fields
         request["id"] = id
         // Old hosts must reject new action semantics rather than silently auto-focus.
@@ -192,7 +192,8 @@ public enum SessionClient {
             return response
         } catch {
             let uncertain = (error as? TransportError)?.possiblySent ?? false
-            if operation == "disconnect", uncertain,
+            let disconnect = operation == "disconnect" || operation == "upgrade-disconnect"
+            if disconnect, uncertain,
                 let recovered = SessionExit.disconnect(paths: paths, session: session, requestID: id) {
                 return recovered
             }
@@ -200,14 +201,17 @@ public enum SessionClient {
                 "id": id, "session": session, "ok": false,
                 "error": ["code": "session_unavailable", "message": String(describing: error)]
             ]
-            if operation == "disconnect" && uncertain {
+            if disconnect && uncertain {
                 response["cleanupConfirmed"] = false
                 response["outcome"] = "unknown"
+            } else if operation == "upgrade-disconnect" {
+                response["outcome"] = "not_dispatched"
             }
             if [
                 "open", "terminate", "relaunch", "text-finish", "text-prepare", "text-prepare-scoped",
                 "text-prepare-rsd",
-                "type-with-method", "record-start", "record-stop", "preview-start", "preview-stop"
+                "type-with-method", "record-start", "record-stop", "preview-start",
+                "preview-start-current", "preview-stop"
             ].contains(operation) || DeviceAction.operations.contains(operation) {
                 response["outcome"] = uncertain ? "unknown" : "not_dispatched"
             }

@@ -98,6 +98,42 @@ final class PreviewServiceLifecycleTests: XCTestCase {
         }
     }
 
+    func testUpgradeStopOnlyAdmitsTheProbedServiceGeneration() throws {
+        let service = try PreviewService(directory: directory(), port: 0)
+        let stopped = DispatchSemaphore(value: 0)
+        service.onStop = { stopped.signal() }
+        try service.start()
+        defer { service.stop() }
+        let client = try PreviewServiceClient(port: service.port, directory: service.directory)
+        let ping = try client.call("ping")
+        let generation = try XCTUnwrap(ping["serviceGeneration"] as? String)
+        XCTAssertNotNil(UUID(uuidString: generation))
+        XCTAssertEqual(ping["runtimeID"] as? String, UpgradeRuntime.identity)
+        XCTAssertEqual(ping["pid"] as? Int, Int(getpid()))
+        XCTAssertThrowsError(try client.call("upgrade-stop"))
+        XCTAssertThrowsError(try client.stopAndWait(expectedGeneration: UUID().uuidString)) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "preview_service_changed")
+        }
+        XCTAssertFalse(service.queue.sync { service.isStopping })
+        let owner = UUID().uuidString
+        let fields = ["device": "test", "owner": owner, "url": "http://127.0.0.1:8765/\(UUID().uuidString)"]
+        var mismatched = fields
+        mismatched["runtimeID"] = "another-version"
+        XCTAssertThrowsError(try client.call("attach-current", fields: mismatched)) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "upgrade_runtime_conflict")
+        }
+        try client.call("attach", fields: fields)
+        XCTAssertThrowsError(try client.stopAndWait(expectedGeneration: generation)) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "upgrade_preview_active")
+        }
+        try client.call("detach", fields: fields)
+        let result = try client.stopAndWait(timeout: 0.02, expectedGeneration: generation)
+        XCTAssertEqual(result["stopAccepted"] as? Bool, true)
+        XCTAssertEqual(result["exited"] as? Bool, false)
+        XCTAssertEqual(stopped.wait(timeout: .now() + 3), .success)
+        XCTAssertTrue(service.queue.sync { service.isStopping })
+    }
+
     func testStopAcknowledgmentDoesNotMistakeFreeOwnershipLockForProcessExit() throws {
         // This service runs inside the test process, which intentionally stays alive.
         let service = try PreviewService(directory: directory(), port: 0)
@@ -125,5 +161,8 @@ final class PreviewServiceLifecycleTests: XCTestCase {
         XCTAssertEqual(result["stopAccepted"] as? Bool, true)
         XCTAssertEqual(result["exited"] as? Bool, false)
         XCTAssertEqual(result["reason"] as? String, "exit_observation_unavailable")
+        XCTAssertThrowsError(try client.stopAndWait(expectedGeneration: UUID().uuidString)) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "preview_service_changed")
+        }
     }
 }

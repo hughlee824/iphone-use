@@ -26,14 +26,19 @@ final class HostRequest {
         }
         id = request["id"] as? String ?? ""
         requestedOperation = request["op"] as? String ?? ""
-        operation =
+        operation = Self.resolve(requestedOperation)
+        appLifecycle = operation == "terminate" || operation == "relaunch"
+        appAction = operation == "open" || appLifecycle
+    }
+
+    private static func resolve(_ requestedOperation: String) -> String {
+        if requestedOperation == "preview-start-current" { return "preview-start" }
+        return
             ["type-with-method", "type-with-caret"].contains(requestedOperation)
             ? "type"
             : requestedOperation == "press-with-caret"
                 ? "press" : ["text-prepare-scoped", "text-prepare-rsd"].contains(requestedOperation)
                     ? "text-prepare" : requestedOperation
-        appLifecycle = operation == "terminate" || operation == "relaunch"
-        appAction = operation == "open" || appLifecycle
     }
 
     func validate() -> Bool {
@@ -59,7 +64,7 @@ final class HostRequest {
             !id.isEmpty,
             ([
                 "status", "apps", "open", "terminate", "relaunch", "observe", "inspect", "disconnect",
-                "text-finish",
+                "text-finish", "upgrade-check", "upgrade-disconnect",
                 "text-prepare", "record-start", "record-stop", "preview-start", "preview-stop"
             ] + DeviceAction.operations).contains(operation)
         else {
@@ -107,6 +112,10 @@ final class HostRequest {
         return true
     }
     func validatePreview() -> Bool {
+        if requestedOperation == "preview-start-current", request["hostRuntime"] as? String != UpgradeRuntime.identity {
+            reject("upgrade_runtime_conflict", "The control session belongs to another release. Reconnect.")
+            return false
+        }
         if operation == "preview-start" {
             do { previewOptions = try NativePreviewOptions(request: request) } catch {
                 reject((error as? IPhoneUseError)?.code ?? "invalid_request", String(describing: error))
