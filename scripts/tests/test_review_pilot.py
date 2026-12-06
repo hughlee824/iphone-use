@@ -10,6 +10,7 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github/workflows/review-pilot.yml"
 SPEC = importlib.util.spec_from_file_location("review_pilot", ROOT / "scripts/review/pilot.py")
 pilot = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pilot)
@@ -181,6 +182,35 @@ class ReviewPilotTests(unittest.TestCase):
     def test_credentials_never_follow_redirects(self):
         self.assertIsNone(pilot.NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.com"))
 
+    def test_fork_event_uses_base_repository_and_current_api_identity(self):
+        event = {"action": "synchronize", "number": 7, "pull_request": {
+            "number": 7, "title": "$(untrusted)", "head": {
+                "sha": OLD, "ref": "refs/pull/99/merge", "repo": {"full_name": "fork/untrusted"}}}}
+        env = {"GITHUB_REPOSITORY": "example/project", "GITHUB_EVENT_NAME": "pull_request",
+               "GITHUB_REF": "refs/pull/7/merge"}
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / "event.json", Path(directory) / "receipt.json"
+            argv = ["pilot.py", "--event", str(source), "--output", str(output)]
+            for payload in (event, {"number": 7}, {}):
+                source.write_text(json.dumps(payload))
+                with self.subTest(payload=payload), patch.dict(pilot.os.environ, env, clear=True), \
+                        patch("sys.argv", argv), patch.object(pilot, "GitHub", return_value=API()) as client, \
+                        patch.object(pilot, "load_config", return_value=CONFIG):
+                    self.assertEqual(pilot.main(), 0)
+                    client.assert_called_once_with("example/project", None)
+                    receipt = json.loads(output.read_text())
+                    self.assertEqual((receipt["pr_number"], receipt["head_sha"]), (7, HEAD))
+                    self.assertNotIn("untrusted", output.read_text())
+
+    def test_only_pr_events_can_fall_back_to_a_numeric_merge_ref(self):
+        for name, event, ref in (("issue_comment", {"number": 7}, "refs/pull/7/merge"),
+                                 ("pull_request", {}, "refs/heads/refs/pull/7/merge"),
+                                 ("pull_request", {}, "refs/pull/7/head"),
+                                 ("pull_request", {"number": "bad"}, "refs/pull/7/merge"),
+                                 ("pull_request", {"pull_request": {"number": False}}, "refs/pull/7/merge")):
+            with self.subTest(name=name, ref=ref), self.assertRaises(ValueError):
+                pilot.event_number(event, name, ref)
+
     def test_policy_hash_changes_and_cannot_escape_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -207,13 +237,38 @@ class ReviewPilotTests(unittest.TestCase):
         config = pilot.load_config(ROOT / ".github/review-pilot.json")
         self.assertEqual(len(pilot.policy_digest(config, ROOT)), 64)
 
+    def test_workflow_observes_pr_events_without_privileged_trigger(self):
+        # Preserve the literal "on" key instead of YAML 1.1's boolean conversion.
+        workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+        triggers = workflow["on"]
+        self.assertEqual(set(triggers), {"pull_request", "pull_request_review", "issue_comment", "workflow_dispatch"})
+        self.assertCountEqual(triggers["pull_request"]["types"],
+                              ["opened", "synchronize", "reopened", "ready_for_review", "edited"])
+        self.assertEqual(workflow["jobs"]["observe"]["if"],
+                         "github.event_name != 'issue_comment' || github.event.issue.pull_request")
+        self.assertTrue(workflow["concurrency"]["group"].startswith("review-pilot-"))
+        self.assertIn("github.ref", workflow["concurrency"]["group"])
+
     def test_workflow_is_isolated_read_only_and_uses_default_branch(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/review-pilot.yml").read_text())
+        workflow = yaml.safe_load(WORKFLOW.read_text())
         self.assertEqual(workflow["permissions"], {"contents": "read", "issues": "read", "pull-requests": "read"})
+        self.assertEqual(set(workflow["jobs"]), {"observe"})
         job = workflow["jobs"]["observe"]
-        checkout = job["steps"][0]
-        self.assertEqual(checkout["with"]["ref"], "${{ github.event.repository.default_branch }}")
+        self.assertNotIn("permissions", job)
+        self.assertNotIn("environment", job)
+        self.assertNotIn("secrets", WORKFLOW.read_text().lower())
+        actions = [step for step in job["steps"] if "uses" in step]
+        self.assertEqual([step["uses"].split("@")[0] for step in actions],
+                         ["actions/checkout", "actions/upload-artifact"])
+        checkout, upload = actions
+        self.assertEqual(checkout["with"]["repository"], "${{ github.repository }}")
+        self.assertEqual(checkout["with"]["ref"],
+                         "refs/heads/${{ github.event.repository.default_branch || steps.fallback.outputs.branch }}")
         self.assertIs(checkout["with"]["persist-credentials"], False)
+        fallback = next(step for step in job["steps"] if step.get("id") == "fallback")
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY"', fallback["run"])
+        self.assertIn('test -n "$branch"', fallback["run"])
+        self.assertEqual(upload["with"]["path"], ".local/review-pilot/receipt.json")
         for step in job["steps"]:
             if "run" in step:
                 self.assertNotIn("${{", step["run"])

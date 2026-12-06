@@ -206,9 +206,19 @@ def render(receipt):
     return "\n".join(lines) + "\n"
 
 
-def event_number(event):
-    if "pull_request" in event:
-        return positive_integer(event["pull_request"]["number"])
+def event_number(event, event_name="", ref=""):
+    pull = event.get("pull_request") or {}
+    if "number" in pull:
+        return positive_integer(pull["number"])
+    # A fork payload can omit the PR object. Only a PR event may use the
+    # top-level number or GitHub's merge ref. Never parse the contributor's branch.
+    if event_name in ("pull_request", "pull_request_review"):
+        if "number" in event:
+            return positive_integer(event["number"])
+        match = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
+        if match:
+            return positive_integer(match[1])
+        raise ValueError("Missing pull request number")
     if "issue" in event and "pull_request" in event["issue"]:
         return positive_integer(event["issue"]["number"])
     if "inputs" in event:
@@ -227,7 +237,8 @@ def main():
     parser.add_argument("--summary", type=Path)
     args = parser.parse_args()
     config = load_config(args.config)
-    number = args.pr if args.pr else event_number(json.loads(args.event.read_text()))
+    number = args.pr if args.pr else event_number(
+        json.loads(args.event.read_text()), os.environ.get("GITHUB_EVENT_NAME", ""), os.environ.get("GITHUB_REF", ""))
     api = GitHub(args.repository or "", os.environ.get("GITHUB_TOKEN"))
     receipt = collect(api, number, config, policy_digest(config, ROOT))
     args.output.parent.mkdir(parents=True, exist_ok=True)
