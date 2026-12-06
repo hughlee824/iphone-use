@@ -28,15 +28,15 @@ class EngineeringChecksTests(unittest.TestCase):
                 label = str(test).replace('governance_entry.', '__main__.')
                 self.assertIn(f'{label} ... ok', result.stderr)
 
-    def test_brand_ci_runs_inside_required_native_job(self):
+    def test_brand_ci_runs_inside_required_brand_job(self):
         workflow = (CHECKS.ROOT / '.github/workflows/ci.yml').read_text()
-        native = workflow.split('\n  native:\n', 1)[1].split('\n  test:\n', 1)[0]
-        self.assertIn('npm ci --prefix scripts/brand --ignore-scripts', native)
-        self.assertIn('python3 -m venv .build/brand-venv', native)
-        self.assertIn('.build/brand-venv/bin/python -m pip install -r scripts/brand/requirements.txt', native)
-        self.assertIn('.build/brand-venv/bin/python scripts/brand/check.py', native)
-        self.assertNotIn('continue-on-error:', native)
-        self.assertIn('needs: [quick, native, artifact-transfer]', workflow.split('\n  test:\n', 1)[1])
+        brand = workflow.split('\n  brand:\n', 1)[1].split('\n  test:\n', 1)[0]
+        self.assertIn('npm ci --prefix scripts/brand --ignore-scripts', brand)
+        self.assertIn('python3 -m venv .build/brand-venv', brand)
+        self.assertIn('.build/brand-venv/bin/python -m pip install -r scripts/brand/requirements.txt', brand)
+        self.assertIn('.build/brand-venv/bin/python scripts/brand/check.py', brand)
+        self.assertNotIn('continue-on-error:', brand)
+        self.assertIn('needs: [quick, native, plugin, brand, artifact-transfer]', workflow.split('\n  test:\n', 1)[1])
 
     def test_missing_or_nonexecutable_cli_is_an_error(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -56,14 +56,16 @@ class EngineeringChecksTests(unittest.TestCase):
                 CHECKS.swiftlint_command()
 
     def test_suite_selection_preserves_full_default_and_separates_quick_checks(self):
-        for suite, quick_count, native_count in [(None, 1, 1), ("quick", 1, 0), ("native", 0, 1)]:
+        for suite, quick_count, native_count in [(None, 1, 1), ("quick", 1, 0), ("native", 0, 1), ("plugin", 0, 0)]:
             argv = ["check.py"] + (["--suite", suite] if suite else [])
             with self.subTest(suite=suite), patch("sys.argv", argv), \
                     patch.object(CHECKS, "quick_checks") as quick, \
+                    patch.object(CHECKS, "plugin_checks") as plugin, \
                     patch.object(CHECKS, "native_checks") as native:
                 CHECKS.main()
                 self.assertEqual(quick.call_count, quick_count)
                 self.assertEqual(native.call_count, native_count)
+                self.assertEqual(plugin.call_count, int(suite == "plugin"))
 
     def test_acceptance_checks_only_run_help_and_fake_transport_self_test(self):
         with tempfile.TemporaryDirectory() as temporary:

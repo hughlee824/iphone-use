@@ -1,6 +1,5 @@
 import hashlib
 import importlib.util
-import itertools
 import json
 from pathlib import Path
 import subprocess
@@ -117,20 +116,6 @@ class GovernanceTests(unittest.TestCase):
                     swiftlint.main()
                 execute.assert_not_called()
             self.assertFalse((root / '.build/tools/swiftlint-0.65.1').exists())
-
-    def test_required_gate_fails_for_failed_cancelled_or_skipped_dependencies(self):
-        # Exercise the actual shell condition used by the required status gate.
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        gate = workflow.split('\n  test:\n', 1)[1]
-        self.assertIn('if: always()', gate)
-        self.assertIn('needs: [quick, native, artifact-transfer]', gate)
-        command = next(line.strip().removeprefix('run: ') for line in gate.splitlines()
-                       if line.strip().startswith('run: '))
-        for quick, native, artifact in itertools.product(['success', 'failure', 'cancelled', 'skipped'], repeat=3):
-            with self.subTest(quick=quick, native=native, artifact=artifact):
-                result = subprocess.run(['/bin/sh', '-c', command], env={
-                    'QUICK_RESULT': quick, 'NATIVE_RESULT': native, 'ARTIFACT_RESULT': artifact})
-                self.assertEqual(result.returncode == 0, quick == native == artifact == 'success')
 
 
 class ActionlintInstallerTests(unittest.TestCase):

@@ -18,10 +18,37 @@ jobs:
   quick:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+      plugin: ${{ steps.scope.outputs.plugin }}
+      brand: ${{ steps.scope.outputs.brand }}
+      artifact: ${{ steps.scope.outputs.artifact }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Select checks for the tested merge
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            parents=$(git rev-list --parents -1 HEAD)
+            test "$parents" = "$GITHUB_SHA $BASE_SHA $HEAD_SHA"
+            # A new or modified selector must never decide its own coverage.
+            selector=scripts/checks/ci-scope.py
+            changed=$(git diff --no-renames --name-only HEAD^1 HEAD -- "$selector")
+            if [[ -z "$changed" ]]; then
+              git diff --no-renames --name-only --ignore-submodules=none -z HEAD^1 HEAD -- |
+                python3 -I "$selector"
+              exit 0
+            fi
+          fi
+          printf '%s\n' native=true plugin=true brand=true artifact=true >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
@@ -44,8 +71,10 @@ jobs:
             .build/plugins/*.zip
             .build/plugins/*.zip.sha256
       - name: Prepare artifact transfer fixtures
+        if: steps.scope.outputs.artifact == 'true'
         run: python3 scripts/checks/check-artifact-transfer.py prepare .build/artifact-transfer/source/.build/releases
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.scope.outputs.artifact == 'true'
         with:
           name: release-transfer-fixture
           if-no-files-found: error
@@ -59,6 +88,7 @@ jobs:
             .build/artifact-transfer/source/.build/releases/*.zip.sha256
   artifact-transfer:
     needs: quick
+    if: needs.quick.outputs.artifact == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -75,6 +105,7 @@ jobs:
         run: python3 scripts/checks/check-artifact-transfer.py verify "$RUNNER_TEMP/release-transfer-download"
   native:
     needs: quick
+    if: needs.quick.outputs.native == 'true'
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -98,6 +129,35 @@ jobs:
           python3 -m venv .build/test-venv
           .build/test-venv/bin/python -m pip install -r scripts/tests/requirements.txt
           .build/test-venv/bin/python scripts/check.py --suite native
+  plugin:
+    needs: quick
+    if: needs.quick.outputs.plugin == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Run plugin and skill integration checks
+        run: |
+          python3 -m venv .build/test-venv
+          .build/test-venv/bin/python -m pip install -r scripts/tests/requirements.txt
+          .build/test-venv/bin/python scripts/check.py --suite plugin
+  brand:
+    needs: quick
+    if: needs.quick.outputs.brand == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
       - name: Verify brand toolchain and reproducible assets
         run: |
           npm ci --prefix scripts/brand --ignore-scripts
@@ -105,15 +165,35 @@ jobs:
           .build/brand-venv/bin/python -m pip install -r scripts/brand/requirements.txt
           .build/brand-venv/bin/python scripts/brand/check.py
   test:
-    # Keep the protected status name and fail even when an upstream job was skipped.
+    # Keep the protected status independent of the job scheduling conditions.
     if: always()
-    needs: [quick, native, artifact-transfer]
+    needs: [quick, native, plugin, brand, artifact-transfer]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every check group
         env:
           QUICK_RESULT: ${{ needs.quick.result }}
+          NATIVE_REQUIRED: ${{ needs.quick.outputs.native }}
           NATIVE_RESULT: ${{ needs.native.result }}
+          PLUGIN_REQUIRED: ${{ needs.quick.outputs.plugin }}
+          PLUGIN_RESULT: ${{ needs.plugin.result }}
+          BRAND_REQUIRED: ${{ needs.quick.outputs.brand }}
+          BRAND_RESULT: ${{ needs.brand.result }}
+          ARTIFACT_REQUIRED: ${{ needs.quick.outputs.artifact }}
           ARTIFACT_RESULT: ${{ needs.artifact-transfer.result }}
-        run: test "$QUICK_RESULT" = success && test "$NATIVE_RESULT" = success && test "$ARTIFACT_RESULT" = success
+        run: |
+          set -eu
+          check() {
+            echo "$1 required=$2 result=$3"
+            case "$2:$3" in
+              true:success) ;;
+              false:skipped) test "$GITHUB_EVENT_NAME" = pull_request ;;
+              *) exit 1 ;;
+            esac
+          }
+          test "$QUICK_RESULT" = success
+          check native "$NATIVE_REQUIRED" "$NATIVE_RESULT"
+          check plugin "$PLUGIN_REQUIRED" "$PLUGIN_RESULT"
+          check brand "$BRAND_REQUIRED" "$BRAND_RESULT"
+          check artifact-transfer "$ARTIFACT_REQUIRED" "$ARTIFACT_RESULT"
