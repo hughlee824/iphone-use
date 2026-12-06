@@ -1,7 +1,7 @@
 name: Review pilot (advisory)
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
   issue_comment:
     types: [created, edited, deleted]
@@ -21,7 +21,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: review-pilot-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+  group: review-pilot-${{ github.event.pull_request.number || github.event.number || github.event.issue.number || inputs.pr_number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,10 +30,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # All events, including fork reviews, execute only the trusted default-branch collector.
+      # A pull_request can change this YAML. Keep its output advisory and use the base repo's
+      # default branch for the collector, even if a fork event lacks repository metadata.
+      - name: Resolve missing default branch
+        if: github.event.repository.default_branch == ''
+        id: fallback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.default_branch // empty')
+          test -n "$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          repository: ${{ github.repository }}
+          ref: refs/heads/${{ github.event.repository.default_branch || steps.fallback.outputs.branch }}
           persist-credentials: false
       - name: Check pilot activation
         id: activation
