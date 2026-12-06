@@ -150,9 +150,13 @@ OpenCode 使用 `--agent opencode`。默认安装到当前项目 `.cursor/skills
 
 当前工作流在 CLI 支持时默认使用 `connect --device UDID --reuse`。新聊天可发现同一设备的健康连接，无需 handoff 或手工 session ID；已有预览保持原 URL，短任务结束后保留借用的连接。准备阶段需明确保留连接与预览，两次任务顺序执行，并使用相同的 `IPHONE_USE_STATE_DIR`（或默认状态目录）。模式冲突、多个候选、未完成的剪贴板事务或不可用连接会拒绝复用，可用 `sessions --device UDID` 诊断；不会自动关闭旧连接或延长其空闲超时。
 
-Codex 的连接工具默认请求新建的 standard 会话后台预热预览。返回 `tapPreviewWarmup` 时可立即观察，无需先启动浏览器。首次动作后从 `status` 获取可用的预览链接，沿用同一地址开页。文字任务也默认预热，只有用户拒绝预览时才传 `prewarm=false`。预热不会接管独立启动的预览。
+Codex 的连接工具默认请求新建的 standard 会话后台预热预览，包括文字任务。配套 CLI 自动管理[原生窗口](local-preview.md#标准模式原生窗口)。Agent 连接后直接观察，使用返回的 PNG 和当前引用操作。旧 CLI 或窗口不可用时照常操作，不自动改开浏览器。明确说“不要窗口”会传 `viewer=false`，保留后台预热。“不要预览”会传 `prewarm=false`，跳过预热和开窗。两者都只影响本次任务新建的连接。断开时核对会话清理回执，保留借用的连接及独立预览。
 
-需要显式启动预览时，指定浏览器或内嵌面板的客户端用 `--no-open`，只向指定目标交付同一链接。目标不可用或开页结果不确定时，在聊天里发链接。未指定时，Codex 执行 `preview --no-open`，优先用内置浏览器打开返回的 URL。Claude Code 和 DeepSeek Harness 执行 `preview`，由 CLI 打开 Mac 默认浏览器。
+Claude Code、DeepSeek Harness 和通用客户端每次连接或重连前都给命令加上 `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`。这样即使客户端使用伪终端，连接时也不会自动启动采集或原生窗口。用户允许预览时才按下述流程启动浏览器，Runner 授权期间的显式预览保持原有流程。
+
+以下浏览器规则适用于 Runner、其他客户端及明确请求的浏览器预览。
+
+用户指定浏览器或内嵌面板时，Codex 标准模式用 `viewer=false` 跳过原生窗口，优先从 CLI 只读状态获取预热流的地址。需要显式启动时用 `preview --no-open`，只向指定目标交付同一链接。目标不可用或开页结果不确定时，在聊天里发链接。未指定时，Codex 的浏览器流程优先用内置浏览器。Claude Code 和 DeepSeek Harness 执行 `preview`，由 CLI 打开 Mac 默认浏览器。
 
 - 明确说“不要预览”“不要打开浏览器”即可跳过服务启动和开页，该选择在本任务重连后仍有效；不会写入全局偏好。
 - 按 session ID 记录启动尝试和 URL，后台命令只续读、不重跑。复用会话时若已有预览，直接复用；后续操作或新一轮对话不再次开页。用户关闭页面后也不自动重开。

@@ -64,19 +64,19 @@ public enum SessionClient {
 
     public static func connectNative(
         device: String, idleTimeout: IdleTimeout, endpointInventory: String? = nil,
-        modeSource: String = "explicit_standard", prewarmPreview: Bool = false
+        modeSource: String = "explicit_standard", prewarmPreview: Bool = false, showPreviewViewer: Bool = false
     ) throws -> [String: Any] {
         try connect(
             device: device, runnerPath: "", backend: "apple-native", idleTimeout: idleTimeout,
             endpointInventory: endpointInventory.map { URL(fileURLWithPath: $0).standardizedFileURL.path },
-            modeSource: modeSource, prewarmPreview: prewarmPreview)
+            modeSource: modeSource, prewarmPreview: prewarmPreview, showPreviewViewer: showPreviewViewer)
     }
 
     private static func connect(
         device: String, runnerPath: String, backend: String, idleTimeout: IdleTimeout,
         endpointInventory: String? = nil,
         modeSource: String, previewPort: Int? = nil, previewOptional: Bool = false, prewarmPreview: Bool = false,
-        onProgress: (([String: Any]) -> Void)? = nil
+        showPreviewViewer: Bool = false, onProgress: (([String: Any]) -> Void)? = nil
     ) throws -> [String: Any] {
         umask(0o077)
         let session = "s" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -87,7 +87,8 @@ public enum SessionClient {
             idleTimeoutSeconds: idleTimeout.seconds, backend: backend,
             nativeEndpointInventory: endpointInventory,
             modeSource: modeSource, startupPreviewPort: previewPort, startupPreviewOptional: previewOptional,
-            prewarmPreview: prewarmPreview, startupHandoff: true, notifyWhenReady: backend == "apple-native")
+            prewarmPreview: prewarmPreview, showPreviewViewer: showPreviewViewer,
+            startupHandoff: true, notifyWhenReady: backend == "apple-native")
         try JSONEncoder().encode(config).write(to: paths.config, options: .atomic)
         FileManager.default.createFile(atPath: paths.log.path, contents: nil)
         let log = try FileHandle(forWritingTo: paths.log)
@@ -211,7 +212,7 @@ public enum SessionClient {
                 "open", "terminate", "relaunch", "text-finish", "text-prepare", "text-prepare-scoped",
                 "text-prepare-rsd",
                 "type-with-method", "record-start", "record-stop", "preview-start",
-                "preview-start-current", "preview-stop"
+                "preview-start-current", "preview-stop", "viewer-show", "viewer-hide"
             ].contains(operation) || DeviceAction.operations.contains(operation) {
                 response["outcome"] = uncertain ? "unknown" : "not_dispatched"
             }

@@ -93,7 +93,7 @@ final class AppleDeviceBackend: SessionBackend {
             axAutomation = automation
             automation.start(cancelled: { self.cancellation.isCancelled })
         }
-        configureActionPreview(prewarm: config.prewarmPreview == true)
+        configureActionPreview(prewarm: config.prewarmPreview == true, showViewer: config.showPreviewViewer == true)
         prepareObservations(hardware: hardware)
         return try status()
     }
@@ -210,6 +210,7 @@ final class AppleDeviceBackend: SessionBackend {
             result["prewarmCleanupAcknowledged"] = false
             result["prewarmCleanupError"] = String(describing: error)
         }
+        if let tapWarmup { result["viewerCleanupAcknowledged"] = !tapWarmup.viewer.cleanupPending }
         result.merge(independentMedia?.close() ?? ["recordingCleanupAcknowledged": true]) { _, new in new }
         result.merge(hid?.closeKeyboard() ?? ["keyboardRemoveAcknowledged": true]) { _, new in new }
         result.merge(pasteboard?.close() ?? ["pasteboardRestoreAcknowledged": true]) { _, new in new }
@@ -232,6 +233,7 @@ final class AppleDeviceBackend: SessionBackend {
             && result["keyboardTunnelClosed"] as? Bool != false
             && result["recordingCleanupAcknowledged"] as? Bool == true
             && result["prewarmCleanupAcknowledged"] as? Bool != false
+            && result["viewerCleanupAcknowledged"] as? Bool != false
             && observations["released"] as? Bool == true
         result["connectionsClosed"] = connectionsClosed
         result["shutdownAcknowledged"] = connectionsClosed

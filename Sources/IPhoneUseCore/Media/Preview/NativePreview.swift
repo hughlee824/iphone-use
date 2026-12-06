@@ -36,6 +36,9 @@ final class NativePreview {
         CIContext(options: [.cacheIntermediates: false, .useSoftwareRenderer: true])
     }
     private var timer: DispatchSourceTimer?
+    // Only AppKit subscribers carry this owner-specific lease. Ordinary preview and input use their own guards.
+    var viewerLease: UUID?
+    var viewerRequests = Set<ObjectIdentifier>()
     var waiting: [ObjectIdentifier: (sequence: Int, deadline: Double)] = [:]
     var waitingGestures: [ObjectIdentifier: (sequence: Int, deadline: Double)] = [:]
     var connections: [ObjectIdentifier: NWConnection] = [:]
@@ -259,6 +262,7 @@ final class NativePreview {
             replaceMotionHistory()
             closed = true; bindingGeneration += 1; timer?.cancel(); timer = nil; receiver = nil; jpeg = nil
             listener.cancel(); connections.values.forEach { $0.cancel() }; connections.removeAll()
+            viewerLease = nil; viewerRequests.removeAll()
             waiting.removeAll()
             waitingGestures.removeAll()
         }

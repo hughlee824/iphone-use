@@ -65,6 +65,7 @@ final class HostRequest {
             ([
                 "status", "apps", "open", "terminate", "relaunch", "observe", "inspect", "disconnect",
                 "text-finish", "upgrade-check", "upgrade-disconnect",
+                "viewer-show", "viewer-hide",
                 "text-prepare", "record-start", "record-stop", "preview-start", "preview-stop"
             ] + DeviceAction.operations).contains(operation)
         else {

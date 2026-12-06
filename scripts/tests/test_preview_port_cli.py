@@ -119,8 +119,21 @@ class PreviewPortCLITests(unittest.TestCase):
         self.assertNotIn("port", request)
         self.assertEqual(file.read_text(), "malformed")
 
+    def test_viewer_preference_is_independent_of_port_and_mode(self):
+        self.assertEqual(self.cli("config", "get", "viewer")[1]["result"]["viewer"], "auto")
+        self.assertFalse(self.config.exists())
+        self.assertEqual(self.cli("config", "set", "viewer", "off")[0], 0)
+        self.assertNotEqual(self.cli("config", "set", "viewer", "on")[0], 0)
+        self.assertEqual(self.cli("config", "get", "viewer")[1]["result"]["viewer"], "off")
+        self.assertEqual(self.cli("config", "set", "viewer", "auto")[0], 0)
+        self.assertFalse((self.config / "config.json").exists())
+        self.assertFalse((self.config / "preview.json").exists())
+
     def test_early_preview_flags_are_validated_before_device_access(self):
         cases = [
+            (["--mode", "standard", "--viewer", "--no-prewarm-preview"], "conflicts"),
+            (["--mode", "runner", "--viewer"], "Standard mode"),
+            (["--mode", "runner", "--no-viewer"], "Standard mode"),
             (["--mode", "runner", "--preview"], "requires --progress"),
             (["--mode", "standard", "--progress", "--preview"], "Runner mode"),
             (["--mode", "runner", "--port", "9876"], "requires --preview"),

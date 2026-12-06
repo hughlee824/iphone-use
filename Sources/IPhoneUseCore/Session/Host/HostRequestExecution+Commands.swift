@@ -17,8 +17,21 @@ extension HostRequestExecution {
             if let preview = status["preview"] as? [String: Any] { warmup.useExisting(preview) }
             warmup.start()
             status["tapPreviewWarmup"] = warmup.reportedStatus
+            status["viewer"] = warmup.viewer.status
         }
         response["result"] = status
+    }
+
+    func viewer() throws {
+        guard let warmup = (backend as? AppleDeviceBackend)?.tapWarmup else {
+            throw IPhoneUseError("viewer_unavailable", "A Standard session with a warm preview is required")
+        }
+        if operation == "viewer-show" {
+            try warmup.showViewer()
+        } else {
+            try warmup.viewer.hide()
+        }
+        response["result"] = warmup.viewer.status
     }
 
     func apps() throws {

@@ -1,4 +1,4 @@
-# 本地浏览器预览
+# 本地实时预览
 
 当前源码的预览由独立捕获进程持有原生媒体流，浏览器只读观看，不依赖 standard/HID 或 Runner 自动化会话。目标上限为 30 fps，分辨率按浏览器画面区域 × DPR 自适应，上限为实际收到的媒体源尺寸（不将缩小的媒体源放大成面板原生尺寸）；不保证稳定帧率、无卡顿或跨方向无缝录屏。控制应始终使用 CLI 的新观察。
 
@@ -8,6 +8,23 @@
 - 当前实测环境为 Apple Silicon Mac、完整 Xcode 27、macOS/iOS 27，USB 连接 iPhone 12 Pro / iOS 27.0.1。媒体连接需要系统配对及可用的 CoreDevice 服务；只读预览不以锁屏状态或 UI 自动化授权作为准入条件。实际系统拒绝仍按错误报告。兼容性不由二进制编译下限推导。
 - 只看预览无需 Runner、HID 或自动化会话。自动化另行连接：runner 仍需要签名 Runner 及系统要求的认证，截图与输入仍检查解锁状态。
 - 不要同时让 Device Hub 或其他设备客户端连接/预览同一手机，可能争用 CoreDevice 服务或原生媒体。先正常释放其他客户端的设备连接；本实现不会抢占其媒体流。
+
+## 标准模式原生窗口
+
+配套 Codex 插件和本机交互式终端新建标准模式会话时，CLI 默认在后台预热并用同一个可执行文件的 `_viewer` 子进程显示只读 AppKit 窗口。仅为会话自己启动的预览开窗。已有独立预览或借用连接维持原状。连接和首次观察无需等待窗口，显示失败也不阻塞控制。标准输出重定向的普通脚本默认不开窗，可显式指定选项。CI、SSH 和没有本地图形桌面的环境不自动开窗。
+
+| 需求 | 命令 |
+| --- | --- |
+| 本次显示窗口并启用预热 | `iphone-use connect --device "$IOS_UDID" --viewer` |
+| 本次只预热，不开窗 | `iphone-use connect --device "$IOS_UDID" --prewarm-preview --no-viewer` |
+| 本次不启动预热和窗口 | `iphone-use connect --device "$IOS_UDID" --no-prewarm-preview` |
+| 默认禁用窗口，保留预热策略 | `iphone-use config set viewer off` |
+| 恢复自动选择 | `iphone-use config set viewer auto` |
+| 隐藏或重新显示当前会话窗口 | `iphone-use --session "$SESSION" viewer hide` 或 `viewer show` |
+
+用 `iphone-use config get viewer` 查看偏好。本次连接的显式选项优先于保存的偏好。不能同时指定 `--viewer` 和 `--no-prewarm-preview`。窗口仅在会话拥有预览时可用。回执中的 `running` 表示窗口进程在运行，首帧可能仍在途中。
+
+窗口无需位于前台。即使完全被遮挡，仍会接收新帧和手势。重新露出时，窗口会重新校验观看权限并获取当前帧。手动关闭后，同一会话不会自动重开。关窗或隐藏不停止采集，也不影响观察、输入校验或判稳。断开时宿主关闭自己的窗口并释放自己持有的预热。显式执行 `preview` 会使预览独立于会话，原会话的自动窗口随之退出。要重新显示会话窗口，请使用 `viewer show`。若关闭超时，`closing` 表示退出尚未确认，宿主会阻止重复开窗。断开时请检查 `viewerCleanupAcknowledged`，其他资源仍会分别清理。
 
 ## 快速使用
 
@@ -35,7 +52,7 @@ export IOS_UDID="DEVICE_ID_FROM_DEVICES"
 
 独立捕获进程按设备互斥，拥有自己的取消状态与两秒拓扑检查，不调用 XCTest 来校验方向。停止预览保留活动录屏。会话断开时只释放自己拥有的录屏和后台预热的预览。全部消费者结束后，捕获进程空闲十分钟退出。旧发布包可能仍采用会话拥有媒体的行为，以对应版本帮助和文档为准。
 
-`preview` 默认打开 Mac 默认浏览器；单独 `connect` 不会开页。当前插件会按客户端约定处理一次预览：所有客户端优先使用用户指定的浏览器；未指定时，Codex 优先使用内置浏览器，明确不可用时回退到 Mac 默认浏览器，完整规则见[插件指南](plugins.md#默认实时预览)。明确不需要时跳过，借用会话保留原预览。自行选择浏览器时：
+`preview` 默认打开 Mac 默认浏览器。Runner 和明确要求的浏览器预览沿用[插件指南](plugins.md#默认实时预览)。自行选择浏览器时可只获取链接。
 
 ```sh
 "$IPHONE_USE_CLI" --session "$SESSION" preview --no-open
@@ -179,7 +196,7 @@ python3 scripts/device/preview-soak.py --url "$PREVIEW_URL" --pid "$HOST_PID" \
 
 撤销不会断开控制会话或停止正在进行的录屏，也不承诺立即释放仍由会话持有的媒体资源；`preview --stop` 才完成该消费者的清理。旧来源续租被拒绝，不能自行重新注册。显式重启返回新 URL，需要更新原标签页一次。
 
-标签页复用属于客户端职责：Codex 保存原标签页 ID，重连返回相同 URL 时不再打开或导航；仅在明确升级/撤销后地址变化时更新该标签页。重连返回 `tapPreviewWarmup` 时，从只读 `status` 获取 `result.preview.url`，原页面会在预热完成后恢复画面。显式启动会把预热流转为独立预览，导致会话断开时无法自动释放。仅在没有预热和活动预览且确需显式启动时使用 `preview --no-open` 或 Runner 的 `connect --preview`。用户关闭页面后，只有明确要求重新展示时才再次打开。
+只有明确请求的浏览器预览和 Runner 等浏览器工作流需要复用标签页。重连返回相同 URL 时保留原页面，地址变化时才更新该标签页。Codex 标准模式的常规操作不查询观看链接。用户明确指定浏览器时，可从 CLI 的只读 `status` 获取已有预览的 `result.preview.url`，避免把预热流转为独立预览。用户关闭页面后，只有明确要求重新展示时才再次打开。
 
 ### Duo 切屏等待与动效
 

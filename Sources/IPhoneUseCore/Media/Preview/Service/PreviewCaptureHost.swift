@@ -12,7 +12,12 @@ final class PreviewCaptureHost {
     private var previewLease = UUID().uuidString
     private var lastRequest = ProcessInfo.processInfo.systemUptime
     private var activeRecording: String?
-    private var warmOwner: (id: String, process: CaptureSessionProcess)?
+    private struct WarmOwner {
+        let id: String
+        let process: CaptureSessionProcess
+        let viewerLease = UUID()
+    }
+    private var warmOwner: WarmOwner?
     // An unconfirmed close blocks further media opens on this daemon, even without a recording ID.
     private var failedRecordingOwner: String?
     private var failedWarmCleanup: (owner: String, failure: ActionFailure)?
@@ -47,6 +52,7 @@ final class PreviewCaptureHost {
         case "preview-start":
             let result = try media.startPreview(options: NativePreviewOptions(request: request))
             previewLease = UUID().uuidString
+            media.preview?.setViewerLease(nil)
             warmOwner = nil // An explicit viewer now owns the stream across disconnects.
             return result
         case "preview-stop":
@@ -54,7 +60,7 @@ final class PreviewCaptureHost {
             warmOwner = nil
             return result
         case "gesture": return try decorate(request)
-        default: return try recordingResult(request)
+        default: return try consumerResult(request)
         }
     }
 
@@ -93,8 +99,16 @@ final class PreviewCaptureHost {
                 "previewActive": previewActive, "stopped": stop]
     }
 
-    private func recordingResult(_ request: [String: Any]) throws -> [String: Any] {
+    private func consumerResult(_ request: [String: Any]) throws -> [String: Any] {
         switch request["op"] as? String {
+        case "viewer-status":
+            guard request["version"] as? Int == 2, let warmOwner, warmOwner.id == request["owner"] as? String else {
+                throw IPhoneUseError("viewer_unavailable", "This session does not own the preview")
+            }
+            var preview = media.previewStatus
+            preview["ownsWarmPreview"] = true
+            preview["viewerLease"] = warmOwner.viewerLease.uuidString
+            return preview
         case "record-start": return try startRecording(request)
         case "record-stop": return try stopRecording(request)
         case "release-recording": return try releaseRecording(owner: request["owner"] as? String)
@@ -113,8 +127,15 @@ final class PreviewCaptureHost {
         do {
             var result = try media.startPreview(options: options)
             previewLease = UUID().uuidString
-            if !existing { warmOwner = (owner, process) }
-            if request["version"] as? Int == 2 { result["ownsWarmPreview"] = warmOwner?.id == owner }
+            if !existing {
+                let acquired = WarmOwner(id: owner, process: process)
+                warmOwner = acquired
+                media.preview?.setViewerLease(acquired.viewerLease)
+            }
+            if request["version"] as? Int == 2 {
+                result["ownsWarmPreview"] = warmOwner?.id == owner
+                if warmOwner?.id == owner { result["viewerLease"] = warmOwner?.viewerLease.uuidString }
+            }
             return result
         } catch {
             guard opening, media.failure != nil, !media.hasConsumers, media.connection == nil else { throw error }

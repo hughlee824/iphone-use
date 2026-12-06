@@ -11,6 +11,7 @@ struct HostConfiguration: Codable {
     var startupPreviewPort: Int?
     var startupPreviewOptional: Bool?
     var prewarmPreview: Bool?
+    var showPreviewViewer: Bool?
     var startupHandoff: Bool?
     var notifyWhenReady: Bool?
 

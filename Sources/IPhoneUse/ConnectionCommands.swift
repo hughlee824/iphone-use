@@ -84,8 +84,14 @@ struct Connect: ParsableCommand {
              Requires --progress; never opens a browser automatically.
             """
     ) var preview = false
-    @Flag(inversion: .prefixedNo, help: "Prewarm standard preview for observations and actions (default for Codex).")
+    @Flag(
+        inversion: .prefixedNo,
+        help: "Prewarm Standard preview for observations and actions (default in Codex and local terminals).")
     var prewarmPreview: Bool?
+    @Flag(
+        inversion: .prefixedNo,
+        help: "Show the Standard preview window on a local desktop. --no-viewer leaves prewarming unchanged.")
+    var viewer: Bool?
     @Option(help: "Port for --preview; otherwise use the saved preview port (default 8765).") var port: Int?
 
     mutating func run() throws {
@@ -96,6 +102,12 @@ struct Connect: ParsableCommand {
                 nativeEndpointInventory: nativeEndpointInventory)
             guard !preview || (progress && selection.mode == .runner) else {
                 throw ValidationError("connect --preview requires --progress and Runner mode")
+            }
+            guard viewer == nil || selection.mode == .standard else {
+                throw ValidationError("connect --viewer and --no-viewer require Standard mode")
+            }
+            guard viewer != true || prewarmPreview != false else {
+                throw ValidationError("connect --viewer conflicts with --no-prewarm-preview")
             }
             guard port == nil || preview else { throw ValidationError("connect --port requires --preview") }
             let previewPort =
@@ -110,10 +122,11 @@ struct Connect: ParsableCommand {
                 return existing
             }
             if selection.mode == .standard {
+                let policy = PreviewViewerPolicy(prewarm: prewarmPreview, viewer: viewer)
                 return try SessionClient.connectNative(
                     device: device, idleTimeout: timeout, endpointInventory: nativeEndpointInventory,
-                    modeSource: selection.source, prewarmPreview: prewarmPreview
-                        ?? (ProcessInfo.processInfo.environment["IPHONE_USE_CODEX_INTERACTIVE"] == "1"))
+                    modeSource: selection.source, prewarmPreview: policy.prewarm,
+                    showPreviewViewer: policy.showViewer)
             }
             if let xctestrun {
                 return try SessionClient.connect(
@@ -141,13 +154,14 @@ struct Configuration: ParsableCommand {
     struct Get: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Read an effective default without creating configuration or connecting a device.")
-        @Argument(help: "Configuration key: mode or preview-port.") var key: String
+        @Argument(help: "Configuration key: mode, preview-port or viewer.") var key: String
         mutating func run() throws {
             try output {
                 switch key {
                 case "mode": return ["ok": true, "result": try ModeConfiguration().get()]
+                case "viewer": return ["ok": true, "result": try PreviewConfiguration().getViewer()]
                 case "preview-port": return ["ok": true, "result": try PreviewConfiguration().get()]
-                default: throw ValidationError("Supported configuration keys: mode, preview-port")
+                default: throw ValidationError("Supported configuration keys: mode, preview-port, viewer")
                 }
             }
         }
@@ -156,19 +170,21 @@ struct Configuration: ParsableCommand {
         static let configuration = CommandConfiguration(
             abstract:
                 "Save a default; existing sessions keep their backend and running previews keep their port.")
-        @Argument(help: "Configuration key: mode or preview-port.") var key: String
-        @Argument(help: "standard/runner for mode; 1024...65535 for preview-port (default 8765).") var value: String
+        @Argument(help: "Configuration key: mode, preview-port or viewer.") var key: String
+        @Argument(help: "standard/runner for mode, 1024...65535 for preview-port, auto/off for viewer.")
+        var value: String
         mutating func run() throws {
             try output {
                 switch key {
                 case "mode": return ["ok": true, "result": try ModeConfiguration().set(mode: value)]
+                case "viewer": return ["ok": true, "result": try PreviewConfiguration().setViewer(value)]
                 case "preview-port":
                     guard let port = Int(value) else {
                         throw IPhoneUseError(
                             "invalid_preview_port", "Preview port must be an integer from 1024 through 65535")
                     }
                     return ["ok": true, "result": try PreviewConfiguration().set(port: port)]
-                default: throw ValidationError("Supported configuration keys: mode, preview-port")
+                default: throw ValidationError("Supported configuration keys: mode, preview-port, viewer")
                 }
             }
         }

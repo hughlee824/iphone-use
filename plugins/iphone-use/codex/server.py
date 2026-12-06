@@ -29,6 +29,8 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
             schema = {"type": "number"}
         elif key == "prewarm":
             schema = {"type": "boolean", "description": "Defaults to true, including for text input. Set false only when the user declines preview."}
+        elif key == "viewer":
+            schema = {"type": "boolean", "description": "Omit for CLI defaults. Set false when the user wants background preview without a window."}
         elif key == "protect":
             schema = {"type": "array", "items": {"type": "string"}, "maxItems": 3}
         else:
@@ -68,7 +70,7 @@ tool("focus", "Focus iPhone field", "reference", positional="reference", after=T
 tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True)
 tool("text_prepare", "Prepare iPhone keyboard", optional="field_rect ignore_rect")
 tool("text_finish", "Finish verified iPhone paste", "reference transaction", positional="reference")
-tool("connect", "Connect to iPhone", optional="prewarm")
+tool("connect", "Connect to iPhone", optional="prewarm viewer")
 tool("disconnect", "Disconnect from iPhone")
 tool("record_start", "Start iPhone recording", optional="duration")
 tool("record_stop", "Stop iPhone recording", "recording_id", positional="recording_id")
@@ -101,6 +103,8 @@ def validate(name, args):
             raise NotDispatched(f"Invalid {key}")
     if "evidence_dir" in args and not os.path.isabs(args["evidence_dir"]):
         raise NotDispatched("evidence_dir must be absolute")
+    if args.get("viewer") is True and args.get("prewarm") is False:
+        raise NotDispatched("A viewer requires preview prewarming")
     override = os.getenv("IPHONE_USE_CLI")
     configured = shutil.which(override or "iphone-use")
     if not configured and not override and os.getenv("HOME"):
@@ -120,7 +124,7 @@ def command(name, args, cli):
     if positional:
         argv.append(args[positional])
     for key, value in args.items():
-        if key in ("text", "cli_path", "prewarm", positional):
+        if key in ("text", "cli_path", "prewarm", "viewer", positional):
             continue
         for item in value if isinstance(value, list) else [value]:
             argv.append(f"--{key.replace('_', '-')}={item}")
@@ -136,8 +140,16 @@ def command(name, args, cli):
     return argv
 
 
-def content(text):
-    return {"type": "text", "text": text}
+# Standard preview links are durable local capabilities. Filter the delivery copy only,
+# including nested cleanup receipts, partial JSON, and Foundation's escaped slashes.
+PREVIEW_LINK = re.compile(
+    r"http:(?:\\?/){2}127\.0\.0\.1:\d+\\?/v\\?/"
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![a-z0-9_-])(?:\\?/)?", re.IGNORECASE,
+)
+
+
+def content(text, *, runner=False):
+    return {"type": "text", "text": text if runner else PREVIEW_LINK.sub("[local preview]", text)}
 
 
 def cached_bytes(session, observation, filename, expected_size=None):
@@ -189,13 +201,14 @@ def deferred_ax(session, observed, details, stdout):
 
 
 def result_for(name, args, code, stdout, stderr):
-    blocks = [content(stdout)] if stdout else []
-    if stderr:
-        blocks.append(content(stderr))
     try:
         reply = json.loads(stdout)
     except ValueError:
         reply = None
+    runner = isinstance(reply, dict) and reply.get("mode") == "runner"
+    blocks = [content(stdout, runner=runner)] if stdout else []
+    if stderr:
+        blocks.append(content(stderr))
     observed = None
     details = None
     expects_image = name == "observe" and code == 0
@@ -249,9 +262,13 @@ def invoke(name, args, cli, progress, token, launch):
             return process.returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
     if token is None:
         raise NotDispatched("Connect needs progress delivery. Use the skill's streaming shell connection.")
+    # Older CLIs understand only the prewarm marker. Keep their argv unchanged.
+    prewarm = args.get("prewarm", True)
+    env = {**os.environ, "IPHONE_USE_CODEX_INTERACTIVE": "1" if prewarm else "0",
+           "IPHONE_USE_MANAGED_VIEWER": "1" if prewarm and args.get("viewer", True) else "0"}
     # Forward authorization prompts while connect is pending. Keep stderr out of the JSON stream.
     with tempfile.TemporaryFile() as errors, launch(
-            argv, env={**os.environ, "IPHONE_USE_CODEX_INTERACTIVE": "1" if args.get("prewarm", True) else "0"}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as process:
+            argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as process:
         lines = []
         count = 0
         for line in process.stdout:
@@ -261,7 +278,15 @@ def invoke(name, args, cli, progress, token, launch):
                 event = None
             if isinstance(event, dict) and event.get("event") == "connection_progress":
                 count += 1
-                progress(token, count, json.dumps(event, ensure_ascii=False))
+                message = json.dumps(event, ensure_ascii=False)
+                # Runner authorization still uses its early browser preview.
+                runner = event.get("mode") == "runner" or (
+                    "mode" not in event and "authorization" in event and
+                    (str(event.get("reason")).startswith("runner_") or
+                     event.get("reason") == "ui_automation_authorization_required"))
+                if not runner:
+                    message = PREVIEW_LINK.sub("[local preview]", message)
+                progress(token, count, message)
             else:
                 lines.append(line)
         code = process.wait()

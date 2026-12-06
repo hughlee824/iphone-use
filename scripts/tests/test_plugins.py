@@ -234,6 +234,30 @@ fi
         self.assertIn("--no-prewarm-preview", result.stdout)
         self.assertIn("Borrowed sessions and their preview remain running", result.stdout)
 
+    def test_native_viewer_requires_both_connect_flags_without_opening_a_window(self):
+        original = (self.bin / "iphone-use").read_text().split("\n", 1)[1]
+        for flags, supported in [("--viewer", False), ("--no-viewer", False),
+                                 ("--viewer/--no-viewer", True)]:
+            with self.subTest(flags=flags):
+                self.write_command("iphone-use", f'''
+if [ "$1" = connect ]; then
+  [ "$#" -eq 2 ] && [ "$2" = --help ] || exit 98
+  printf '%s\\n' '{flags}'
+  exit 0
+fi
+if [ "$1" = viewer ]; then touch "$HOME/unexpected-viewer"; fi
+''' + original)
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("Native viewer: available" in result.stdout, supported)
+                prefix = "IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0"
+                self.assertEqual(prefix in result.stdout, supported)
+                if supported:
+                    for adapter in ("claude-code", "deepseek-harness", "generic-agent"):
+                        source = ROOT / "skills/iphone-use/references" / (adapter + ".md")
+                        self.assertIn(prefix, source.read_text())
+                self.assertFalse((self.root / "unexpected-viewer").exists())
+
     def test_missing_cli_and_unsupported_versions_fail_with_next_step(self):
         (self.bin / "iphone-use").unlink()
         result = self.run_check()

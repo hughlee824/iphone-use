@@ -107,3 +107,21 @@ struct PreviewCaptureHostCommand: ParsableCommand {
     @Option var device: String
     mutating func run() throws { try runPreviewCapture(device: device) }
 }
+
+struct Viewer: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Show or hide the Standard session window without changing capture or recording.")
+    enum Action: String, ExpressibleByArgument { case show, hide }
+    @OptionGroup var options: SessionOptions
+    @Argument var action: Action
+
+    func run() throws {
+        let session = try options.requiredSession()
+        try output(evidenceDir: options.evidence.directory) {
+            guard action != .show || PreviewViewerPolicy.hasLocalDisplay else {
+                throw IPhoneUseError("viewer_unavailable", "A local desktop session is required")
+            }
+            return try SessionClient.call(session: session, operation: "viewer-" + action.rawValue)
+        }
+    }
+}

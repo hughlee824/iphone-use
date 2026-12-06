@@ -6,7 +6,8 @@ extension HostRequestExecution {
         let failure = error as? ActionFailure
         if let result = failure?.result { response["result"] = result }
         let uncertain = failure?.possiblyExecuted ?? (error as? TransportError)?.possiblySent ?? false
-        if ["record-start", "record-stop", "preview-start", "preview-stop"].contains(operation) {
+        if ["record-start", "record-stop", "preview-start", "preview-stop", "viewer-show", "viewer-hide"]
+            .contains(operation) {
             response["outcome"] = uncertain ? "unknown" : "not_dispatched"
         }
         if appAction || action != nil || operation == "text-finish" || operation == "text-prepare" {

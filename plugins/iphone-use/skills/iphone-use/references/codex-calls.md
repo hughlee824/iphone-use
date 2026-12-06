@@ -6,7 +6,9 @@ Use the named, read-only `observe` once for each fresh observation explicitly re
 
 When tools are exposed through `functions.exec`, forward the content **inside that same call**: for each returned block use `image(block)` for its PNG or `text(block.text)` for text. Do not stringify an image block. Make exactly one plugin call per action. Use the host wait handle for pending results.
 
-Use `connect` for a normal reuse-enabled connection with streamed progress. Keep the streaming shell path below for custom connection/setup options or a client without progress delivery. Use `record_start`, `record_stop` and `disconnect` for owned resources, preserving borrowed sessions. `text_prepare` and `text_finish` are for the keyboard/clipboard workflows that require them. Preflight, device discovery, cached AX inspection, preview browser and local file operations keep their existing tools.
+Use `connect` for a normal reuse-enabled connection with streamed progress. Keep the streaming shell path below for custom connection/setup options or a client without progress delivery. Use `record_start`, `record_stop` and `disconnect` for owned resources, preserving borrowed sessions. `text_prepare` and `text_finish` are for the keyboard/clipboard workflows that require them. Preflight, device discovery, cached AX inspection and local file operations keep their existing tools.
+
+In standard mode the CLI owns the viewing window. Leave `viewer` and `prewarm` unset for normal tasks. Use `viewer=false` to keep background capture without opening a window and `prewarm=false` to decline both. Honor the same choice on reconnect. Proceed directly to observe even if the preview is unavailable. Never wait for a frame, query status for a URL, open a tab or manage window cleanup as part of normal control.
 
 Choose the shell route **before dispatch** for a manually copied skill without plugin tools, an older CLI without the flags needed by the tool (`--observe` and `--agent-output` for actions), or an explicitly requested archive on a CLI without native evidence. For native evidence pass the requested absolute `evidence_dir` to the plugin tool. A missing/incompatible CLI must be resolved before input; do not substitute another installed CLI. When the server's environment needs a custom executable, configure the host's `IPHONE_USE_CLI` to match preflight.
 
@@ -26,7 +28,7 @@ text(await tools.exec_command({
 
 The permissions above apply to a known restricted environment: request approved host execution before the first device command to avoid the CoreDevice sandbox timeout. An unrestricted environment keeps its existing context. Every command remains subject to approval; never bypass a rejection. Keep the selected CLI and execution context through disconnect. Local preflight and file reads need no device permissions. Use a normal wait (for example 10000 ms) for ordinary commands, so brief actions can finish without an extra polling turn. Use a short wait (for example 1000 ms) for connect/setup progress so authorization messages remain visible.
 
-Do not generate a JavaScript runner, reusable function, `eval`/`store` wrapper, JSON parser or custom polling loop. The CLI already returns execution facts. Read them directly. Invoke `connect --device DEVICE_ID --reuse --progress`. For standard mode when preflight reports background preview support, add `--prewarm-preview` even for text tasks, or `--no-prewarm-preview` on opt-out. Then run the chosen session command, for example:
+Do not generate a JavaScript runner, reusable function, `eval`/`store` wrapper, JSON parser or custom polling loop. The CLI already returns execution facts. Read them directly. Invoke `connect --device DEVICE_ID --reuse --progress`. For standard mode, prefix the shell connection command with `IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1` so the CLI can apply its saved window preference. For no window set `IPHONE_USE_MANAGED_VIEWER=0` instead. For no preview set both to `0` and add `--no-prewarm-preview` when supported. Then run the chosen session command, for example:
 
 ```sh
 '/ABSOLUTE/CLI/FROM/PREFLIGHT' --session SESSION tap o1:e2 --observe --agent-output
@@ -70,4 +72,4 @@ When the shell returns a numeric execution `session_id`, continue that handle wi
 
 Keep earlier output chunks: a chunk is not a complete reply. Wait for process completion, then distinguish action outcome, observation success and task success. Partial or unknown execution never authorizes replay.
 
-When preview is requested/defaulted, read [live preview](live-preview.md). If preview was declined, skip both startup and that reference. Read [access recovery](access-recovery.md) only for an actual access failure; normal execution needs no additional adapter references.
+Read [live preview](live-preview.md) only for Runner preview or an explicit viewing request. Read [access recovery](access-recovery.md) only for an actual access failure; normal execution needs no additional adapter references.

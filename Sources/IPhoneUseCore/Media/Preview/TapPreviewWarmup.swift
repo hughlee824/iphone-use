@@ -12,9 +12,12 @@ final class TapPreviewWarmup {
     private var started: Double?
     private var ready: Double?
     private var warmGeneration: String? // worker queue only
+    let viewer: SessionViewer
     private var cleanupFailure: ActionFailure? // A replacement daemon cannot attest to the failed open.
 
-    init(media: PreviewCaptureClient, prewarm: Bool = true) {
+    init(media: PreviewCaptureClient, prewarm: Bool = true, showViewer: Bool = false,
+         launchViewer: @escaping ([String: Any]) -> ViewerProcess? = PreviewViewer.init) {
+        viewer = SessionViewer(prewarm: prewarm, automatic: showViewer, launch: launchViewer)
         self.prewarm = prewarm
         self.media = media
         phase = prewarm ? "idle" : "passive"
@@ -86,8 +89,10 @@ final class TapPreviewWarmup {
                     self.warmGeneration = generation
                 }
                 if status["ownsWarmPreview"] as? Bool == false { self.warmGeneration = nil }
+                self.viewer.attach(status, capture: self.warmGeneration)
                 self.bind(status: status, expected: "starting")
             } catch {
+                self.viewer.release()
                 if let failure = error as? ActionFailure, failure.possiblyExecuted,
                     !RunnerPreviewRecovery.released(failure.result?["recordingCleanup"] as? [String: Any] ?? [:]) {
                     self.cleanupFailure = failure
@@ -124,8 +129,15 @@ final class TapPreviewWarmup {
         lock.withLock { if phase == expected { phase = "unavailable" } }
     }
 
+    func showViewer() throws {
+        try viewer.show { generation in
+            try media.call("viewer-status", fields: ["captureGeneration": generation])
+        }
+    }
+
     func release(reason: String) throws {
         lock.withLock { phase = reason; prepared = nil }
+        viewer.release()
         try worker.sync {
             guard let warmGeneration else { return }
             do {

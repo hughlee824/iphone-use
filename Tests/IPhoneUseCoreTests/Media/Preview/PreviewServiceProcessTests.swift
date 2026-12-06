@@ -56,6 +56,15 @@ final class PreviewServiceProcessTests: XCTestCase {
         })
     }
 
+    func testViewerCloseDoesNotAcknowledgeChildIgnoringTermination() throws {
+        let process = try child(trap: "")
+        let pipe = Pipe()
+        let viewer = PreviewViewer(process: process, lease: pipe.fileHandleForWriting)
+        XCTAssertFalse(viewer.close())
+        XCTAssertTrue(viewer.running)
+        XCTAssertEqual(pipe.fileHandleForReading.readDataToEndOfFile(), Data())
+    }
+
     func testExitObserverDistinguishesRunningDelayedExitAndAlreadyExitedProcess() throws {
         let process = try child(trap: "sleep 0.1; exit 0")
         let observer = try PreviewProcessExit(pid: process.processIdentifier)

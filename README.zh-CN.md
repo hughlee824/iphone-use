@@ -156,7 +156,9 @@ CLI 0.4.0 已提供 standard 和 runner 两种模式下共享原生视频流的�
 
 预览按 `productType` 精确匹配外观：保留 iPhone 11–16 系列 23 个机型的官方素材；已覆盖的 17 / Air、18 Pro / Pro Max 等机型使用独立绘制的参数化外框。缺失素材和未知机型使用自绘外框，已删除纯画面切换；保留横竖屏，已删除全屏按钮。Debug 构建在有官方素材时提供外观对比按钮，Release 构建隐藏该按钮；页面跟随系统明暗模式，切换外观时保持视频尺寸与中心不变。已支持的 33 个精确标识均有自绘开孔参数，按对应官方 PNG 或公开尺寸图校准，详见[逐机型校准清单](docs/preview-hardware-calibration.md)。Duo 使用独立绘制的内外屏外框及中轴开合过渡。新版受限 Apple 素材不随包分发。素材来源与独立许可见 [Product Bezels](assets/preview/README.md)。
 
-当前源码支持独立 `iphone-use preview --device "$IOS_UDID" --no-open`，无需 Runner 或自动化会话。使用 `preview --device "$IOS_UDID" --stop` 显式停止；控制断开不会关闭预览。这与已发布包的会话持有媒体生命周期不同。
+当前源码中，配套 Codex 插件或本机交互式终端新建的标准模式会话在自行预热预览时，默认显示 Mac 只读窗口。关闭窗口后仍会继续采集。用 `connect --no-viewer` 跳过窗口，或用 `connect --no-prewarm-preview` 同时跳过预热和窗口。详见[原生窗口控制](docs/local-preview.md#标准模式原生窗口)。
+
+独立 `iphone-use preview --device "$IOS_UDID" --no-open` 无需 Runner 或自动化会话。使用 `preview --device "$IOS_UDID" --stop` 显式停止。断开控制仅释放会话自己预热的预览。
 
 ```sh
 iphone-use --session "$SESSION" preview            # 打开浏览器

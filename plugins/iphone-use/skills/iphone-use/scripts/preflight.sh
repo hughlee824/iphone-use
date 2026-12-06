@@ -77,7 +77,11 @@ if printf '%s\n' "$connect_help" | grep -q -- '--reuse'; then
   echo 'Session reuse: available. Use connect --reuse; record reused/lifecycle. Borrowed sessions and their preview remain running at task completion unless explicitly asked to disconnect. sessions lists existing endpoints.'
 fi
 if printf '%s\n' "$connect_help" | grep -q -- '--prewarm-preview'; then
-  echo 'Background preview: available. For Codex standard shell connects, add --prewarm-preview including for text tasks, or --no-prewarm-preview on opt-out.'
+  echo 'Background preview: available. Use --no-prewarm-preview to decline background startup.'
+fi
+if printf '%s\n' "$connect_help" | grep -q -- '--viewer' &&
+   printf '%s\n' "$connect_help" | grep -q -- '--no-viewer'; then
+  echo 'Native viewer: available. In Codex standard mode the CLI manages the window. Proceed directly to observe. Other shell clients must prefix connect with IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0 even on opt-out.'
 fi
 if printf '%s\n' "$connect_help" | grep -q -- '--progress'; then
   echo 'Connection progress: available. Use --progress; relay human-action events and resume the same execution.'
@@ -88,7 +92,7 @@ fi
 if preview_help=$("$cli" preview --help 2>/dev/null) &&
    printf '%s\n' "$preview_help" | grep -q -- '--no-open' &&
    printf '%s\n' "$preview_help" | grep -q -- '--stop'; then
-  echo 'Live preview: available. After connect, follow the shared live-preview lifecycle once per owned session unless the user opted out.'
+  echo 'Live preview: available. Browser instructions apply to Runner, other clients and explicit browser requests only.'
   if printf '%s\n' "$preview_help" | grep -q -- '--device'; then
     echo 'Independent preview: available. preview --device UDID needs no control session or Runner. Control disconnect does not stop it; use explicit preview --device UDID --stop for an owned preview unless continued viewing was requested.'
   fi

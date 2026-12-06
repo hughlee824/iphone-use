@@ -14,6 +14,7 @@ extension NativePreview {
             case .failed, .cancelled:
                 self?.connections.removeValue(forKey: id); self?.waiting.removeValue(forKey: id)
                 self?.waitingGestures.removeValue(forKey: id)
+                self?.viewerRequests.remove(id)
             default: break
             }
         }
@@ -46,7 +47,11 @@ extension NativePreview {
             self.send(connection, code: "403 Forbidden", type: "text/plain", data: Data()); return
         }
         let path = String(parts[1]).components(separatedBy: "?")[0]
-        if !matchesGeneration(String(parts[1])) {
+        let query = URLComponents(string: "http://localhost" + String(parts[1]))?.queryItems ?? []
+        guard authorizeViewer(query, path: path, on: connection) else {
+            send(connection, code: "403 Forbidden", type: "text/plain", data: Data()); return
+        }
+        if let expected = query.first(where: { $0.name == "generation" })?.value, expected != generation {
             send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return
         }
         route(path: path, target: String(parts[1]), on: connection)
@@ -109,9 +114,31 @@ extension NativePreview {
         }
     }
 
-    private func matchesGeneration(_ target: String) -> Bool {
-        let query = URLComponents(string: "http://localhost" + target)?.queryItems
-        return query?.first(where: { $0.name == "generation" })?.value.map { $0 == generation } ?? true
+    // Each HTTP connection serves one request. Only frame and gesture polls can remain queued.
+    func setViewerLease(_ lease: UUID?) {
+        queue.sync {
+            guard viewerLease != lease else { return }
+            viewerLease = lease
+            let pending = viewerRequests
+            viewerRequests.removeAll()
+            for id in pending {
+                waiting.removeValue(forKey: id)
+                waitingGestures.removeValue(forKey: id)
+                if let connection = connections[id] {
+                    send(connection, code: "403 Forbidden", type: "text/plain", data: Data())
+                }
+            }
+        }
+    }
+
+    private func authorizeViewer(_ query: [URLQueryItem], path: String, on connection: NWConnection) -> Bool {
+        let leases = query.filter { $0.name == "viewerLease" }
+        if leases.isEmpty { return true }
+        guard leases.count == 1, let viewerLease, leases[0].value == viewerLease.uuidString,
+            let resource = path.split(separator: "/").last,
+            ["state", "frame", "gestures", "bezel"].contains(String(resource)) else { return false }
+        viewerRequests.insert(ObjectIdentifier(connection))
+        return true
     }
 
     private func sendFrame(_ connection: NWConnection) {
@@ -162,11 +189,15 @@ extension NativePreview {
         _ connection: NWConnection, code: String = "200 OK", type: String, data: Data, headers: String = "",
         cache: String = "no-store"
     ) {
+        var viewerHeader = ""
+        if viewerRequests.remove(ObjectIdentifier(connection)) != nil, let viewerLease, code == "200 OK" {
+            viewerHeader = "X-Preview-Viewer-Lease: \(viewerLease.uuidString)\r\n"
+        }
         var response = Data(
             """
             HTTP/1.1 \(code)\r\nContent-Type: \(type)\r\nContent-Length:\
              \(data.count)\r\nX-Preview-Generation: \(generation)\r\n\
-            \(headers)Cache-Control: \(cache)\r\nReferrer-Policy:\
+            \(viewerHeader)\(headers)Cache-Control: \(cache)\r\nReferrer-Policy:\
              no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none';\
              img-src 'self' blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self';\
              frame-ancestors 'none'\r\nConnection: close\r\n\r\n
