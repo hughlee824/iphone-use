@@ -23,9 +23,21 @@ The isolated test environment installs the pinned dependencies in [scripts/tests
 
 This is also the entry point for CI and release checks. It checks documentation links, runs strict SwiftLint, builds the CLI, runs the shared-package and Core Swift suites, Objective-C runtime doubles, Python integration tests and Node template tests, builds the unsigned iOS Runner, and checks/packages the plugin. `--jobs 2` is the default build concurrency. Missing tools or the required CLI fail the check. Root `swift test` alone does not run the dependency package's tests.
 
-CI runs portable checks on Linux first, then runs native checks on macOS and an artifact-transfer check on Linux. The required `test` gate runs even after failure or a skipped dependency and accepts only success from all three groups. Locally, `--suite quick` and `--suite native` select the portable and native groups; the default runs both. See [contribution rules](../CONTRIBUTING.md#development-and-validation).
+CI always runs `quick` on Linux. For pull requests, [the selector](../scripts/checks/ci-scope.py) compares the checked-out merge tree with its verified base parent. It uses both paths of renames and combines the checks for every changed file. The required `test` gate checks the selection against actual job results, including after upstream failures. Only explicitly excluded PR jobs can skip.
 
-CI also uploads deterministic, non-installable release-shaped fixtures from a hidden `.build/releases` directory and downloads them in a separate job using the same pinned artifact actions as the draft-release workflow. The download must preserve the exact five-file inventory, directory layout and SHA-256 values; GitHub artifact digest mismatches also fail. The verifier regenerates its expectations independently, outside the downloaded tree. The required `test` gate includes this `artifact-transfer` job. Local quick checks cover missing, extra, renamed, nested, corrupted and symlinked files, but only the cloud job exercises GitHub's upload/download service. This check never creates a tag, Release, npm publication or installable CLI package, and does not replace release-package or physical-device acceptance.
+| Changed paths | Additional PR jobs |
+| --- | --- |
+| Root READMEs and Markdown under `docs/` except the packaged `docs/install.md` | None |
+| Plugin and skill trees, marketplace manifests, portable installer, root npm manifest, plugin tools and their Python integration tests | `plugin` |
+| Swift and Runner trees, tests under `Tests/`, RunnerSupport and device tools | `native` |
+| Brand tools and dependencies | `brand` |
+| Runner icon and asset catalogs | `native`, `brand` |
+| Shared brand assets including plugin artwork and the native preview favicon | `brand`, `plugin`, `native` |
+| CI, shared checks, release tooling, installation guide, unknown paths or an empty diff | All groups including `artifact-transfer` |
+
+Changes to the selector itself force all groups without running the modified selector for routing. A checkout or comparison error fails `quick`. Main pushes and manual CI always run all groups. Draft releases continue to run the full `python3 scripts/check.py` command. Locally, `--suite plugin` runs the Python plugin, skill, adapter and distribution tests with synthetic CLI responses. Full Python discovery in `native` also runs these tests. See [contribution rules](../CONTRIBUTING.md#development-and-validation).
+
+When selected, the artifact transfer check uploads deterministic, non-installable release-shaped fixtures from a hidden `.build/releases` directory and downloads them in a separate job using the same pinned artifact actions as the draft-release workflow. The download must preserve the exact five-file inventory, directory layout and SHA-256 values; GitHub artifact digest mismatches also fail. The verifier regenerates its expectations independently, outside the downloaded tree. The required `test` gate includes this `artifact-transfer` job. Local quick checks cover missing, extra, renamed, nested, corrupted and symlinked files, but only the cloud job exercises GitHub's upload/download service. This check never creates a tag, Release, npm publication or installable CLI package, and does not replace release-package or physical-device acceptance.
 
 For documentation-only changes:
 
@@ -38,7 +50,7 @@ The link checker checks local Markdown destinations, heading anchors and HTML re
 
 The quick suite runs checksum-pinned Actionlint on the main and Homebrew template workflows. Embedded shell/Python lint integrations are disabled explicitly; this is workflow syntax and expression validation. The native suite also builds NativeTextProbe without signing and compiles ContactFaultHost against the current debug Core/RunnerSupport/bridge objects, then runs its fake-transport `--self-test`. None of these checks connects to a device.
 
-CI's native job additionally installs the pinned [brand dependencies](../scripts/brand/README.md) and runs `.build/brand-venv/bin/python scripts/brand/check.py`. It copies only source inputs into a temporary directory and regenerates all outputs without seeding existing assets. Manifest outputs must be Git-tracked; missing or undeclared tracked/generated files fail. Rebuilt assets and the Runner icon must match their separate baselines byte for byte. Brand-tool, artwork and dependency changes should run this separate command locally too; `scripts/check.py` covers the checker’s regression tests but does not install or require Sharp/Pillow. Automated reports never establish manual visual acceptance.
+The macOS `brand` job installs the pinned [brand dependencies](../scripts/brand/README.md) and runs `.build/brand-venv/bin/python scripts/brand/check.py`. It copies only source inputs into a temporary directory and regenerates all outputs without seeding existing assets. Manifest outputs must be Git-tracked; missing or undeclared tracked/generated files fail. Rebuilt assets and the Runner icon must match their separate baselines byte for byte. Brand-tool, artwork and dependency changes should run this separate command locally too; `scripts/check.py` covers the checker’s regression tests but does not install or require Sharp/Pillow. Automated reports never establish manual visual acceptance.
 
 ## Prepare a physical test
 

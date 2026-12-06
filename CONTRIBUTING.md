@@ -17,9 +17,9 @@ python3 scripts/check.py
 
 Both installers write only under `.build/tools`; they do not replace global installations. SwiftLint checks accept either the checkout-local binary or a global binary with the exact pinned version. Actionlint checks require the checkout-local binary. Update the version and verified official archive checksum together in a dedicated tooling PR.
 
-`python3 scripts/check.py --suite quick` runs portable documentation, tooling, plugin and Node checks. `--suite native` runs SwiftLint, CLI builds, both Swift suites, Objective-C runtime tests, Python integration tests and the unsigned Runner build. The default runs both suites. CI keeps the required `test` gate dependent on successful quick, native and non-publishing artifact-transfer checks; a quick-only local run is not full device-free acceptance or a cloud artifact-transfer check.
+`python3 scripts/check.py --suite quick` runs portable documentation, tooling, plugin and Node checks. `--suite native` runs SwiftLint, CLI builds, both Swift suites, Objective-C runtime tests, Python integration tests and the unsigned Runner build. The default runs both suites, including plugin integration tests through full Python discovery. Use `--suite plugin` to run those integration tests alone. [PR routing](docs/testing.md#shared-engineering-checks) selects required jobs by path. Main and manual CI run all groups, and release builds keep the full local check entry point.
 
-For brand tools, dependencies or artwork changes, also run the isolated [brand reproducibility check](scripts/brand/README.md). CI's native job installs its pinned dependencies and runs this additional check on every run.
+For brand tools, dependencies or artwork changes, also run the isolated [brand reproducibility check](scripts/brand/README.md). The separate macOS `brand` job installs its pinned dependencies and runs this check.
 
 For device-facing changes, also validate the affected workflow with the exact CLI and explicitly installed Runner under test. Report actual commands, outcomes, skips and unverified cases. Do not infer device acceptance from a build, screenshot capture or a successful input receipt. Never replay uncertain input merely to make a test pass.
 
