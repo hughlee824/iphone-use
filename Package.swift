@@ -19,6 +19,7 @@ let package = Package(
         .executableTarget(name: "IPhoneUse", dependencies: [
             "IPhoneUseCore", .product(name: "ArgumentParser", package: "swift-argument-parser")
         ]),
+        .testTarget(name: "IPhoneUseTests", dependencies: ["IPhoneUse"]),
         .testTarget(name: "IPhoneUseCoreTests", dependencies: [
             "IPhoneUseCore", .product(name: "IPhoneUseRunnerSupport", package: "runner-support")
         ], exclude: ["Fixtures/README.md", "Fixtures/NativeText/README.md"], resources: [
