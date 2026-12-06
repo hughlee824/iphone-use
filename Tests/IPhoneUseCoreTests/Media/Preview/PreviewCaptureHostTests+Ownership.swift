@@ -21,7 +21,8 @@ extension PreviewCaptureHostTests {
         current["owner"] = stale["owner"] // Even the same owner cannot authorize the wrong generation.
         let result = try second.result(current)
         stale["recordingID"] = result["recordingID"]
-        for operation in ["record-start", "record-stop", "release-recording", "preview-warm", "release-warm"] {
+        for operation in ["record-start", "record-stop", "release-recording", "preview-warm", "release-warm",
+                          "viewer-status"] {
             stale["op"] = operation
             XCTAssertThrowsError(try second.result(stale)) {
                 XCTAssertEqual(($0 as? IPhoneUseError)?.code, "capture_generation_changed")
@@ -69,6 +70,8 @@ extension PreviewCaptureHostTests {
         request["port"] = preview["port"]
         let result = try host.result(request)
         XCTAssertEqual(result["ownsWarmPreview"] as? Bool, false)
+        request["op"] = "viewer-status"
+        XCTAssertThrowsError(try host.result(request))
         request["op"] = "release-warm"
         _ = try host.result(request)
         XCTAssertEqual(host.media.previewStatus["url"] as? String, preview["url"] as? String)
