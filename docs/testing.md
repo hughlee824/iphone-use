@@ -116,11 +116,13 @@ The obsolete XCTest attachment recording experiment is not a supported test path
 A public acceptance summary should identify the exact revision/package, environment, scenarios, outcomes and remaining limitations. Do not paste a chronological terminal diary. Convert reusable cases into sanitized fixtures and regression tests. Store build receipts, screenshots, complete AX trees and session logs in `.local/`; report selected facts without personal content, device IDs, signing data or machine paths. Release-specific evidence belongs with the corresponding release or pull request.
 
 
-## Standard native viewer acceptance
+## Native viewer acceptance
 
-Use a disposable screen on a connected iPhone. Check that a new interactive Standard session shows one window without activating the viewer, and that reuse keeps its identity. Fully cover it during an action and verify continued frame delivery, fresh screenshot and AX, then uncover it and check the latest picture. Close it manually, reuse the session and confirm it stays closed. Exercise `viewer show` and `viewer hide`, then verify disconnect releases the owned window and warm stream. Check window opt-out separately from prewarm opt-out. Confirm that borrowing an independently started preview leaves it running without opening another viewer.
+Use a disposable screen on a connected iPhone. Check that new interactive Standard and Runner sessions each show one window without activating the viewer, and that reuse keeps its identity. Fully cover it during an action and verify continued frame delivery, fresh screenshot and AX, then uncover it and check the latest picture. Close it manually, reuse the session and confirm it stays closed. Exercise `viewer show` and `viewer hide`, then verify disconnect releases the owned window and warm stream. Check window opt-out separately from prewarm opt-out. Confirm that borrowing an independently started preview leaves it running without opening another viewer.
 
 Also test the opposite order. Promote a warm stream to an independent preview on the same port, verify the old window exits without a stream restart, and confirm the independent page still works after disconnect. Cover the viewer during revocation and verify that revealing it cannot redisplay a retired frame. Cancel during startup and confirm no window appears. With a deliberately suspended test viewer, check that hide reports pending cleanup, show cannot duplicate the child, and disconnect reports the uncertainty while releasing the warm stream. Resume only the test child and confirm exit.
+
+In Runner mode, verify authorization progress still reaches the user with the native window shown, hidden and disabled. On an explicitly authorized setup, confirm verification closes its own window and stream while preserving borrowed media. Test startup cancellation and optional media failure without retrying Runner launch. Confirm a separate explicit `connect --progress --preview` remains independent after disconnect and stop only the test-owned preview.
 
 ## Stable preview reconnect acceptance
 

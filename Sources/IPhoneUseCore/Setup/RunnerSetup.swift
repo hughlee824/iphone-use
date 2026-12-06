@@ -32,7 +32,8 @@ public enum RunnerSetup {
 
     public static func setup(
         device: String, profile: String?, identity: String?, team: String?, bundleID: String?,
-        previewPort: Int? = nil, onProgress: (([String: Any]) -> Void)? = nil
+        previewPort: Int? = nil, showPreviewViewer: Bool = false, managedPreview: Bool = false,
+        onProgress: (([String: Any]) -> Void)? = nil
     ) throws -> [String: Any] {
         let progress = RunnerSetupProgress(onProgress: onProgress)
         progress.emit("checking", "Checking the packaged Runner, Xcode and device.")
@@ -75,9 +76,10 @@ public enum RunnerSetup {
         progress.emit("installing", "Installing the prepared Runner on the iPhone.")
         try deploy(device: udid, products: products)
         let verification = try RunnerSetupVerification().run(
-            device: udid, products: products, previewPort: previewPort, progress: progress)
+            device: udid, products: products, previewPort: previewPort, showPreviewViewer: showPreviewViewer,
+            managedPreview: managedPreview, progress: progress)
         try writeRecord(prepared, root: root)
-        progress.emit("completed", "Runner setup verified; the verification session and video source are closed.")
+        progress.emit("completed", "Runner setup verified. The verification session is closed.")
         return [
             "device": udid, "releaseVersion": package.manifest.releaseVersion, "runnerVersion": prepared.runnerVersion,
             "bundleId": bundleID, "team": signing.team,
@@ -118,7 +120,7 @@ public enum RunnerSetup {
 
     public static func connect(
         device: String, idleTimeout: IdleTimeout, modeSource: String = "explicit_runner", previewPort: Int? = nil,
-        onProgress: (([String: Any]) -> Void)? = nil
+        prewarmPreview: Bool = false, showPreviewViewer: Bool = false, onProgress: (([String: Any]) -> Void)? = nil
     ) throws -> [String: Any] {
         let package = try RunnerPackage.installed()
         let root = stateDirectory
@@ -132,7 +134,8 @@ public enum RunnerSetup {
         try validate(record, package: package, root: root)
         var response = try SessionClient.connect(
             device: udid, xctestrun: root.appendingPathComponent("prepared/\(record.directory)/Runner.xctestrun"),
-            idleTimeout: idleTimeout, modeSource: modeSource, previewPort: previewPort, onProgress: onProgress)
+            idleTimeout: idleTimeout, modeSource: modeSource, previewPort: previewPort,
+            prewarmPreview: prewarmPreview, showPreviewViewer: showPreviewViewer, onProgress: onProgress)
         response["runner"] = [
             "releaseVersion": package.manifest.releaseVersion, "runnerVersion": record.runnerVersion,
             "bundleId": record.bundleID

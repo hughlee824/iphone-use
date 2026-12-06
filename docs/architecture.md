@@ -24,7 +24,7 @@ flowchart LR
     Decode --> Preview[Latest JPEG / loopback HTTP]
     Preview --> Service[Persistent device-bound preview service]
     Service --> Browser[Read-only local browser]
-    Host -->|Standard session lifetime| Viewer[AppKit viewer subprocess]
+    Host -->|Control session lifetime| Viewer[AppKit viewer subprocess]
     Service -->|Read-only frames and gestures| Viewer
     Decode --> Recording[Recording pixel subscriber / MP4]
 ```
@@ -76,6 +76,8 @@ CLI and Runner require matching `displaySelectionVersion=1` support. Startup and
 An explicit `preview --device UDID` starts a per-device capture process and a read-only loopback viewer. It does not create or require a control session, HID, Runner, UI Automation authorization or an unlocked-screen preflight. Capture uses CoreDevice topology and decoded frame orientation, never XCTest observations. A private per-device process lock fences media ownership separately from the control lock. Existing session preview commands delegate to the same capture process. Viewer startup failure is reported separately from control startup.
 
 The viewer service persists device-scoped random capabilities under the private configuration directory; it accepts authenticated source registration over a private Unix socket and never persists source URLs or frames. Source leases and browser decode-generation checks isolate reconnections. The capture process owns its own cancellation and topology timer. Control disconnect or idle expiry releases a session’s own background preview and leaves independent previews running; explicit preview stop does not close control. Recordings reuse the capture process and are associated with the requesting client's owner ID; disconnect ends only that owner's recording. Capturing preview never renews the control idle deadline. After all media consumers stop, the capture process exits following ten idle minutes. HTTP remains read-only; geometric gesture receipts are optional asynchronous decoration and cannot delay/fail input.
+
+The session host binds its AppKit window to its own warm lease. Reuse preserves a closed window. Promoting the preview to independent capture revokes the old window even when the video stream stays the same. Runner can start a managed preview before authorization. Its control and observation path stays on XCTest. Setup verification releases only its own video and reports any unconfirmed cleanup.
 
 Standard observations can use native screenshots or fresh, full-resolution decoded frames from a ready preview. The viewer’s JPEG is never used for control. Input guards retain the observation’s image source, validate display identity, orientation and geometry, and compare fresh pixels. Preview-backed input also requires fresh lock and active-display checks before and after frame acquisition. See [screenshots and input](apple-native-backend.md#screenshots-and-input). Unknown input is never replayed. Independent capture still refuses to replace another application's native media stream.
 

@@ -166,8 +166,10 @@ final class PreviewCaptureHost {
         if let warmOwner, warmOwner.id == owner {
             _ = try media.stopPreview()
             self.warmOwner = nil
+            return ["prewarmCleanupAcknowledged": true, "warmPreviewReleased": true]
         }
-        return ["prewarmCleanupAcknowledged": true]
+        return ["prewarmCleanupAcknowledged": true, "warmPreviewReleased": false,
+                "remainingPreviewGeneration": media.preview?.generation as Any? ?? NSNull()]
     }
 
     func reapSessionOwners() {

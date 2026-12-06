@@ -11,9 +11,9 @@ final class PreviewViewerPolicyTests: XCTestCase {
     }
 
     private func policy(_ extra: [String: String] = [:], prewarm: Bool? = nil, viewer: Bool? = nil,
-                        tty: Bool = false, display: Bool = true) -> PreviewViewerPolicy {
-        PreviewViewerPolicy(prewarm: prewarm, viewer: viewer, environment: environment.merging(extra) { $1 },
-                            terminal: tty, localDisplay: display)
+                        tty: Bool = false, display: Bool = true, mode: ControlMode = .standard) -> PreviewViewerPolicy {
+        PreviewViewerPolicy(prewarm: prewarm, viewer: viewer, mode: mode,
+                            environment: environment.merging(extra) { $1 }, terminal: tty, localDisplay: display)
     }
 
     func testInteractiveDefaultsAndLegacyCompatibility() {
@@ -35,6 +35,28 @@ final class PreviewViewerPolicyTests: XCTestCase {
         let hidden = policy(["IPHONE_USE_CODEX_INTERACTIVE": "1", "IPHONE_USE_MANAGED_VIEWER": "0"], tty: true)
         XCTAssertTrue(hidden.prewarm)
         XCTAssertFalse(hidden.showViewer)
+    }
+
+    func testRunnerUsesManagedClientsAndPreservesLegacyBrowserOwnership() throws {
+        let legacy = ["IPHONE_USE_CODEX_INTERACTIVE": "1"]
+        let managed = ["IPHONE_USE_CODEX_INTERACTIVE": "1", "IPHONE_USE_MANAGED_VIEWER": "1"]
+        let hidden = ["IPHONE_USE_CODEX_INTERACTIVE": "1", "IPHONE_USE_MANAGED_VIEWER": "0"]
+        let disabled = ["IPHONE_USE_CODEX_INTERACTIVE": "0", "IPHONE_USE_MANAGED_VIEWER": "0"]
+        XCTAssertTrue(policy(tty: true, mode: .runner).showViewer)
+        XCTAssertFalse(policy(mode: .runner).prewarm)
+        XCTAssertTrue(policy(viewer: true, mode: .runner).showViewer)
+        for tty in [true, false] {
+            XCTAssertFalse(policy(legacy, tty: tty, mode: .runner).prewarm)
+            XCTAssertFalse(policy(legacy, tty: tty, mode: .runner).showViewer)
+            XCTAssertTrue(policy(managed, tty: tty, mode: .runner).showViewer)
+            XCTAssertTrue(policy(hidden, tty: tty, mode: .runner).prewarm)
+            XCTAssertFalse(policy(hidden, tty: tty, mode: .runner).showViewer)
+            XCTAssertFalse(policy(disabled, tty: tty, mode: .runner).prewarm)
+            XCTAssertFalse(policy(managed, prewarm: false, tty: tty, mode: .runner).showViewer)
+        }
+        _ = try PreviewConfiguration(environment: environment).setViewer("off")
+        XCTAssertFalse(policy(managed, mode: .runner).showViewer)
+        XCTAssertTrue(policy(managed, viewer: true, mode: .runner).showViewer)
     }
 
     func testBrowserClientsSuppressAutomaticStartupBeforeOptOutOrExplicitPreview() {

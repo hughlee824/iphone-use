@@ -20,10 +20,8 @@ extension AppleDeviceBackend {
         return status
     }
     func stopPreview() throws -> [String: Any] {
-        try tapWarmup?.release(reason: "stopped")
-        let preview = try independentMedia?.stopPreview() ?? ["state": "stopped"]
-        try tapWarmup?.viewer.confirmClosed(preview: preview)
-        return preview
+        if let tapWarmup { return try tapWarmup.stopPreview() }
+        return try independentMedia?.stopPreview() ?? ["state": "stopped"]
     }
     func previewTick() -> Bool { false }
 }

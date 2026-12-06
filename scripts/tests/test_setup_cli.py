@@ -73,15 +73,29 @@ class SetupCLITests(unittest.TestCase):
             self.assertEqual(replies[-1]["error"]["code"], "runner_package_missing")
 
     def test_interactive_defaults_enable_progress_and_allow_explicit_opt_out(self):
+        for key in ("CI", "SSH_TTY", "SSH_CLIENT", "SSH_CONNECTION",
+                    "IPHONE_USE_MANAGED_VIEWER", "IPHONE_USE_CODEX_INTERACTIVE"):
+            self.env.pop(key, None)
         replies = self.call("--port", "9876", terminal=True)
         self.assertEqual(replies[0]["event"], "setup_progress")
         self.assertEqual(replies[-1]["error"]["code"], "runner_package_missing")
         self.assertEqual(len(self.call("--no-progress", terminal=True)), 1)
         self.assertEqual(self.call("--no-preview", terminal=True)[0]["event"], "setup_progress")
 
+    def test_managed_verification_supports_piped_clients_and_viewer_opt_out(self):
+        self.env.update(IPHONE_USE_CODEX_INTERACTIVE="1", IPHONE_USE_MANAGED_VIEWER="1")
+        for flags in [("--viewer",), ("--no-viewer",), ()]:
+            replies = self.call("--progress", "--port", "9876", *flags)
+            self.assertEqual(replies[0]["phase"], "checking")
+            self.assertEqual(replies[-1]["error"]["code"], "runner_package_missing")
+        replies = self.call("--progress", "--no-preview", "--port", "9876")
+        self.assertIn("requires --preview", replies[0]["error"]["message"])
+
     def test_invalid_combinations_fail_before_setup_or_device_access(self):
         for flags, message in [
             (("--preview",), "requires --progress"),
+            (("--progress", "--viewer", "--preview"), "conflicts"),
+            (("--progress", "--viewer", "--no-preview"), "conflicts"),
             (("--preview", "--no-progress"), "requires --progress"),
             (("--port", "9876"), "requires --preview"),
             (("--progress", "--no-preview", "--port", "9876"), "requires --preview"),

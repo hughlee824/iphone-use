@@ -54,6 +54,7 @@ enum SessionExit {
                       let config = try? JSONDecoder().decode(HostConfiguration.self, from: configData),
                       config.session == session else { return nil }
                 var response = config.modeSelection.result
+                if config.managesRunnerPreview { response["viewerManaged"] = true }
                 response["id"] = requestID
                 response["session"] = session
                 response["ok"] = clean(facts, config: config)

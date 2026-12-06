@@ -87,7 +87,12 @@ final class RunnerAuthorization {
     private var failure: String?
     private var stopped = false
 
-    init(directory: URL) { file = directory.appendingPathComponent("connection-progress.json") }
+    private let viewerManaged: Bool
+
+    init(directory: URL, viewerManaged: Bool = false) {
+        self.viewerManaged = viewerManaged
+        file = directory.appendingPathComponent("connection-progress.json")
+    }
 
     func start(device: String) {
         let task = Process(), output = Pipe()
@@ -206,7 +211,7 @@ final class RunnerAuthorization {
                                 Waiting for Runner. If Enable UI Automation appears on the iPhone, complete\
                                  authentication there; waiting alone does not confirm a prompt.
                                 """)),
-            "previewURL": previewURL as Any? ?? NSNull(),
+            "viewerManaged": viewerManaged, "previewURL": previewURL as Any? ?? NSNull(),
             "previewError": previewError as Any? ?? NSNull()
         ]
     }

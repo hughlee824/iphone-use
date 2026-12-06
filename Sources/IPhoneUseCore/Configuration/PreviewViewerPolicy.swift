@@ -12,12 +12,12 @@ public struct PreviewViewerPolicy {
             && session[kCGSessionUserIDKey] as? UInt32 == getuid()
     }
 
-    public init(prewarm: Bool?, viewer: Bool?) {
-        self.init(prewarm: prewarm, viewer: viewer, environment: ProcessInfo.processInfo.environment,
+    public init(prewarm: Bool?, viewer: Bool?, mode: ControlMode = .standard) {
+        self.init(prewarm: prewarm, viewer: viewer, mode: mode, environment: ProcessInfo.processInfo.environment,
                   terminal: isatty(STDOUT_FILENO) == 1, localDisplay: Self.hasLocalDisplay)
     }
 
-    init(prewarm: Bool?, viewer: Bool?, environment: [String: String], terminal: Bool,
+    init(prewarm: Bool?, viewer: Bool?, mode: ControlMode = .standard, environment: [String: String], terminal: Bool,
          localDisplay: @autoclosure () -> Bool) {
         let managed = environment["IPHONE_USE_MANAGED_VIEWER"]
         let codex = environment["IPHONE_USE_CODEX_INTERACTIVE"]
@@ -25,7 +25,10 @@ public struct PreviewViewerPolicy {
             && environment["SSH_CLIENT"] == nil && environment["SSH_TTY"] == nil
         // Legacy Codex manages its own browser, even when launched from a terminal.
         let interactive = managed == "1" || (managed == nil && codex == nil && terminal && local)
-        self.prewarm = prewarm ?? (viewer == true || (codex.map { $0 == "1" } ?? interactive))
+        // The older Codex marker only requested Standard observation frames.
+        let supportsPrewarm = mode == .standard || managed != nil
+        let automatic = supportsPrewarm ? codex.map { $0 == "1" } ?? interactive : interactive
+        self.prewarm = prewarm ?? (viewer == true || automatic)
         guard self.prewarm, local, viewer ?? interactive, localDisplay() else {
             showViewer = false
             return

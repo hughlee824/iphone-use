@@ -11,13 +11,13 @@ final class TapPreviewWarmup {
     private var prepared: PreparedPreviewFrame?
     private var started: Double?
     private var ready: Double?
-    private var warmGeneration: String? // worker queue only
-    let viewer: SessionViewer
-    private var cleanupFailure: ActionFailure? // A replacement daemon cannot attest to the failed open.
+    let lease: SessionPreviewLease
+    var viewer: SessionViewer { lease.viewer }
 
     init(media: PreviewCaptureClient, prewarm: Bool = true, showViewer: Bool = false,
          launchViewer: @escaping ([String: Any]) -> ViewerProcess? = PreviewViewer.init) {
-        viewer = SessionViewer(prewarm: prewarm, automatic: showViewer, launch: launchViewer)
+        lease = SessionPreviewLease(media: media, prewarm: prewarm, showViewer: showViewer,
+                                    worker: worker, launchViewer: launchViewer)
         self.prewarm = prewarm
         self.media = media
         phase = prewarm ? "idle" : "passive"
@@ -80,31 +80,10 @@ final class TapPreviewWarmup {
         phase = "starting"
         started = ProcessInfo.processInfo.systemUptime
         lock.unlock()
-        worker.async {
-            do {
-                let status = try self.media.warmPreview { generation in
-                    guard self.lock.withLock({ self.phase == "starting" }) else {
-                        throw PreviewSampleClient.unavailable
-                    }
-                    self.warmGeneration = generation
-                }
-                if status["ownsWarmPreview"] as? Bool == false { self.warmGeneration = nil }
-                self.viewer.attach(status, capture: self.warmGeneration)
-                self.bind(status: status, expected: "starting")
-            } catch {
-                self.viewer.release()
-                if let failure = error as? ActionFailure, failure.possiblyExecuted,
-                    !RunnerPreviewRecovery.released(failure.result?["recordingCleanup"] as? [String: Any] ?? [:]) {
-                    self.cleanupFailure = failure
-                }
-                if let failure = error as? ActionFailure, PreviewCaptureClient.releasedRejection(failure) {
-                    self.warmGeneration = nil
-                }
-                if (error as? IPhoneUseError)?.code == "invalid_request" {
-                    // The capture host rejected the warm operation before acquiring anything.
-                    self.warmGeneration = nil
-                }
-                self.lock.withLock { if self.phase == "starting" { self.phase = "unavailable" } }
+        lease.start { result in
+            switch result {
+            case .success(let status): self.bind(status: status, expected: "starting")
+            case .failure: self.lock.withLock { if self.phase == "starting" { self.phase = "unavailable" } }
             }
         }
     }
@@ -129,28 +108,13 @@ final class TapPreviewWarmup {
         lock.withLock { if phase == expected { phase = "unavailable" } }
     }
 
-    func showViewer() throws {
-        try viewer.show { generation in
-            try media.call("viewer-status", fields: ["captureGeneration": generation])
-        }
+    func stopPreview() throws -> [String: Any] {
+        lock.withLock { phase = "stopped"; prepared = nil }
+        return try lease.stopPreview()
     }
 
     func release(reason: String) throws {
         lock.withLock { phase = reason; prepared = nil }
-        viewer.release()
-        try worker.sync {
-            guard let warmGeneration else { return }
-            do {
-                if let cleanupFailure { throw cleanupFailure }
-                let reply = try media.call("release-warm", fields: ["captureGeneration": warmGeneration], timeout: 60)
-                guard reply["prewarmCleanupAcknowledged"] as? Bool == true else {
-                    throw IPhoneUseError("preview_cleanup_failed", "Preview release was not confirmed")
-                }
-                self.warmGeneration = nil
-            } catch let failure as ActionFailure {
-                throw IPhoneUseError("preview_cleanup_failed", "Preview cleanup unconfirmed: \(failure)",
-                                     diagnostics: failure.result ?? [:])
-            }
-        }
+        try lease.release()
     }
 }

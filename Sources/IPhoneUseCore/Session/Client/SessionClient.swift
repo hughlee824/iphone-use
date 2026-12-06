@@ -48,7 +48,8 @@ public enum SessionClient {
 
     public static func connect(
         device: String, xctestrun: URL, idleTimeout: IdleTimeout, modeSource: String = "explicit_runner",
-        previewPort: Int? = nil, previewOptional: Bool = false, onProgress: (([String: Any]) -> Void)? = nil
+        previewPort: Int? = nil, previewOptional: Bool = false, prewarmPreview: Bool = false,
+        showPreviewViewer: Bool = false, managedPreview: Bool? = nil, onProgress: (([String: Any]) -> Void)? = nil
     ) throws -> [String: Any] {
         guard FileManager.default.isReadableFile(atPath: xctestrun.path),
             xctestrun.pathExtension == "xctestrun"
@@ -59,7 +60,9 @@ public enum SessionClient {
         }
         return try connect(
             device: device, runnerPath: xctestrun.path, backend: "xctest", idleTimeout: idleTimeout,
-            modeSource: modeSource, previewPort: previewPort, previewOptional: previewOptional, onProgress: onProgress)
+            modeSource: modeSource, previewPort: previewPort, previewOptional: previewOptional,
+            prewarmPreview: prewarmPreview, showPreviewViewer: showPreviewViewer,
+            managedPreview: managedPreview ?? (prewarmPreview && previewPort == nil), onProgress: onProgress)
     }
 
     public static func connectNative(
@@ -76,7 +79,7 @@ public enum SessionClient {
         device: String, runnerPath: String, backend: String, idleTimeout: IdleTimeout,
         endpointInventory: String? = nil,
         modeSource: String, previewPort: Int? = nil, previewOptional: Bool = false, prewarmPreview: Bool = false,
-        showPreviewViewer: Bool = false, onProgress: (([String: Any]) -> Void)? = nil
+        showPreviewViewer: Bool = false, managedPreview: Bool? = nil, onProgress: (([String: Any]) -> Void)? = nil
     ) throws -> [String: Any] {
         umask(0o077)
         let session = "s" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -88,7 +91,7 @@ public enum SessionClient {
             nativeEndpointInventory: endpointInventory,
             modeSource: modeSource, startupPreviewPort: previewPort, startupPreviewOptional: previewOptional,
             prewarmPreview: prewarmPreview, showPreviewViewer: showPreviewViewer,
-            startupHandoff: true, notifyWhenReady: backend == "apple-native")
+            managedPreview: managedPreview, startupHandoff: true, notifyWhenReady: backend == "apple-native")
         try JSONEncoder().encode(config).write(to: paths.config, options: .atomic)
         FileManager.default.createFile(atPath: paths.log.path, contents: nil)
         let log = try FileHandle(forWritingTo: paths.log)
@@ -102,7 +105,7 @@ public enum SessionClient {
         let handoff = try SessionStartupHandoff.launch(host, notifyWhenReady: notify)
         onProgress?([
             "event": "connection_progress", "session": session, "phase": "starting",
-            "requiresUserAction": false,
+            "requiresUserAction": false, "viewerManaged": config.managesRunnerPreview,
             "message":
                 """
             Keep the iPhone unlocked. If Enable UI Automation appears, complete authentication on the phone\
@@ -149,7 +152,9 @@ public enum SessionClient {
             }
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else { break }
-            if let response = try? call(session: session, operation: "status", timeout: min(4, remaining)),
+            let fields = config.managesRunnerPreview ? ["connecting": true] : [:]
+            if let response = try? call(session: session, operation: "status", fields: fields,
+                                        timeout: min(4, remaining)),
                 response["ok"] as? Bool == true {
                 try UpgradeRuntime.requireCurrent(response["hostRuntime"])
                 var response = response

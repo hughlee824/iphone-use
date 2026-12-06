@@ -14,13 +14,14 @@ final class XCTestBackend: SessionBackend {
     var deviceUDID: String?
     private let recordingCancellation = NativeCancellation()
     var recording: PreviewCaptureClient?
+    private(set) var sessionPreview: SessionPreviewLease?
     private var recordingPlatformSupported = false
     private let authorization: RunnerAuthorization
 
     init(config: HostConfiguration, paths: SessionPaths) {
         self.config = config
         self.paths = paths
-        authorization = RunnerAuthorization(directory: paths.directory)
+        authorization = RunnerAuthorization(directory: paths.directory, viewerManaged: config.managesRunnerPreview)
     }
 
     func start() throws -> [String: Any] {
@@ -57,6 +58,7 @@ final class XCTestBackend: SessionBackend {
         }
         self.runner = runner
         try startConfiguredPreview()
+        try recordingCancellation.check()
         authorization.start(device: udid)
         try recordingCancellation.check()
         let launched = try runner.start(bundle: bundle, token: token)
@@ -69,21 +71,6 @@ final class XCTestBackend: SessionBackend {
             ],
             to: paths.directory.appendingPathComponent("backend.json"))
         return try awaitRunner(runner, launched: launched)
-    }
-
-    func startConfiguredPreview(start: ((NativePreviewOptions) throws -> [String: Any])? = nil) throws {
-        do {
-            guard let port = config.startupPreviewPort else { return }
-            let options = NativePreviewOptions(
-                port: try PreviewConfiguration.validate(port: port), explicitPort: true)
-            let preview = try start?(options) ?? recording?.startPreview(options: options)
-            if let url = preview?["url"] as? String { authorization.setPreviewURL(url) }
-        } catch {
-            // Optional viewer failure never prevents control startup. Do not
-            // replay media startup or hide control cancellation.
-            try recordingCancellation.check()
-            authorization.setPreviewError(String(describing: error))
-        }
     }
 
     private func awaitRunner(_ runner: StandaloneRunner, launched: NativeAppProcess) throws -> [String: Any] {
@@ -203,21 +190,35 @@ final class XCTestBackend: SessionBackend {
     }
 
     func status() throws -> [String: Any] {
+        try status(connecting: false)
+    }
+
+    func status(connecting: Bool) throws -> [String: Any] {
         let response = try request("ping", timeout: 3)
         guard response["ok"] as? Bool == true else {
             throw IPhoneUseError("runner_unavailable", "Runner health check failed")
         }
+        return statusSnapshot(sequence: response["sequence"], connecting: connecting)
+    }
+
+    func statusSnapshot(sequence: Any?, connecting: Bool) -> [String: Any] {
         var result = metadata()
-        result["sequence"] = response["sequence"]
-        let media = recording?.status()
+        result["sequence"] = sequence
+        // Capture serializes status behind preview-warm. Only the initial handshake can skip
+        // that queue, and only while this new session has no recording to account for.
+        let pending = connecting && config.managesRunnerPreview && recording?.hasPendingRecording != true
+            ? sessionPreview?.viewer.pendingStatus : nil
+        let media = pending == nil ? recording?.status() : nil
         let recordingStatus = media?.recording ?? ["state": "idle"]
         result["recording"] = recordingStatus
-        result["preview"] = media?.preview ?? ["state": "stopped"]
+        result["preview"] = media?.preview ?? ["state": pending == nil ? "stopped" : "pending"]
         result["connection"] = authorization.snapshot()
+        result["viewer"] = pending ?? sessionPreview?.viewer.status
         result["recordingSupport"] = [
             "supported": recordingPlatformSupported, "method": "native_rtp", "source": "owned_native_rtp",
             "codec": "hevc",
-            "connectionPolicy": "on_explicit_record_or_preview_start", "hidServiceOpened": false,
+            "connectionPolicy": sessionPreview == nil ? "on_explicit_record_or_preview_start" : "session_preview",
+            "hidServiceOpened": false,
             "availability": !recordingPlatformSupported
                 ? "unsupported_platform"
                 : (recordingStatus["reconnectRequired"] as? Bool == true
@@ -231,6 +232,7 @@ final class XCTestBackend: SessionBackend {
     func stop() -> [String: Any] {
         let monitorExited = authorization.stop()
         recordingCancellation.cancel()
+        let warm = releaseSessionPreview()
         let recordingCleanup = recording?.close() ?? ["recordingCleanupAcknowledged": true]
         var acknowledged = false
         if identity != nil {
@@ -241,12 +243,52 @@ final class XCTestBackend: SessionBackend {
         identity = nil
         runnerPID = nil
         deviceLock = nil
-        return [
-            "shutdownAcknowledged": acknowledged && cleanup["runnerProcessExited"] as? Bool == true
+        var facts: [String: Any] = [
+            "shutdownAcknowledged": acknowledged && warm?["prewarmCleanupAcknowledged"] as? Bool != false
+                && warm?["viewerCleanupAcknowledged"] as? Bool != false
+                && cleanup["runnerProcessExited"] as? Bool == true
                 && recordingCleanup["recordingCleanupAcknowledged"] as? Bool == true,
             "runnerShutdownAcknowledged": acknowledged, "recordingCleanup": recordingCleanup,
             "authorizationMonitorExited": monitorExited,
             "runnerProcessExited": cleanup["runnerProcessExited"] ?? false, "runnerCleanup": cleanup
         ]
+        facts["warmPreview"] = warm
+        return facts
+    }
+}
+
+extension XCTestBackend {
+    func startConfiguredPreview(start: ((NativePreviewOptions) throws -> [String: Any])? = nil) throws {
+        if config.prewarmPreview == true, let recording {
+            try recordingCancellation.check()
+            guard sessionPreview == nil else { return }
+            let lease = SessionPreviewLease(media: recording, showViewer: config.showPreviewViewer == true)
+            sessionPreview = lease
+            let browser = !config.managesRunnerPreview
+            lease.start(port: config.startupPreviewPort, waitForURL: browser,
+                        cancellation: recordingCancellation) { [authorization] result in
+                switch result {
+                case .success(let status):
+                    if browser, let url = status["url"] as? String { authorization.setPreviewURL(url) }
+                case .failure(let error):
+                    // A port mismatch can include another owner's private URL in its description.
+                    let reason = (error as? IPhoneUseError)?.code ?? "preview_unavailable"
+                    authorization.setPreviewError("Preview unavailable (\(reason))")
+                }
+            }
+            return
+        }
+        do {
+            guard let port = config.startupPreviewPort else { return }
+            let options = NativePreviewOptions(
+                port: try PreviewConfiguration.validate(port: port), explicitPort: true)
+            let preview = try start?(options) ?? recording?.startPreview(options: options)
+            if let url = preview?["url"] as? String { authorization.setPreviewURL(url) }
+        } catch {
+            // Optional viewer failure never prevents control startup. Do not
+            // replay media startup or hide control cancellation.
+            try recordingCancellation.check()
+            authorization.setPreviewError(String(describing: error))
+        }
     }
 }

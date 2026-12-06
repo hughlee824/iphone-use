@@ -21,6 +21,7 @@ final class HostRequest {
         // Session identity comes from the immutable host configuration, never current user defaults.
         reply = { [config] response, completion in
             var response = response
+            if config.managesRunnerPreview { response["viewerManaged"] = true }
             response.merge(config.modeSelection.result) { _, selected in selected }
             originalReply(response, completion)
         }

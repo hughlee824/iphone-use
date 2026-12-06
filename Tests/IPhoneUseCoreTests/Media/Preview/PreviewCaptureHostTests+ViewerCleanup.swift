@@ -9,7 +9,6 @@ extension PreviewCaptureHostTests {
 
     func testStuckWindowNeverMasksWarmReleaseOrSuccessfulStop() throws {
         let generation = UUID().uuidString
-        let release = expectation(description: "Owned warm stream released")
         let stop = expectation(description: "Explicit preview stop reached capture")
         let client = try fixtureClient { request in
             var result: [String: Any] = [:]
@@ -18,11 +17,8 @@ extension PreviewCaptureHostTests {
             case "preview-warm":
                 result = ["ownsWarmPreview": true, "generation": "\(UUID()):1", "viewerLease": UUID().uuidString]
             case "status": break
-            case "release-warm":
-                XCTAssertEqual(request["captureGeneration"] as? String, generation)
-                result = ["prewarmCleanupAcknowledged": true]
-                release.fulfill()
             case "preview-stop":
+                XCTAssertEqual(request["captureGeneration"] as? String, generation)
                 result = ["state": "stopped"]
                 stop.fulfill()
             default: XCTFail("Unexpected capture operation")
@@ -48,7 +44,7 @@ extension PreviewCaptureHostTests {
             XCTAssertEqual(failure?.result?["viewerCleanupAcknowledged"] as? Bool, false)
             XCTAssertEqual((failure?.result?["preview"] as? [String: String])?["state"], "stopped")
         }
-        wait(for: [release, stop], timeout: 3, enforceOrder: true)
+        wait(for: [stop], timeout: 3)
         let receipt = backend.stop()
         XCTAssertEqual(receipt["viewerCleanupAcknowledged"] as? Bool, false)
         XCTAssertEqual(receipt["shutdownAcknowledged"] as? Bool, false)
