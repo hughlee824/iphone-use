@@ -258,6 +258,33 @@ if [ "$1" = viewer ]; then touch "$HOME/unexpected-viewer"; fi
                         self.assertIn(prefix, source.read_text())
                 self.assertFalse((self.root / "unexpected-viewer").exists())
 
+    def test_managed_runner_requires_setup_and_connect_viewer_support(self):
+        original = (self.bin / "iphone-use").read_text().split("\n", 1)[1]
+        for setup, connect, supported in [
+            ("--viewer", "--viewer --no-viewer", False),
+            ("--viewer --no-viewer", "--viewer", False),
+            ("--viewer --no-viewer", "--viewer --no-viewer", True),
+        ]:
+            with self.subTest(setup=setup, connect=connect):
+                self.write_command("iphone-use", f"""
+case "$1" in
+  setup|connect)
+    [ "$#" -eq 2 ] && [ "$2" = --help ] || exit 98
+    if [ "$1" = setup ]; then echo '--progress --preview {setup}'; else echo '{connect}'; fi
+    exit 0;;
+esac
+""" + original)
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("Managed modes: standard and runner" in result.stdout, supported)
+                prefix = "IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1"
+                self.assertEqual(prefix in result.stdout, supported)
+                if supported:
+                    self.assertNotIn("Codex standard only", result.stdout)
+                    for adapter in ("claude-code", "deepseek-harness", "generic-agent", "codex-calls"):
+                        source = ROOT / "skills/iphone-use/references" / (adapter + ".md")
+                        self.assertIn(prefix, source.read_text())
+
     def test_missing_cli_and_unsupported_versions_fail_with_next_step(self):
         (self.bin / "iphone-use").unlink()
         result = self.run_check()

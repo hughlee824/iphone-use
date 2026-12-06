@@ -140,7 +140,7 @@ def command(name, args, cli):
     return argv
 
 
-# Standard preview links are durable local capabilities. Filter the delivery copy only,
+# Managed preview links are durable local capabilities. Filter the delivery copy only,
 # including nested cleanup receipts, partial JSON, and Foundation's escaped slashes.
 PREVIEW_LINK = re.compile(
     r"http:(?:\\?/){2}127\.0\.0\.1:\d+\\?/v\\?/"
@@ -200,13 +200,27 @@ def deferred_ax(session, observed, details, stdout):
     return cached_bytes(session, observed, f"ax-output-{token}.txt", size).decode("utf-8")
 
 
+def legacy_runner_preview(args, reply):
+    # A reused Runner can have no managed window and still report an independent
+    # stream. The presence of the marker, even false, identifies the newer CLI.
+    # Explicit browser requests use the CLI directly, outside this adapter.
+    if not args.get("prewarm", True) or not args.get("viewer", True) or "viewerManaged" in reply:
+        return False
+    result = reply.get("result", {})
+    if not isinstance(result, dict):
+        return False
+    connection = result.get("connection", {})
+    return isinstance(connection, dict) and "viewerManaged" not in connection
+
+
 def result_for(name, args, code, stdout, stderr):
     try:
         reply = json.loads(stdout)
     except ValueError:
         reply = None
-    runner = isinstance(reply, dict) and reply.get("mode") == "runner"
-    blocks = [content(stdout, runner=runner)] if stdout else []
+    browser = (name == "connect" and code == 0 and isinstance(reply, dict) and reply.get("ok") is True
+               and reply.get("mode") == "runner" and legacy_runner_preview(args, reply))
+    blocks = [content(stdout, runner=browser)] if stdout else []
     if stderr:
         blocks.append(content(stderr))
     observed = None
@@ -279,12 +293,12 @@ def invoke(name, args, cli, progress, token, launch):
             if isinstance(event, dict) and event.get("event") == "connection_progress":
                 count += 1
                 message = json.dumps(event, ensure_ascii=False)
-                # Runner authorization still uses its early browser preview.
+                # Legacy progress may omit the mode before Runner authentication.
                 runner = event.get("mode") == "runner" or (
                     "mode" not in event and "authorization" in event and
                     (str(event.get("reason")).startswith("runner_") or
                      event.get("reason") == "ui_automation_authorization_required"))
-                if not runner:
+                if not runner or not legacy_runner_preview(args, event):
                     message = PREVIEW_LINK.sub("[local preview]", message)
                 progress(token, count, message)
             else:
