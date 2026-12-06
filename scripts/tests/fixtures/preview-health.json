@@ -1,0 +1,16 @@
+[
+  {"state":{"mediaHealthy":true,"frameAgeSeconds":2.0},"displayedAge":4.0,"kind":"live","label":"Live preview"},
+  {"state":{"mediaHealthy":true,"frameAgeSeconds":2.001},"displayedAge":0,"kind":"waiting","label":"Connected · Waiting for a new frame"},
+  {"state":{"mediaHealthy":true,"frameAgeSeconds":9.9},"displayedAge":9,"kind":"waiting","label":"Connected · Waiting for a new frame"},
+  {"state":{"mediaHealthy":true,"frameAgeSeconds":0.1},"displayedAge":4.001,"kind":"waiting","label":"Recovering preview…"},
+  {"state":{"mediaHealthy":true,"frameAgeSeconds":0.1},"kind":"waiting","label":"Recovering preview…"},
+  {"state":{"mediaHealthy":true,"frameAgeSeconds":null},"kind":"waiting","label":"Waiting for first frame"},
+  {"state":{"mediaHealthy":false},"kind":"error","label":"Connection unavailable"},
+  {"state":{"state":"transitioning","mediaHealthy":false},"kind":"waiting","label":"Switching screens…"},
+  {"state":{"connection":{"phase":"failed","authorization":"unverified"}},"kind":"error","label":"Connection unavailable"},
+  {"state":{"connection":{"phase":"starting","authorization":"enabled"}},"kind":"waiting","label":"Authorized · Connecting"},
+  {"state":{"connection":{"phase":"starting"}},"kind":"waiting","label":"Waiting for your iPhone"},
+  {"state":{"connection":{"authorization":"unverified"}},"kind":"waiting","label":"Check authentication on your iPhone"},
+  {"state":{"connection":{"phase":"starting","authorization":"required","reason":"ui_automation_authorization_required","requiresUserAction":true,"monitorAvailable":true,"evidence":"device_log_exact_runner_pid"}},"kind":"waiting","label":"Authorize on your iPhone"},
+  {"state":{"connection":{"phase":"ready","authorization":"required","reason":"other"},"frameAgeSeconds":0.01,"mediaHealthy":true},"displayedAge":0,"kind":"live","label":"Live preview"}
+]
