@@ -400,6 +400,67 @@ class CodexActionTests(unittest.TestCase):
         self.assertFalse(result["isError"])
         self.assertEqual(result["content"][0]["text"], ax + "[local preview]\n[local preview]")
 
+    def test_managed_runner_filters_links_but_delivers_auth_and_preserves_hidden_prewarm(self):
+        (self.root / "continue").touch()
+        link = "http://127.0.0.1:8765/v/" + RECORDING + "/"
+        event = {"viewerManaged": True, "previewURL": link, "authorization": "required",
+                 "reason": "ui_automation_authorization_required", "evidence": "device_log_exact_runner_pid"}
+        (self.root / "progress").write_text(json.dumps(event))
+        reply = {"ok": True, "mode": "runner", "session": SESSION, "viewerManaged": True, "reused": True,
+                 "result": {"preview": {"url": link}, "connection": event}}
+        self.set_reply(reply)
+        args = {"cli_path": str(self.cli), "device": "fixture", "viewer": False}
+        self.send("tools/call", {"name": "connect", "arguments": args, "_meta": {"progressToken": 1}})
+        progress = json.loads(self.read()["params"]["message"])
+        self.assertTrue(progress["requiresUserAction"])
+        self.assertEqual(progress["evidence"], event["evidence"])
+        self.assertEqual(progress["reason"], event["reason"])
+        self.assertEqual(progress["previewURL"], "[local preview]")
+        self.assertNotIn(link, self.read()["result"]["content"][0]["text"])
+        self.assertEqual((self.root / "prewarm").read_text(), "1")
+        self.assertEqual((self.root / "viewer").read_text(), "0")
+        self.set_reply({**reply, "result": {"cleanup": {"preview": {"url": link}, "shutdownAcknowledged": True}}})
+        receipt = json.loads(self.call("disconnect")["content"][0]["text"])
+        self.assertTrue(receipt["result"]["cleanup"]["shutdownAcknowledged"])
+        self.assertNotIn(link, json.dumps(receipt))
+
+    def test_runner_opt_out_hides_borrowed_preview_without_losing_authorization(self):
+        (self.root / "continue").touch()
+        link = "http://127.0.0.1:8765/v/" + RECORDING + "/"
+        event = {"previewURL": link, "authorization": "required", "reason": "ui_automation_authorization_required"}
+        (self.root / "progress").write_text(json.dumps(event))
+        self.set_reply({"ok": True, "mode": "runner", "reused": True, "session": SESSION,
+                        "result": {"preview": {"url": link}}})
+        for option in ("prewarm", "viewer"):
+            args = {"cli_path": str(self.cli), "device": "fixture", option: False}
+            self.send("tools/call", {"name": "connect", "arguments": args, "_meta": {"progressToken": 1}})
+            progress = json.loads(self.read()["params"]["message"])
+            self.assertTrue(progress["requiresUserAction"])
+            self.assertNotIn(link, json.dumps(progress))
+            self.assertNotIn(link, self.read()["result"]["content"][0]["text"])
+        self.assertNotIn(link, self.call("disconnect")["content"][0]["text"])
+
+    def test_default_runner_reuse_keeps_independent_links_private_without_a_managed_window(self):
+        (self.root / "continue").touch()
+        link = "http://127.0.0.1:8765/v/" + RECORDING + "/"
+        event = {"viewerManaged": False, "previewURL": link, "authorization": "required",
+                 "reason": "ui_automation_authorization_required"}
+        (self.root / "progress").write_text(json.dumps(event))
+        reply = {"ok": True, "mode": "runner", "session": SESSION, "reused": True,
+                 "result": {"preview": {"url": link, "state": "streaming"}, "connection": event}}
+        self.set_reply(reply)
+        self.send("tools/call", {"name": "connect", "arguments": {"cli_path": str(self.cli), "device": "fixture"},
+                                 "_meta": {"progressToken": 1}})
+        progress = json.loads(self.read()["params"]["message"])
+        self.assertTrue(progress["requiresUserAction"])
+        self.assertEqual(progress["reason"], event["reason"])
+        self.assertEqual(progress["previewURL"], "[local preview]")
+        delivered = json.loads(self.read()["result"]["content"][0]["text"])
+        self.assertTrue(delivered["reused"])
+        self.assertFalse(delivered["result"]["connection"]["viewerManaged"])
+        self.assertEqual(delivered["result"]["preview"]["state"], "streaming")
+        self.assertNotIn(RECORDING, str(delivered))
+
     def test_runner_authorization_can_still_deliver_early_preview(self):
         (self.root / "continue").touch()
         link = "http://127.0.0.1:8765/v/" + RECORDING + "/"

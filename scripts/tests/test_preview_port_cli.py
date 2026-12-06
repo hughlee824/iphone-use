@@ -129,11 +129,20 @@ class PreviewPortCLITests(unittest.TestCase):
         self.assertFalse((self.config / "config.json").exists())
         self.assertFalse((self.config / "preview.json").exists())
 
+    def test_runner_viewer_options_reach_source_validation_without_touching_device(self):
+        for options in [("--viewer",), ("--no-viewer",), ("--prewarm-preview", "--no-viewer"),
+                        ("--progress", "--preview", "--no-viewer")]:
+            code, result = self.cli("connect", "--device", "fixture", "--mode", "runner",
+                                    "--xctestrun", "/missing/Runner.xctestrun", *options)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(result["error"]["code"], "runner_not_built")
+        self.assertFalse(list(self.root.glob("s*")))
+
     def test_early_preview_flags_are_validated_before_device_access(self):
         cases = [
             (["--mode", "standard", "--viewer", "--no-prewarm-preview"], "conflicts"),
-            (["--mode", "runner", "--viewer"], "Standard mode"),
-            (["--mode", "runner", "--no-viewer"], "Standard mode"),
+            (["--mode", "runner", "--viewer", "--no-prewarm-preview"], "conflicts"),
+            (["--mode", "runner", "--progress", "--viewer", "--preview"], "conflicts"),
             (["--mode", "runner", "--preview"], "requires --progress"),
             (["--mode", "standard", "--progress", "--preview"], "Runner mode"),
             (["--mode", "runner", "--port", "9876"], "requires --preview"),

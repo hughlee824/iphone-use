@@ -2,7 +2,12 @@ import Foundation
 
 extension HostRequestExecution {
     func status() throws {
-        var status = try backend.status()
+        var status: [String: Any]
+        if request["connecting"] as? Bool == true, let runner = backend as? XCTestBackend {
+            status = try runner.status(connecting: true)
+        } else {
+            status = try backend.status()
+        }
         status.merge(config.modeSelection.result) { _, selected in selected }
         status["diagnostics"] = [
             "available": host.diagnostics != nil,
@@ -23,8 +28,9 @@ extension HostRequestExecution {
     }
 
     func viewer() throws {
-        guard let warmup = (backend as? AppleDeviceBackend)?.tapWarmup else {
-            throw IPhoneUseError("viewer_unavailable", "A Standard session with a warm preview is required")
+        guard let warmup = (backend as? AppleDeviceBackend)?.tapWarmup?.lease
+            ?? (backend as? XCTestBackend)?.sessionPreview else {
+            throw IPhoneUseError("viewer_unavailable", "A session with a warm preview is required")
         }
         if operation == "viewer-show" {
             try warmup.showViewer()

@@ -111,14 +111,17 @@ final class PreviewCaptureClient {
             "port": Int(options.port), "portExplicit": options.explicitPort, "captureGeneration": generation
         ], timeout: 60)
     }
-    func warmPreview(beforeRequest: (String) throws -> Void) throws -> [String: Any] {
-        let options = try PreviewConfiguration().startFields(port: nil)
+    func warmPreview(port: Int? = nil, beforeRequest: (String) throws -> Void) throws -> [String: Any] {
+        let options = try PreviewConfiguration().startFields(port: port)
         let generation = try ownedGeneration()
         let fields = try CaptureSessionProcess.fields(generation: generation)
         try beforeRequest(generation)
         return try call("preview-warm", fields: options.merging(fields) { _, new in new }, timeout: 60)
     }
-    func stopPreview() throws -> [String: Any] { try call("preview-stop", timeout: 60) }
+    func stopPreview(capture: String? = nil) throws -> [String: Any] {
+        let fields = capture.map { ["captureGeneration": $0] } ?? [:]
+        return try call("preview-stop", fields: fields, timeout: 60)
+    }
     func showPreviewGesture(_ gesture: NativePreviewGesture) {
         // Optional visual receipt. A viewer failure can never delay/fail input.
         events.async { _ = try? self.call("gesture", fields: gesture.facts, timeout: 0.5) }

@@ -86,11 +86,11 @@ struct Connect: ParsableCommand {
     ) var preview = false
     @Flag(
         inversion: .prefixedNo,
-        help: "Prewarm Standard preview for observations and actions (default in Codex and local terminals).")
+        help: "Prewarm session preview in Standard and Runner modes. Disable with --no-prewarm-preview.")
     var prewarmPreview: Bool?
     @Flag(
         inversion: .prefixedNo,
-        help: "Show the Standard preview window on a local desktop. --no-viewer leaves prewarming unchanged.")
+        help: "Show the session window on a local desktop. --no-viewer leaves prewarming unchanged.")
     var viewer: Bool?
     @Option(help: "Port for --preview; otherwise use the saved preview port (default 8765).") var port: Int?
 
@@ -103,8 +103,8 @@ struct Connect: ParsableCommand {
             guard !preview || (progress && selection.mode == .runner) else {
                 throw ValidationError("connect --preview requires --progress and Runner mode")
             }
-            guard viewer == nil || selection.mode == .standard else {
-                throw ValidationError("connect --viewer and --no-viewer require Standard mode")
+            guard !preview || viewer != true else {
+                throw ValidationError("connect --viewer conflicts with independent --preview")
             }
             guard viewer != true || prewarmPreview != false else {
                 throw ValidationError("connect --viewer conflicts with --no-prewarm-preview")
@@ -121,8 +121,9 @@ struct Connect: ParsableCommand {
                     xctestrun: xctestrun, endpointInventory: nativeEndpointInventory, previewPort: port) {
                 return existing
             }
+            let policy = PreviewViewerPolicy(
+                prewarm: preview ? false : prewarmPreview, viewer: viewer, mode: selection.mode)
             if selection.mode == .standard {
-                let policy = PreviewViewerPolicy(prewarm: prewarmPreview, viewer: viewer)
                 return try SessionClient.connectNative(
                     device: device, idleTimeout: timeout, endpointInventory: nativeEndpointInventory,
                     modeSource: selection.source, prewarmPreview: policy.prewarm,
@@ -133,11 +134,11 @@ struct Connect: ParsableCommand {
                     device: device,
                     xctestrun: URL(fileURLWithPath: xctestrun).standardizedFileURL,
                     idleTimeout: timeout, modeSource: selection.source, previewPort: previewPort,
-                    onProgress: report)
+                    prewarmPreview: policy.prewarm, showPreviewViewer: policy.showViewer, onProgress: report)
             }
             return try RunnerSetup.connect(
                 device: device, idleTimeout: timeout, modeSource: selection.source, previewPort: previewPort,
-                onProgress: report)
+                prewarmPreview: policy.prewarm, showPreviewViewer: policy.showViewer, onProgress: report)
         }
     }
 }
@@ -211,20 +212,29 @@ struct Setup: ParsableCommand {
     var progress: Bool?
     @Flag(
         inversion: .prefixedNo,
-        help: "Preview before authorization; defaults on in a terminal. Requires progress; never opens a browser.")
+        help: "Report a browser preview URL during verification. Requires progress. --no-preview disables video.")
     var preview: Bool?
+    @Flag(inversion: .prefixedNo, help: "Show the native window during verification. Default on in local terminals.")
+    var viewer: Bool?
     @Option(help: "Port for setup preview; otherwise use the configured port (default 8765).") var port: Int?
 
     mutating func run() throws {
         try output {
             let interactive = isatty(STDOUT_FILENO) == 1
             let showProgress = progress ?? interactive
-            let showPreview = preview ?? (interactive && showProgress)
-            guard !showPreview || showProgress else {
+            guard viewer != true || preview == nil else {
+                throw ValidationError("setup --viewer conflicts with --preview and --no-preview")
+            }
+            guard preview != true || showProgress else {
                 throw ValidationError("setup --preview requires --progress")
             }
-            guard port == nil || showPreview else { throw ValidationError("setup --port requires --preview") }
-            let previewPort = showPreview ? try PreviewConfiguration().startFields(port: port)["port"] as? Int : nil
+            let automatic = preview == nil && (progress != false || viewer == true)
+            let policy = PreviewViewerPolicy(prewarm: automatic ? nil : false, viewer: viewer, mode: .runner)
+            guard port == nil || preview == true || policy.prewarm else {
+                throw ValidationError("setup --port requires --preview or managed video")
+            }
+            let previewPort = preview == true || port != nil
+                ? try PreviewConfiguration().startFields(port: port)["port"] as? Int : nil
             // Setup verifies deployment through a real control session, even with --no-preview.
             let admission = try UpgradeRuntime.admission()
             defer { withExtendedLifetime(admission) {} }
@@ -232,7 +242,8 @@ struct Setup: ParsableCommand {
                 "ok": true,
                 "result": try RunnerSetup.setup(
                     device: device, profile: profile, identity: identity, team: team, bundleID: bundleID,
-                    previewPort: previewPort, onProgress: progressReporter(enabled: showProgress))
+                    previewPort: previewPort, showPreviewViewer: policy.showViewer, managedPreview: policy.prewarm,
+                    onProgress: progressReporter(enabled: showProgress))
             ]
         }
     }

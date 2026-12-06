@@ -12,7 +12,7 @@ The agent must have all of these capabilities in the environment connected to th
 
 Use the skill's installed directory as the resource base, independent of the current working directory. If multiple `iphone-use` entries are advertised, choose one source explicitly and report the duplicate; do not mix their adapters or versions in the same session. Installation checks cannot see organization-injected or remote skills, so inspect the current client's advertised catalog as well.
 
-Prefix every `connect` command, including reconnects, with `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. This suppresses automatic startup in both a terminal and a pipe, even when the user declines preview. Older CLIs ignore unknown environment variables. Start browser preview only after connection and only if allowed. Keep explicit Runner authorization preview separate.
+When preflight reports **Managed modes: standard and runner**, prefix each shell `connect` and authorized `setup` with `IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1` in both terminals and pipes. Use `1` and `0` respectively for a hidden window or a specific browser. For no preview, or for `connect` on older CLIs, use `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. Preserve this choice on reconnect. Older CLIs ignore unsupported environment variables.
 
 ## Execute, read the image, then decide
 
@@ -26,6 +26,6 @@ Follow the client's normal permission flow. Keep the working executable, host, e
 
 ## Preview and cleanup
 
-For a local Mac client, follow the shared [preview lifecycle](live-preview.md), including the user's opt-out and task record. Apply its [browser selection rules](live-preview.md#choose-the-preview-browser) before starting preview. A browser is optional for the agent; image reading is not.
+In managed modes proceed directly to observe after connection. Relay Runner authorization prompts promptly even when there is no window. Use the [browser workflow](live-preview.md) only for a requested browser or an older CLI without both managed modes. Honor preview opt-out and preserve borrowed sessions.
 
 Disconnect only this task's session and verify the cleanup response. Do not stop a session owned by another agent. If the device is busy, report it rather than taking over. Keep acceptance PNGs and receipts private and copy relevant evidence before subsequent actions rotate the observation cache.

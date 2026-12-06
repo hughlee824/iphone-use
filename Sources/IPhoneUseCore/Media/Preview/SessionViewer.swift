@@ -24,6 +24,11 @@ final class SessionViewer {
         self.launch = launch
     }
 
+    // A hidden window can still have an outstanding capture request.
+    var pendingStatus: [String: String]? {
+        lock.withLock { pending ? ["state": wanted ? "pending" : "closed"] : nil }
+    }
+
     // Process state only. The viewer may be covered or still waiting for its first frame.
     var status: [String: String] {
         lock.withLock {

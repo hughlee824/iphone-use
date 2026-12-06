@@ -110,7 +110,7 @@ struct PreviewCaptureHostCommand: ParsableCommand {
 
 struct Viewer: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Show or hide the Standard session window without changing capture or recording.")
+        abstract: "Show or hide the session window without changing capture or recording.")
     enum Action: String, ExpressibleByArgument { case show, hide }
     @OptionGroup var options: SessionOptions
     @Argument var action: Action

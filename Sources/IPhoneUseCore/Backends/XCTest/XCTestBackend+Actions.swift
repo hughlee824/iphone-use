@@ -192,7 +192,17 @@ extension XCTestBackend {
         guard let recording else { throw IPhoneUseError("backend_unavailable", "Runner is not connected") }
         return try recording.startPreview(options: options)
     }
-    func stopPreview() throws -> [String: Any] { try recording?.stopPreview() ?? ["state": "stopped"] }
+    func stopPreview() throws -> [String: Any] {
+        if let sessionPreview { return try sessionPreview.stopPreview() }
+        return try recording?.stopPreview() ?? ["state": "stopped"]
+    }
+
+    func releaseSessionPreview() -> [String: Any]? {
+        guard let sessionPreview else { return nil }
+        let state = (try? sessionPreview.release()) ?? "unconfirmed"
+        return ["state": state, "prewarmCleanupAcknowledged": state != "unconfirmed",
+                "viewerCleanupAcknowledged": !sessionPreview.viewer.cleanupPending]
+    }
     func previewTick() -> Bool { false }
     func showPreviewGesture(_ gesture: NativePreviewGesture) { recording?.showPreviewGesture(gesture) }
     var previewGestureRotation: String? { nil }

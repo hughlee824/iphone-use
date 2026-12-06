@@ -81,7 +81,12 @@ if printf '%s\n' "$connect_help" | grep -q -- '--prewarm-preview'; then
 fi
 if printf '%s\n' "$connect_help" | grep -q -- '--viewer' &&
    printf '%s\n' "$connect_help" | grep -q -- '--no-viewer'; then
-  echo 'Native viewer: available. In Codex standard mode the CLI manages the window. Proceed directly to observe. Other shell clients must prefix connect with IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0 even on opt-out.'
+  if printf '%s\n' "$setup_help" | grep -q -- '--viewer' &&
+     printf '%s\n' "$setup_help" | grep -q -- '--no-viewer'; then
+    echo 'Native viewer: available. Managed modes: standard and runner. CLI handles the window. For shell connect and setup use IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1. For no window use 1 and 0. For no preview use 0 and 0.'
+  else
+    echo 'Native viewer: available. Managed mode: Codex standard only. Other shell clients must prefix connect with IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0 even on opt-out.'
+  fi
 fi
 if printf '%s\n' "$connect_help" | grep -q -- '--progress'; then
   echo 'Connection progress: available. Use --progress; relay human-action events and resume the same execution.'
@@ -92,7 +97,7 @@ fi
 if preview_help=$("$cli" preview --help 2>/dev/null) &&
    printf '%s\n' "$preview_help" | grep -q -- '--no-open' &&
    printf '%s\n' "$preview_help" | grep -q -- '--stop'; then
-  echo 'Live preview: available. Browser instructions apply to Runner, other clients and explicit browser requests only.'
+  echo 'Live preview: available. Browser instructions apply to legacy browser flows and explicit browser requests only.'
   if printf '%s\n' "$preview_help" | grep -q -- '--device'; then
     echo 'Independent preview: available. preview --device UDID needs no control session or Runner. Control disconnect does not stop it; use explicit preview --device UDID --stop for an owned preview unless continued viewing was requested.'
   fi

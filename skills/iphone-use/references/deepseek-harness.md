@@ -2,7 +2,7 @@
 
 The `dsh-iphone-use` bundle registers the shared `iphone-use` skill. Use Harness's **bash**, **job_output**, **read**, and **read_image** tools; use the actual exposed schemas if the composition differs. The shell executor must run on the Mac connected to the iPhone, and the filesystem/image reader must access that same Mac's CLI output. A remote or container-only executor is not a local device connection.
 
-Prefix every `connect` command, including reconnects, with `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. This suppresses automatic startup in both a terminal and a pipe, even when the user declines preview. Older CLIs ignore unknown environment variables. Start browser preview only after connection and only if allowed. Keep explicit Runner authorization preview separate.
+When preflight reports **Managed modes: standard and runner**, prefix each shell `connect` and authorized `setup` with `IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1` in both terminals and pipes. Use `1` and `0` respectively for a hidden window or a specific browser. For no preview, or for `connect` on older CLIs, use `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. Preserve this choice on reconnect. Older CLIs ignore unsupported environment variables.
 
 ## Execute and collect completion
 
@@ -54,7 +54,7 @@ If `read_image` is missing or refuses image input, report the missing compositio
 
 ## Preview and permissions
 
-Follow the shared [live-preview lifecycle](live-preview.md). On the first successful task-owned connection, select the preview command using the shared [browser selection rules](live-preview.md#choose-the-preview-browser). Honor explicit opt-out and retain the session's attempt/URL record across turns. Follow the shared cleanup rules for independent and borrowed previews. Preserve its URL across reconnects as described in the shared lifecycle.
+In managed modes proceed directly to observe after connection. Relay Runner authorization prompts promptly even when there is no window. Use the [browser workflow](live-preview.md) only for a requested browser or an older CLI without both managed modes. Honor preview opt-out and preserve borrowed sessions.
 
 Use the normal Harness approval flow after an actual permission denial, with the `sandbox_permissions` values advertised by its tool and a concrete `justification`. Do not copy Codex's permission enum, change profile-wide sandbox settings, or retry an uncertain device input. For CoreDevice discovery failures, follow the shared bounded diagnostic and preserve the working execution context on later calls. If filesystem policy prevents reading the screenshot, resolve that access through the supported client flow; a successful shell call does not grant image-reader access.
 

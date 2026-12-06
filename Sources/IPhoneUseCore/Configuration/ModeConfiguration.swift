@@ -12,11 +12,11 @@ public enum ControlMode: String, Codable {
             "status", "apps", "open", "home", "terminate", "relaunch", "observe", "inspect", "tap",
             "double-tap",
             "long-press", "pinch", "swipe", "type", "press", "disconnect", "record-start", "record-stop",
-            "preview"
+            "preview", "viewer"
         ]
         if self == .standard {
             return [
-                "operations": common + ["text-prepare", "text-finish", "viewer"],
+                "operations": common + ["text-prepare", "text-finish"],
                 "observationSources": ["screenshot", "available_elements"],
                 "actionTargets": [
                     "tap": ["screen_point"], "swipe": ["screen_path"],

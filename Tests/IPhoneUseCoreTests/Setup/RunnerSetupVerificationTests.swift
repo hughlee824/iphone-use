@@ -4,14 +4,24 @@ import XCTest
 final class RunnerSetupVerificationTests: XCTestCase {
     private let products = URL(fileURLWithPath: "/fixture/packaged-runner")
 
+    private func receipt(_ state: String = "released", viewer: Bool = true, stream: Bool = true) -> [String: Any] {
+        let warm: [String: Any] = [
+            "state": state, "viewerCleanupAcknowledged": viewer, "prewarmCleanupAcknowledged": stream
+        ]
+        return ["ok": true, "result": ["cleanup": ["warmPreview": warm]]]
+    }
+
     func testPreviewAndAuthorizationProgressArriveBeforeObservationAndCleanup() throws {
         var events: [[String: Any]] = []
         var operations: [String] = []
         let url = "http://127.0.0.1:9876/v/fixture/"
-        let verification = RunnerSetupVerification(connect: { device, manifest, port, report in
+        let verification = RunnerSetupVerification(connect: { device, manifest, plan, report in
             XCTAssertEqual(device, "device-A")
             XCTAssertEqual(manifest.path, "/fixture/packaged-runner/Runner.xctestrun")
-            XCTAssertEqual(port, 9876)
+            XCTAssertEqual(plan.port, 9876)
+            XCTAssertTrue(plan.prewarm)
+            XCTAssertFalse(plan.showViewer)
+            XCTAssertTrue(plan.browser)
             report?(["event": "connection_progress", "previewURL": url, "phase": "starting"])
             report?(["event": "connection_progress", "previewURL": url, "requiresUserAction": true,
                      "evidence": "device_log_exact_runner_pid"])
@@ -22,7 +32,7 @@ final class RunnerSetupVerificationTests: XCTestCase {
         }, call: { session, operation in
             XCTAssertEqual(session, "session-A")
             operations.append(operation)
-            return ["ok": true, "result": ["cleanup": ["receiverClosed": true]]]
+            return self.receipt()
         })
         let result = try verification.run(device: "device-A", products: products, previewPort: 9876,
                                           progress: .init(onProgress: { events.append($0) }))
@@ -37,8 +47,10 @@ final class RunnerSetupVerificationTests: XCTestCase {
 
     func testDisabledPreviewAndSilentProgressStillVerifyAndClose() throws {
         var operations: [String] = []
-        let verification = RunnerSetupVerification(connect: { _, _, port, _ in
-            XCTAssertNil(port)
+        let verification = RunnerSetupVerification(connect: { _, _, plan, _ in
+            XCTAssertNil(plan.port)
+            XCTAssertFalse(plan.prewarm)
+            XCTAssertFalse(plan.showViewer)
             return ["session": "session-A"]
         }, call: { _, operation in operations.append(operation); return ["ok": true] })
         let result = try verification.run(device: "device-A", products: products, previewPort: nil,
@@ -51,7 +63,7 @@ final class RunnerSetupVerificationTests: XCTestCase {
         let url = "http://127.0.0.1:9876/v/fixture/"
         let verification = RunnerSetupVerification(connect: { _, _, _, _ in
             ["session": "session-A", "result": ["preview": ["url": url, "state": "streaming"]]]
-        }, call: { _, _ in ["ok": true] })
+        }, call: { _, _ in self.receipt() })
         let result = try verification.run(device: "device-A", products: products, previewPort: 9876,
                                           progress: .init(onProgress: nil))
         XCTAssertEqual((result["preview"] as? [String: Any])?["url"] as? String, url)
@@ -64,12 +76,27 @@ final class RunnerSetupVerificationTests: XCTestCase {
             starts += 1
             report?(["event": "connection_progress", "previewError": "Fixture port is occupied"])
             return ["session": "session-A"]
-        }, call: { _, _ in ["ok": true] })
+        }, call: { _, _ in self.receipt("unavailable") })
         let result = try verification.run(device: "device-A", products: products, previewPort: 9876,
                                           progress: .init(onProgress: { events.append($0) }))
         XCTAssertEqual(starts, 1)
         XCTAssertEqual((result["preview"] as? [String: Any])?["error"] as? String, "Fixture port is occupied")
         XCTAssertEqual(events[1]["previewError"] as? String, "Fixture port is occupied")
+        XCTAssertEqual((result["preview"] as? [String: Any])?["state"] as? String, "unavailable")
+    }
+
+    func testFastPreviewFailureDoesNotPublishAnotherActiveStream() throws {
+        let verification = RunnerSetupVerification(connect: { _, _, _, _ in
+            ["session": "session-A", "result": [
+                "connection": ["previewError": "Different port"], "preview": ["url": "unrelated"]
+            ]]
+        }, call: { _, _ in self.receipt("unavailable") })
+        let result = try verification.run(device: "device-A", products: products, previewPort: 9876,
+                                          progress: .init(onProgress: nil))
+        let preview = try XCTUnwrap(result["preview"] as? [String: Any])
+        XCTAssertEqual(preview["state"] as? String, "unavailable")
+        XCTAssertEqual(preview["error"] as? String, "Different port")
+        XCTAssertTrue(preview["url"] is NSNull)
     }
 
     func testObservationFailureAlwaysDisconnectsOnce() throws {
@@ -82,10 +109,13 @@ final class RunnerSetupVerificationTests: XCTestCase {
                         if throwsError { throw IPhoneUseError("fixture_capture_failed", "Fixture") }
                         return ["ok": false, "error": "Fixture capture failed"]
                     }
-                    return ["ok": true]
+                    return self.receipt()
                 })
             XCTAssertThrowsError(try verification.run(device: "device-A", products: products, previewPort: 9876,
-                                                     progress: .init(onProgress: nil)))
+                                                     progress: .init(onProgress: nil))) {
+                XCTAssertEqual(($0 as? IPhoneUseError)?.code,
+                               throwsError ? "fixture_capture_failed" : "setup_verification_failed")
+            }
             XCTAssertEqual(operations, ["observe", "disconnect"])
         }
     }
@@ -119,5 +149,68 @@ final class RunnerSetupVerificationTests: XCTestCase {
             XCTAssertEqual(($0 as? IPhoneUseError)?.code, "runner_authorization_incomplete")
         }
         XCTAssertEqual(starts, 1)
+    }
+
+    func testManagedSetupPreservesAuthorizationAndBorrowedStreamWithoutPublishingURL() throws {
+        for show in [true, false] {
+            var events: [[String: Any]] = []
+            var calls: [String] = []
+            let port: Int? = show ? 9876 : nil
+            let verification = RunnerSetupVerification(connect: { _, _, plan, report in
+                XCTAssertEqual(plan.port, port)
+                XCTAssertTrue(plan.prewarm)
+                XCTAssertFalse(plan.browser)
+                XCTAssertEqual(plan.showViewer, show)
+                report?(["previewURL": "private", "requiresUserAction": true, "authorization": "required"])
+                XCTAssertEqual(events.last?["requiresUserAction"] as? Bool, true)
+                XCTAssertEqual(events.last?["authorization"] as? String, "required")
+                XCTAssertNil(events.last?["previewURL"])
+                return ["session": "session-A", "result": ["preview": ["url": "private", "state": "streaming"]]]
+            }, call: { _, operation in
+                calls.append(operation)
+                return self.receipt("preserved")
+            })
+            let result = try verification.run(
+                device: "device-A", products: products, previewPort: port, showPreviewViewer: show,
+                managedPreview: true, progress: .init(onProgress: { events.append($0) }))
+            let preview = try XCTUnwrap(result["preview"] as? [String: Any])
+            XCTAssertTrue(preview["url"] is NSNull)
+            XCTAssertEqual(preview["state"] as? String, "preserved")
+            XCTAssertEqual(calls, ["observe", "disconnect"])
+        }
+    }
+
+    func testEndedAndUnknownStreamsDoNotPublishStaleBrowserURLs() throws {
+        for state in ["ended", "unknown"] {
+            let verification = RunnerSetupVerification(connect: { _, _, _, report in
+                report?(["previewURL": "old"])
+                return ["session": "session-A"]
+            }, call: { _, _ in self.receipt(state) })
+            let result = try verification.run(device: "device-A", products: products, previewPort: 9876,
+                                              progress: .init(onProgress: nil))
+            let preview = try XCTUnwrap(result["preview"] as? [String: Any])
+            XCTAssertEqual(preview["state"] as? String, state)
+            XCTAssertTrue(preview["url"] is NSNull)
+        }
+    }
+
+    func testUnverifiedViewerOrWarmCleanupCannotBeReportedAsStopped() {
+        let results: [[String: Any]] = [
+            ["ok": true], receipt("unconfirmed"), receipt("released", viewer: false), receipt("released", stream: false)
+        ]
+        for reply in results {
+            var operations: [String] = []
+            let verification = RunnerSetupVerification(connect: { _, _, _, _ in ["session": "session-A"] },
+                call: { _, operation in
+                    operations.append(operation)
+                    return operation == "disconnect" ? reply : ["ok": true]
+                })
+            XCTAssertThrowsError(try verification.run(
+                device: "device-A", products: products, previewPort: nil, showPreviewViewer: true,
+                managedPreview: true, progress: .init(onProgress: nil))) {
+                XCTAssertEqual(($0 as? IPhoneUseError)?.code, "setup_cleanup_failed")
+            }
+            XCTAssertEqual(operations, ["observe", "disconnect"])
+        }
     }
 }
