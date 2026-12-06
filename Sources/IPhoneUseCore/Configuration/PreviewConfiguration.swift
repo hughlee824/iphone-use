@@ -7,7 +7,7 @@ public struct PreviewConfiguration {
         let version: Int
         let port: Int
     }
-    private let directory: URL
+    let directory: URL
     private var file: URL { directory.appendingPathComponent("preview.json") }
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) throws {
@@ -45,13 +45,7 @@ public struct PreviewConfiguration {
 
     public func set(port: Int) throws -> [String: Any] {
         _ = try Self.validate(port: port)
-        try SessionPaths.secureDirectory(directory)
-        let lock = try DeviceLock(root: directory, device: "preview-configuration")
-        defer { withExtendedLifetime(lock) {} }
-        _ = try read() // Never overwrite malformed or newer configuration.
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(Document(version: 1, port: port)).write(to: file, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try save(Document(version: 1, port: port), to: file) { _ = try read() }
         return [
             "port": port, "portSource": "configuration", "configPath": file.path,
             "saved": true, "appliesTo": "next_preview_start"
@@ -64,7 +58,17 @@ public struct PreviewConfiguration {
         return ["port": try read() ?? Self.defaultPort, "portExplicit": false]
     }
 
-    private func read() throws -> Int? {
+    func save(_ document: some Encodable, to file: URL, validatingExisting: () throws -> Void) throws {
+        try SessionPaths.secureDirectory(directory)
+        let lock = try DeviceLock(root: directory, device: "preview-configuration")
+        defer { withExtendedLifetime(lock) {} }
+        try validatingExisting() // Never overwrite malformed or newer configuration.
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(document).write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    func contents(of file: URL) throws -> Data? {
         let attributes: [FileAttributeKey: Any]
         do { attributes = try FileManager.default.attributesOfItem(atPath: file.path) } catch let error
             as NSError
@@ -77,8 +81,12 @@ public struct PreviewConfiguration {
                 "invalid_configuration",
                 "Preview configuration must be a regular JSON file of at most 64 KiB: \(file.path)")
         }
+        return try Data(contentsOf: file)
+    }
+
+    private func read() throws -> Int? {
         do {
-            let data = try Data(contentsOf: file)
+            guard let data = try contents(of: file) else { return nil }
             guard Set(try jsonObject(data).keys) == Set(["version", "port"]) else {
                 throw IPhoneUseError("invalid_configuration", "Expected only version and port fields")
             }

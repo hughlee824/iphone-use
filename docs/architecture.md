@@ -24,6 +24,8 @@ flowchart LR
     Decode --> Preview[Latest JPEG / loopback HTTP]
     Preview --> Service[Persistent device-bound preview service]
     Service --> Browser[Read-only local browser]
+    Host -->|Standard session lifetime| Viewer[AppKit viewer subprocess]
+    Service -->|Read-only frames and gestures| Viewer
     Decode --> Recording[Recording pixel subscriber / MP4]
 ```
 

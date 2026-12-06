@@ -16,7 +16,7 @@ public enum ControlMode: String, Codable {
         ]
         if self == .standard {
             return [
-                "operations": common + ["text-prepare", "text-finish"],
+                "operations": common + ["text-prepare", "text-finish", "viewer"],
                 "observationSources": ["screenshot", "available_elements"],
                 "actionTargets": [
                     "tap": ["screen_point"], "swipe": ["screen_path"],

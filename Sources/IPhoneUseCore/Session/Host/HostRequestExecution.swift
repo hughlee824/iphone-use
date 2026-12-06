@@ -78,6 +78,8 @@ final class HostRequestExecution {
             "inspect": inspect,
             "preview-start": preview,
             "preview-stop": preview,
+            "viewer-show": viewer,
+            "viewer-hide": viewer,
             "record-start": startRecording,
             "record-stop": stopRecording,
             "text-prepare": prepareText,
