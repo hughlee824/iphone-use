@@ -78,13 +78,21 @@ def quick_checks():
     workflows += sorted((ROOT / "packaging").glob("*/.github/workflows/*.yml"))
     run([actionlint, "-shellcheck=", "-pyflakes=", *workflows])
     run([sys.executable, "scripts/checks/check-docs.py"])
-    for pattern in ("test_docs.py", "test_governance.py", "test_engineering_checks.py", "test_brand.py",
+    for pattern in ("test_docs.py", "test_governance.py", "test_ci_scope.py", "test_engineering_checks.py", "test_brand.py",
                     "test_artifact_transfer.py", "test_review_pilot.py"):
         run([sys.executable, "-m", "unittest", "discover", "-s", "scripts/tests", "-p", pattern, "-v"])
     node_tests = sorted(str(path.relative_to(ROOT)) for path in (ROOT / "scripts/tests").glob("test_*.mjs"))
     run(["node", "--test", *node_tests])
     run([sys.executable, "scripts/plugin/sync-plugin.py", "--check"])
     run([sys.executable, "scripts/plugin/sync-plugin.py", "--archive", ".build/plugins"])
+
+
+def plugin_checks():
+    # These use synthetic CLI responses. Native and release runs also cover them
+    # through full unittest discovery alongside the real CLI integration tests.
+    run([sys.executable, "-m", "unittest", "-v", "scripts/tests/test_plugins.py",
+         "scripts/tests/test_agent_output.py", "scripts/tests/test_codex_actions.py",
+         "scripts/tests/test_dsh_release.py", "scripts/tests/test_skill_release.py"])
 
 
 def acceptance_checks(binary_directory, jobs):
@@ -160,12 +168,14 @@ def native_checks(jobs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=2, help="Swift/Xcode build concurrency (default: 2)")
-    parser.add_argument("--suite", choices=("all", "quick", "native"), default="all")
+    parser.add_argument("--suite", choices=("all", "quick", "native", "plugin"), default="all")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.suite in ("all", "quick"):
         quick_checks()
+    if args.suite == "plugin":
+        plugin_checks()
     if args.suite in ("all", "native"):
         native_checks(args.jobs)
     print(f"Device-free checks passed: {args.suite}. Physical-device acceptance is separate.", flush=True)

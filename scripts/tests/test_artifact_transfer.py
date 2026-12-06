@@ -51,6 +51,9 @@ def artifact_action(workflow, job, action, name):
     step = matches[0]
     pin = re.fullmatch(rf"actions/{action}@([a-f0-9]{{40}})", step["uses"])
     assert pin, f"Invalid {action} pin"
+    if name == "release-transfer-fixture" and action == "upload-artifact":
+        step = dict(step)
+        assert step.pop("if", None) == "steps.scope.outputs.artifact == 'true'", "Invalid upload condition"
     assert set(step) <= {"name", "id", "uses", "with", "continue-on-error"}, f"Unexpected {action} step fields"
     assert step.get("continue-on-error", "false") == "false", f"{action} must not ignore errors"
     return pin[1], dict(step["with"])
@@ -193,10 +196,14 @@ class ArtifactTransferTests(unittest.TestCase):
         self.assertIn("check-artifact-transfer.py verify", commands)
         self.assertNotIn("check-artifact-transfer.py prepare", commands)
         gate = jobs["test"]
-        self.assertEqual(set(gate["needs"]), {"quick", "native", "artifact-transfer"})
+        self.assertIn("artifact-transfer", gate["needs"])
+        self.assertEqual(download["if"], "needs.quick.outputs.artifact == 'true'")
+        prepare = next(step for step in jobs["quick"]["steps"]
+                       if "check-artifact-transfer.py prepare" in step.get("run", ""))
+        self.assertEqual(prepare["if"], "steps.scope.outputs.artifact == 'true'")
         required = next(step for step in gate["steps"] if step.get("name") == "Require every check group")
         self.assertEqual(required["env"]["ARTIFACT_RESULT"], "${{ needs.artifact-transfer.result }}")
-        self.assertIn('test "$ARTIFACT_RESULT" = success', required["run"])
+        self.assertIn('check artifact-transfer "$ARTIFACT_REQUIRED" "$ARTIFACT_RESULT"', required["run"])
 
 
 class ArtifactWorkflowContractTests(unittest.TestCase):
@@ -247,6 +254,7 @@ class ArtifactWorkflowContractTests(unittest.TestCase):
         self.assertEqual(yaml.__version__, pin.split("==", 1)[1])
         for workflow, job, suffix in ((self.ci, "quick", " --suite quick"),
                                        (self.ci, "native", " --suite native"),
+                                       (self.ci, "plugin", " --suite plugin"),
                                        (self.release, "build", "")):
             with self.subTest(job=job):
                 steps = load_workflow(workflow)["jobs"][job]["steps"]
