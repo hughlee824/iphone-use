@@ -59,7 +59,12 @@ extension NativePreviewPage {
         // name, display width/height, rim, screen radius, shape, hardware, finish, Camera Control.
         // Hardware uses a 400-unit screen width: cutout [x,y,w,h,radius,shoulder],
         // camera [centreX,centreY,diameter], speaker [x,y,w,h], all relative to screen top-left.
-        const drawnModels={
+        const drawnModels=\(drawnModelsJSON);
+        """
+
+    // The AppKit viewer uses the same calibration when the optional PNG catalog is absent.
+    static let drawnModelsJSON = """
+        {
           "iPhone12,5":["iPhone 11 Pro Max",1242,2688,25.79,37.07,"notch",{"cutout":[98.72,0.0,202.25,28.36\
         ,20.95,4.83],"camera":[241.58,9.35,10.99],"speaker":[176.95,5.48,45.77,8.06]},"polished",false],
           "iPhone12,3":["iPhone 11 Pro",1125,2436,28.85,40.96,"notch",{"cutout":[88.25,0.0,223.51,31.34,22.97\
@@ -124,6 +129,6 @@ extension NativePreviewPage {
         ,16.66,0],"camera":[226.38,29.37,15.37],"speaker":[160.31,-11.58,79.39,1.65]},"satin",true],
           "iPhone19,7":["iPhone 18 Pro Max",1320,2868,14.05,56.36,"island",{"cutout":[156.96,12.71,86.08,33.32\
         ,16.66,0],"camera":[226.38,29.37,15.37],"speaker":[160.31,-11.58,79.39,1.65]},"satin",true]
-        };
+        }
         """
 }

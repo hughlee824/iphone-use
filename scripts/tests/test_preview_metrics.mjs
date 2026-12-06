@@ -8,7 +8,9 @@ const fragments = source.match(/static let html = \[([\s\S]*?)\]/)[1].trim().spl
 const html = fragments.map(name => {
   const file = `NativePreviewPage+${name[0].toUpperCase()}${name.slice(1)}.swift`;
   const fragment = readFileSync(new URL(`../../Sources/IPhoneUseCore/Media/Preview/${file}`, import.meta.url), 'utf8');
-  return fragment.match(/"""\n([\s\S]*?)\n        """/)[1].replace(/^        /gm, '').replace(/\\\n/g, '');
+  const models = fragment.match(/static let drawnModelsJSON = """\n([\s\S]*?)\n        """/);
+  return fragment.replace('\\(drawnModelsJSON)', models?.[1] ?? '')
+    .match(/"""\n([\s\S]*?)\n        """/)[1].replace(/^        /gm, '').replace(/\\\n/g, '');
 }).join('\n');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
@@ -1194,4 +1196,27 @@ test('a failed frame with unchanged healthy generation cannot spin immediate ret
       :{ok:false,status:503};`);
   await p.run('frames()');
   assert.equal(p.run('delays.join()'),'250');
+});
+
+test('web status tooltip follows the icon through a failure and recovery while the name shows the model', () => {
+  const p = fixture('iPhone13,3', {language: 'en'});
+  p.layout(1170, 2532);
+  p.frame(100, 1);
+  p.run('lastFrameAt=100;renderHealth({device:connectedDevice,mediaHealthy:false,error:"Video unavailable"})');
+  assert.equal(p.elements.connection.title, 'Connection unavailable: Video unavailable');
+  assert.equal(p.elements['device-name'].title, 'iPhone 12 Pro');
+  p.run('renderHealth({device:connectedDevice,mediaHealthy:true,frameAgeSeconds:0})');
+  assert.equal(p.elements.connection.title, 'Live preview');
+  assert.equal(p.elements['device-name'].title, 'iPhone 12 Pro');
+});
+
+test('web and AppKit agree on the connection indicator', () => {
+  const cases = JSON.parse(readFileSync(new URL('./fixtures/preview-health.json', import.meta.url), 'utf8'));
+  const p = fixture('iPhone13,3', {language: 'en'});
+  p.frame(20000, 1);
+  for (const {state, displayedAge, kind, label} of cases) {
+    p.run(`lastFrameAt=${displayedAge == null ? 0 : 20000 - displayedAge * 1000};renderHealth(${JSON.stringify(state)})`);
+    assert.equal(p.elements.connection.dataset.kind, kind, label);
+    assert.equal(p.elements.connection.title, label);
+  }
 });

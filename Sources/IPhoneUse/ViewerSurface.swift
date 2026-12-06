@@ -12,8 +12,16 @@ final class ViewerSurface: NSView {
     private var model = "iPhone"
     private var rotation = "rot0"
     private var pixels = CGSize.zero
-    private var captionY: CGFloat = 0
+    private let identity = ViewerIdentity(frame: .zero)
+    private var productType = ""
+    private var handset: PreviewHandset?
+    private var official: CGImage?
+    private var drawing: CGImage?
+    private var forceDrawing = false
+    private var canToggle = false
+    private var drawnRim: CGFloat?
     private var hasFrame = false
+    private(set) var health = ViewerHealth.connecting
     private var epoch = 0
 
     override init(frame: NSRect) {
@@ -24,8 +32,12 @@ final class ViewerSurface: NSView {
         screen.backgroundColor = NSColor(srgbRed: 0.06, green: 0.08, blue: 0.12, alpha: 1).cgColor
         layer?.addSublayer(screen)
         layer?.addSublayer(artwork)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.image)
+        addSubview(identity)
+        identity.onToggle = { [weak self] in
+            guard let self, self.canToggle else { return }
+            self.forceDrawing.toggle()
+            self.needsLayout = true
+        }
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -38,16 +50,25 @@ final class ViewerSurface: NSView {
     func configure(state: [String: Any], bezel: NSImage?) {
         let info = state["bezel"] as? [String: Any] ?? [:]
         let device = state["device"] as? [String: Any]
-        model = info["name"] as? String ?? device?["name"] as? String ?? "iPhone"
+        let product = device?["productType"] as? String ?? ""
+        if product != productType {
+            productType = product
+            handset = PreviewHandset.models[product]
+            drawing = nil
+            forceDrawing = false
+        }
+        model = info["name"] as? String ?? handset?.name ?? device?["name"] as? String ?? "iPhone"
         profile = ViewerProfile(info)
-        artwork.contents = bezel?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        official = bezel?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         needsLayout = true
         needsDisplay = true
     }
 
-    func clear() {
+    func clear(health: ViewerHealth = .connecting) {
+        self.health = health
         epoch += 1
         hasFrame = false
+        updateIdentity()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         screen.contents = nil
@@ -69,6 +90,7 @@ final class ViewerSurface: NSView {
         layoutSubtreeIfNeeded()
         if !hasFrame {
             hasFrame = true
+            updateIdentity()
             needsDisplay = true
             let current = epoch
             CATransaction.setCompletionBlock { [weak self] in
@@ -85,29 +107,45 @@ final class ViewerSurface: NSView {
 
     override func layout() {
         super.layout()
-        let size = pixels == .zero ? profile?.screen.size ?? CGSize(width: 390, height: 844) : pixels
+        let size = pixels == .zero ? profile?.screen.size ?? handset?.size ?? CGSize(width: 390, height: 844) : pixels
         let landscape = size.width > size.height
         let ratio = min(size.width, size.height) / max(size.width, size.height)
-        let matches = profile.map { abs($0.screen.width / $0.screen.height - ratio) < 0.002 } ?? false
-        let geometry = (matches ? profile : nil) ?? ViewerProfile(ratio: ratio)
+        let tolerance = max(0.002, 1 / max(size.width, size.height))
+        let exact = handset.flatMap { abs($0.size.width / $0.size.height - ratio) < tolerance ? $0 : nil }
+        let available = profile.flatMap {
+            official != nil && rotation != "rot180" && abs($0.aspect - ratio) < tolerance ? $0 : nil
+        }
+        canToggle = PreviewHandset.compareArtwork && available != nil
+        let drawn = ViewerProfile(ratio: available?.aspect ?? exact.map { $0.size.width / $0.size.height } ?? ratio,
+                                  model: exact)
+        let useOfficial = available != nil && !forceDrawing
+        let geometry = useOfficial ? available ?? drawn : drawn
         let aperture = geometry.screen
         let canvas = geometry.canvas
-        let envelope = CGSize(width: 2 * max(aperture.midX, canvas.width - aperture.midX),
-                              height: 2 * max(aperture.midY, canvas.height - aperture.midY))
-        let fit = landscape ? CGSize(width: envelope.height, height: envelope.width) : envelope
-        let scale = max(0, min((bounds.width - 40) / fit.width, (bounds.height - 88) / fit.height))
+        let fit = drawn.envelope(including: available, landscape: landscape)
+        let screenScale = max(0, min((bounds.width - 40) / fit.width, (bounds.height - 88) / fit.height))
+        let scale = screenScale / aperture.width
         let center = CGPoint(x: bounds.midX, y: bounds.midY + 24)
         let width = (landscape ? aperture.height : aperture.width) * scale
         let height = (landscape ? aperture.width : aperture.height) * scale
-        captionY = center.y - fit.height * scale / 2 - 32
-        let angle: CGFloat = landscape ? (rotation == "rot90" ? -.pi / 2 : .pi / 2) : 0
+        let caption = center.y - fit.height * screenScale / 2 - 48
+        identity.frame = CGRect(x: 0, y: caption, width: bounds.width, height: 32)
+        updateIdentity()
+        let angle: CGFloat = landscape ? (rotation == "rot90" ? -.pi / 2 : .pi / 2) : (rotation == "rot180" ? .pi : 0)
+        if !useOfficial, let exact, drawing == nil {
+            drawing = ViewerBezel(model: exact, screen: CGRect(origin: .zero, size: aperture.size)).image()
+        }
+        drawnRim = useOfficial ? nil : drawn.screen.minX
+        let bleed = useOfficial ? 0 : ViewerBezel.bleed
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         screen.frame = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
         screen.cornerRadius = geometry.radius * scale
-        artwork.isHidden = !matches || artwork.contents == nil || rotation == "rot180"
+        artwork.contents = useOfficial ? official : (exact == nil ? nil : drawing)
+        artwork.isHidden = artwork.contents == nil
         artwork.anchorPoint = CGPoint(x: aperture.midX / canvas.width, y: 1 - aperture.midY / canvas.height)
-        artwork.bounds = CGRect(x: 0, y: 0, width: canvas.width * scale, height: canvas.height * scale)
+        artwork.bounds = CGRect(x: 0, y: 0, width: (canvas.width + 2 * bleed) * scale,
+                                height: (canvas.height + 2 * bleed) * scale)
         artwork.position = center
         artwork.setAffineTransform(CGAffineTransform(rotationAngle: angle))
         CATransaction.commit()
@@ -120,32 +158,30 @@ final class ViewerSurface: NSView {
             : NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1)
         background.setFill()
         bounds.fill()
-        if artwork.isHidden {
-            let rim = max(2, min(screen.frame.width, screen.frame.height) * 0.03)
-            let radius = screen.cornerRadius + rim
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: screen.frame.insetBy(dx: -rim, dy: -rim), xRadius: radius, yRadius: radius).fill()
-        }
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        let label = NSAttributedString(string: model, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style
-        ])
-        let width = max(52, min(bounds.width - 40, label.size().width + 52))
-        let pill = NSRect(x: bounds.midX - width / 2, y: captionY - 16, width: width, height: 32)
-        let path = NSBezierPath(roundedRect: pill, xRadius: 16, yRadius: 16)
-        NSColor.controlBackgroundColor.setFill()
-        path.fill()
-        NSColor.labelColor.withAlphaComponent(0.07).setStroke()
-        path.stroke()
-        let icon = NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
-        let tint: NSColor = hasFrame ? .systemGreen : .systemOrange
-        icon?.withSymbolConfiguration(.init(paletteColors: [tint]))?.draw(
-            in: NSRect(x: pill.minX + 15, y: captionY - 9, width: 12, height: 18))
-        label.draw(in: NSRect(x: pill.minX + 38, y: captionY - label.size().height / 2,
-                              width: width - 49, height: label.size().height))
-        setAccessibilityLabel(model + (hasFrame ? " · Live" : " · Connecting"))
+        guard let drawnRim else { return }
+        let unit = min(screen.frame.width, screen.frame.height) / 400
+        let rim = drawnRim * unit
+        let radius = screen.cornerRadius + rim
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        let shadow = NSShadow()
+        shadow.shadowColor = dark ? .black.withAlphaComponent(0.33)
+            : NSColor(srgbRed: 0.12, green: 0.19, blue: 0.26, alpha: 0.16)
+        shadow.shadowOffset = NSSize(width: 0, height: -10 * unit)
+        shadow.shadowBlurRadius = 28 * unit
+        shadow.set()
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: screen.frame.insetBy(dx: -rim, dy: -rim), xRadius: radius, yRadius: radius).fill()
+    }
+
+    func updateHealth(_ value: ViewerHealth) {
+        guard value != health, value != .live || hasFrame else { return }
+        health = value
+        updateIdentity()
+    }
+
+    private func updateIdentity() {
+        identity.update(model: model, health: health, canToggle: canToggle, drawn: forceDrawing)
     }
 }
 
@@ -167,10 +203,25 @@ private struct ViewerProfile {
         radius = corner
     }
 
-    init(ratio: CGFloat) {
-        canvas = CGSize(width: 424, height: 400 / ratio + 24)
-        screen = CGRect(x: 12, y: 12, width: 400, height: 400 / ratio)
-        radius = 32
+    var aspect: CGFloat { screen.width / screen.height }
+
+    private var extent: CGSize {
+        CGSize(width: 2 * max(screen.midX, canvas.width - screen.midX) / screen.width,
+               height: 2 * max(screen.midY, canvas.height - screen.midY) / screen.width)
+    }
+
+    // Fit both bezel variants against one screen-centred envelope, as in the web preview.
+    func envelope(including other: ViewerProfile?, landscape: Bool) -> CGSize {
+        let width = max(extent.width, other?.extent.width ?? 0)
+        let height = max(extent.height, other?.extent.height ?? 0)
+        return landscape ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
+    init(ratio: CGFloat, model: PreviewHandset?) {
+        let rim = model?.rim ?? 12
+        canvas = CGSize(width: 400 + rim * 2, height: 400 / ratio + rim * 2)
+        screen = CGRect(x: rim, y: rim, width: 400, height: 400 / ratio)
+        radius = model?.radius ?? 32
     }
 }
 
