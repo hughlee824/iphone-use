@@ -24,7 +24,11 @@ with (root / "calls").open("a") as stream:
     print(json.dumps([sys.argv[1:], sys.stdin.read()]), file=stream)
 if command == "connect":
     (root / "prewarm").write_text(os.environ["IPHONE_USE_CODEX_INTERACTIVE"])
-    print(json.dumps({"event": "connection_progress", "requiresUserAction": True}), flush=True)
+    (root / "viewer").write_text(os.environ["IPHONE_USE_MANAGED_VIEWER"])
+    event = json.loads((root / "progress").read_text()) if (root / "progress").exists() else {}
+    print(json.dumps({"event": "connection_progress", "requiresUserAction": True, **event}), flush=True)
+if (root / "stderr").exists():
+    print((root / "stderr").read_text(), file=sys.stderr)
 if command == "connect" or (root / ("pause-" + command)).exists():
     (root / ("started-" + command)).touch()
     for _ in range(1000):
@@ -334,6 +338,7 @@ class CodexActionTests(unittest.TestCase):
         self.assertEqual(self.read()["method"], "notifications/progress")
         self.assertFalse(self.read()["result"]["isError"])
         self.assertEqual((self.root / "prewarm").read_text(), "1")
+        self.assertEqual((self.root / "viewer").read_text(), "1")
         self.set_reply({"ok": True, "observation": {"ok": True, "result": {"observation": "o2"}}})
         self.assertFalse(self.call("text_prepare")["isError"])
         self.assertFalse(self.call("type", reference="o2", text="abc")["isError"])
@@ -346,6 +351,67 @@ class CodexActionTests(unittest.TestCase):
         self.read()
         self.read()
         self.assertEqual((self.root / "prewarm").read_text(), "0")
+        self.assertEqual((self.root / "viewer").read_text(), "0")
+
+    def test_viewer_opt_out_keeps_warmup_and_legacy_arguments(self):
+        (self.root / "continue").touch()
+        args = {"cli_path": str(self.cli), "device": "fixture", "viewer": False}
+        self.send("tools/call", {"name": "connect", "arguments": args, "_meta": {"progressToken": 1}})
+        self.assertEqual(self.read()["method"], "notifications/progress")
+        self.assertFalse(self.read()["result"]["isError"])
+        self.assertEqual((self.root / "prewarm").read_text(), "1")
+        self.assertEqual((self.root / "viewer").read_text(), "0")
+        for invalid in ({"viewer": "false"}, {"viewer": True, "prewarm": False}):
+            result = self.rpc("tools/call", {"name": "connect", "arguments": {**args, **invalid},
+                                             "_meta": {"progressToken": 1}})
+            self.assertIn("Not dispatched", result["content"][0]["text"])
+        self.assertEqual(self.calls(), [[["connect", "--device=fixture", "--reuse", "--progress"], ""]])
+
+    def test_standard_preview_links_stay_local_including_cleanup_and_partial_errors(self):
+        (self.root / "continue").touch()
+        link = "http://127.0.0.1:8765/v/" + RECORDING + "/"
+        (self.root / "progress").write_text(json.dumps({"previewURL": link, "message": "Keep unlocked"}))
+        (self.root / "stderr").write_text("Local preview " + link)
+        receipt = {"ok": True, "mode": "standard", "session": SESSION, "lifecycle": {"ownership": "created"},
+                   "result": {"cleanup": [{"url": link, "released": True}], "help": "https://example.org/"}}
+        self.set_reply(json.dumps(receipt).replace("/", "\\/"))
+        self.send("tools/call", {"name": "connect", "arguments": {"cli_path": str(self.cli), "device": "fixture"},
+                                 "_meta": {"progressToken": 1}})
+        progress = json.loads(self.read()["params"]["message"])
+        self.assertEqual(progress["message"], "Keep unlocked")
+        self.assertNotIn(RECORDING, str(progress))
+        for result in (self.read()["result"], self.call("disconnect")):
+            self.assertFalse(result["isError"])
+            self.assertNotIn(RECORDING, str(result))
+            receipt["result"]["cleanup"][0]["url"] = "[local preview]"
+            self.assertEqual(json.loads(result["content"][0]["text"]), receipt)
+        self.set_reply('{"message": "' + link, 1)
+        result = self.call("disconnect")
+        self.assertTrue(result["isError"])
+        self.assertNotIn(RECORDING, str(result))
+        self.assertIn("uncertain", result["content"][-1]["text"])
+
+    def test_preview_filter_preserves_ordinary_ax_links(self):
+        base = "http://127.0.0.1:8000/v/"
+        ordinary = [base + "promo/test", base + RECORDING + "-details/", base + "1234/"]
+        ax = "obs=o2 refs=current\n" + "\n".join(ordinary) + "\n"
+        self.set_reply(ax + base + RECORDING.upper() + "/\n" + base + RECORDING)
+        result = self.call("observe")
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["content"][0]["text"], ax + "[local preview]\n[local preview]")
+
+    def test_runner_authorization_can_still_deliver_early_preview(self):
+        (self.root / "continue").touch()
+        link = "http://127.0.0.1:8765/v/" + RECORDING + "/"
+        event = {"previewURL": link, "authorization": "required", "reason": "ui_automation_authorization_required"}
+        (self.root / "progress").write_text(json.dumps(event))
+        self.set_reply({"ok": True, "mode": "runner", "session": SESSION, "result": {"preview": {"url": link}}})
+        self.send("tools/call", {"name": "connect", "arguments": {"cli_path": str(self.cli), "device": "fixture"},
+                                 "_meta": {"progressToken": 1}})
+        progress = json.loads(self.read()["params"]["message"])
+        self.assertEqual(progress["previewURL"], link)
+        self.assertTrue(progress["requiresUserAction"])
+        self.assertIn(link, self.read()["result"]["content"][0]["text"])
 
     def test_connect_progress_and_overlapping_calls(self):
         self.set_reply({"ok": True, "session": SESSION})

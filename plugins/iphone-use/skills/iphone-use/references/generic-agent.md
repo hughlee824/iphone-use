@@ -12,6 +12,8 @@ The agent must have all of these capabilities in the environment connected to th
 
 Use the skill's installed directory as the resource base, independent of the current working directory. If multiple `iphone-use` entries are advertised, choose one source explicitly and report the duplicate; do not mix their adapters or versions in the same session. Installation checks cannot see organization-injected or remote skills, so inspect the current client's advertised catalog as well.
 
+Prefix every `connect` command, including reconnects, with `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. This suppresses automatic startup in both a terminal and a pipe, even when the user declines preview. Older CLIs ignore unknown environment variables. Start browser preview only after connection and only if allowed. Keep explicit Runner authorization preview separate.
+
 ## Execute, read the image, then decide
 
 Run one selected `iphone-use` command per execution. Parse the completed JSON even when its exit status is nonzero. Preserve the raw result if parsing fails. Do not use shell `&&` to gate image reading on successful input, and do not rerun an input because image reading or JSON parsing failed.
