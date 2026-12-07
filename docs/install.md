@@ -85,9 +85,11 @@ iphone-use --session "$SESSION" disconnect
 
 示例中的设备、会话、观察 ID 和坐标都必须替换为当前真实值。`--x/--y` 接收屏幕点：`x = screen.x + pixelX × screen.width / imageWidth`，y 同理，尺寸来自本次观察；不能固定除以 3，也不能直接传缩放预览坐标。新用户省略 `--mode` 时默认 standard；旧配置可能保留 runner。单次 `--mode` 不改默认值，需要持久选择时使用 `iphone-use config set mode standard`，保存在 `~/.iphone-use/config.json`。标准模式不安装或启动 Runner，不使用已有签名准备记录，也不隐式切换到 XCTest。
 
-两种模式均可运行 `iphone-use --session "$SESSION" preview` 打开只读本地实时预览。预览由独立捕获进程提供，可与录屏共享媒体流。正式构建隐藏临时外观切换按钮，优先显示对应机型的官方外框，素材不可用时自动回退自绘；Debug 构建保留外观对比按钮。详见源码仓库的 `docs/local-preview.md`。
+CLI 0.11.0 从配套客户端或本机交互式终端新建 Standard 或 Runner 会话时，默认在后台预热，并为会话自己启动的预览打开 Mac 只读窗口。关窗后采集继续。连接时加 `--no-viewer` 可只关闭窗口，加 `--no-prewarm-preview` 可同时跳过预热和开窗。借用已有连接或独立预览时保持原状。
 
-标准模式在预览就绪时可以用全尺寸新帧观察，未就绪时直接请求原生截图。动作前须从原观察的图源重新取图核对。Codex 连接工具默认请求后台预热预览，手动连接可用 `--prewarm-preview` 启用。详见[本地预览](local-preview.md)和[动作前截图来源](screen-guard.md#标准模式的动作前截图来源)。
+如需浏览器预览，运行 `iphone-use --session "$SESSION" preview`。显式启动后预览独立于会话，原会话的自动窗口退出。看完用 `iphone-use --session "$SESSION" preview --stop` 停止自己启动的预览。详见源码仓库的 `docs/local-preview.md`。
+
+标准模式在预览就绪时可以用全尺寸新帧观察，未就绪时直接请求原生截图。动作前须从原观察的图源重新取图核对。脚本可用 `connect --prewarm-preview` 显式启用预热。详见[本地预览](local-preview.md)和[动作前截图来源](screen-guard.md#标准模式的动作前截图来源)。
 
 触控与键盘注册均无需视频流。预览或录屏时若遇到 `native_media_busy`，请检查 Device Hub 等客户端是否占用媒体流。释放自己占用的资源后，按返回的 `recovery` 处理；需要重连时只断开自己的会话，不关闭他人的全部媒体会话，也不自动重放原动作。解锁、信任和系统授权仍需用户在设备上完成。
 
@@ -167,6 +169,6 @@ Homebrew 用户运行 `brew install HughLee824/tap/iphone-use`，升级时以 [T
 
 ### 插件渠道
 
-外部 Agent 插件与通用 skill 单独分发，版本号与 CLI 不同。插件/通用 skill 0.2.0 和 0.2.1 均要求稳定版 CLI 0.4.0 或更高版本；升级 CLI 后仍须分别更新客户端插件或 skill，并开始新会话。使用对应 Release 附带的 `iphone-use-plugin-<version>.zip` 或仓库文档列出的实际可用客户端渠道；插件不包含 CLI，也不证明设备已就绪。新旧插件不要同时启用，避免同一手机任务匹配到两套操作说明。
+外部 Agent 插件与通用 skill 单独分发，版本号与 CLI 不同。CLI 0.11.0 的发布附件为 `iphone-use-plugin-0.5.0.zip`。插件和通用 skill 0.5.0 要求稳定版 CLI 0.4.0 或更高版本。Codex 和 Claude Code 从 Git marketplace 安装，DeepSeek Harness 可安装 `dsh-iphone-use`，Cursor 和 OpenCode 使用 `iphone-use-skill`。升级 CLI 后仍须分别更新插件或 skill，并开始新会话。新旧插件不要同时启用，避免同一手机任务匹配到两套操作说明。
 
 二进制编译下限为 Apple Silicon / macOS 15，不能据此推断标准模式支持旧系统；标准模式当前仍要求上述 27 环境。发布流程见源码仓库的 `docs/release-setup.md`。

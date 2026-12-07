@@ -157,13 +157,13 @@ Coordinates use **screen points**, not screenshot pixels. Swipe direction descri
 
 ## Local live preview
 
-CLI 0.4.0 includes a read-only browser preview in both standard and runner modes, sharing the owned native video stream without Device Hub. Use `preview` from the installed release package; no source build is required. Device acceptance covers the documented Apple Silicon / macOS 27 / Xcode 27 / iPhone 12 Pro environment, not every device or OS combination. See the [release notes](https://github.com/hughlee824/iphone-use/releases/tag/v0.4.0) for the actual acceptance scope.
+[CLI 0.11.0](https://github.com/hughlee824/iphone-use/releases/tag/v0.11.0) supports a read-only Mac window and browser preview in both Standard and Runner modes. Both use the native video stream without Device Hub. The release notes describe device checks on an Apple Silicon Mac with macOS 27, Xcode 27 and an iPhone 12 Pro.
 
 The viewer selects the device appearance by exact `productType`: retained official artwork for 23 iPhone 11–16 models, and independently drawn parameterized frames for covered newer models including 17 / Air and 18 Pro / Pro Max. Missing assets or unknown models use a drawn frame; the plain-view toggle has been removed. Portrait and both landscape directions remain supported. The model name and connection indicator sit below the device; the fullscreen button has been removed. Debug builds provide an appearance comparison button when official artwork is available; Release builds hide it. The page follows the system color scheme and keeps the video size and centre unchanged when switching appearances. All 33 supported identifiers have model-specific opening geometry calibrated against the corresponding retained PNG or public dimensional drawing; see the [calibration inventory](docs/preview-hardware-calibration.md). Duo uses separate independently drawn inner and outer frames with a hinge transition. Restricted newer Apple artwork is not included. See [Product Bezels provenance and separate license](assets/preview/README.md).
 
-In current source, new Standard and Runner sessions from an updated client adapter or a local interactive terminal automatically show a read-only Mac window when they start their own background preview. Closing the window keeps capture running. Use `connect --no-viewer` to skip the window or `connect --no-prewarm-preview` to skip both. See [native window controls](docs/local-preview.md#会话原生窗口).
+New Standard and Runner sessions from plugin 0.5.0 or a local interactive terminal automatically show a read-only Mac window when they start their own background preview. Closing the window keeps capture running. Use `connect --no-viewer` to skip the window or `connect --no-prewarm-preview` to skip both. See [native window controls](docs/local-preview.md#会话原生窗口).
 
-An independent `iphone-use preview --device "$IOS_UDID" --no-open` needs no Runner or control session. Stop it explicitly with `preview --device "$IOS_UDID" --stop`. Disconnect releases only the session’s own background preview.
+Running `preview` explicitly makes the preview independent and closes the session’s automatic window. An independent `iphone-use preview --device "$IOS_UDID" --no-open` needs no Runner or control session. Stop it explicitly with `preview --device "$IOS_UDID" --stop`. Disconnect releases only the session’s own background preview.
 
 ```sh
 iphone-use --session "$SESSION" preview            # Open the browser
@@ -188,7 +188,7 @@ The target ceiling is 30 fps. Preview resolution follows the browser screen area
 Install the self-contained [iPhone-use plugin](plugins/iphone-use/README.md) from this repository's public Git marketplace:
 
 ```sh
-# Codex (command names checked on CLI 0.146.0)
+# Codex CLI
 codex plugin marketplace add hughlee824/iphone-use
 codex plugin add iphone-use@iphone-use
 
@@ -197,7 +197,7 @@ claude plugin marketplace add hughlee824/iphone-use
 claude plugin install iphone-use@iphone-use
 ```
 
-Start a new client session and invoke `$iphone-use:iphone-use` in Codex or `/iphone-use:iphone-use` in Claude Code. Follow [the first-task guide](docs/first-task.md) for Xcode, signing, setup, verification, and upgrades. The plugin contains shared device rules, a read-only prerequisite check, [Codex action tools and shell fallback](skills/iphone-use/references/codex-calls.md), and [Claude Code Bash/Read instructions](skills/iphone-use/references/claude-code.md). It does not install the CLI or prepare signing. Distribution through this project's marketplace is separate from an official-directory listing.
+Start a new client session and invoke `$iphone-use:iphone-use` in Codex or `/iphone-use:iphone-use` in Claude Code. Follow [the first-task guide](docs/first-task.md) for Xcode, signing, setup and verification. [Update plugins separately](docs/plugins.md#升级生效与卸载) from the CLI. The plugin contains shared device rules, a read-only prerequisite check, [Codex local MCP tools and shell fallback](skills/iphone-use/references/codex-calls.md), and [Claude Code Bash/Read instructions](skills/iphone-use/references/claude-code.md). It does not install the CLI or prepare signing. Distribution through this project's marketplace is separate from an official-directory listing.
 
 DeepSeek Harness can use the `dsh-iphone-use` bundle in the same package, reusing this skill. In Add plugin, enter `dsh-iphone-use` or `https://github.com/hughlee824/iphone-use`; see [Harness installation and validation scope](docs/plugins.md#deepseek-harness-安装).
 
@@ -287,7 +287,7 @@ The complete first-task and architecture guides are in English; detailed command
 | [Device and app discovery](docs/discovery.md) | Discovery commands, pagination, and CoreDevice diagnostics. |
 | [Observations](docs/observations.md) · [Sample output](docs/examples/observe/README.md) | Screenshots, AX text, cached queries, references, and examples. |
 | [Actions](docs/actions.md) · [Screen guard](docs/screen-guard.md) | Input semantics, controlled dragging, stability, and pre-dispatch checks. |
-| [Local browser preview](docs/local-preview.md) · [Testing](docs/testing.md) | Source preview in both modes, recording coexistence, performance and rotation limits. |
+| [Local live preview](docs/local-preview.md) · [Testing](docs/testing.md) | Native and browser preview in both modes, recording coexistence, performance and rotation limits. |
 | [Architecture and repository layout](docs/architecture.md) | Component responsibilities, session lifecycle, and tracked versus local files. |
 | [Release workflow](docs/release-setup.md) | Building, verifying, and distributing the CLI and Runner. |
 
