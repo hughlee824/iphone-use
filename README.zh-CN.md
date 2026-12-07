@@ -152,13 +152,13 @@ iphone-use connect --device "$IOS_UDID" --mode runner
 
 ## 本地实时预览
 
-CLI 0.4.0 已提供 standard 和 runner 两种模式下共享原生视频流的只读浏览器预览，无需 Device Hub。安装正式包后即可使用 `preview`，无需从源码构建。真机验收覆盖文档记录的 Apple Silicon / macOS 27 / Xcode 27 / iPhone 12 Pro 环境，不代表所有设备或系统组合；实际验收范围见[发布说明](https://github.com/hughlee824/iphone-use/releases/tag/v0.4.0)。
+[CLI 0.11.0](https://github.com/hughlee824/iphone-use/releases/tag/v0.11.0) 在 Standard 和 Runner 两种模式下均支持 Mac 只读窗口和浏览器预览，共用原生视频流，无需 Device Hub。发布说明记录了 Apple Silicon Mac、macOS 27、Xcode 27 与 iPhone 12 Pro 的真机验收范围。
 
 预览按 `productType` 精确匹配外观：保留 iPhone 11–16 系列 23 个机型的官方素材；已覆盖的 17 / Air、18 Pro / Pro Max 等机型使用独立绘制的参数化外框。缺失素材和未知机型使用自绘外框，已删除纯画面切换；保留横竖屏，已删除全屏按钮。Debug 构建在有官方素材时提供外观对比按钮，Release 构建隐藏该按钮；页面跟随系统明暗模式，切换外观时保持视频尺寸与中心不变。已支持的 33 个精确标识均有自绘开孔参数，按对应官方 PNG 或公开尺寸图校准，详见[逐机型校准清单](docs/preview-hardware-calibration.md)。Duo 使用独立绘制的内外屏外框及中轴开合过渡。新版受限 Apple 素材不随包分发。素材来源与独立许可见 [Product Bezels](assets/preview/README.md)。
 
-当前源码中，配套客户端或本机交互式终端新建的 Standard 和 Runner 会话在自行预热预览时，默认显示 Mac 只读窗口。关闭窗口后仍会继续采集。用 `connect --no-viewer` 跳过窗口，或用 `connect --no-prewarm-preview` 同时跳过预热和窗口。详见[原生窗口控制](docs/local-preview.md#会话原生窗口)。
+通过插件 0.5.0 或本机交互式终端新建的 Standard 和 Runner 会话在自行预热预览时，默认显示 Mac 只读窗口。关闭窗口后仍会继续采集。用 `connect --no-viewer` 跳过窗口，或用 `connect --no-prewarm-preview` 同时跳过预热和窗口。详见[原生窗口控制](docs/local-preview.md#会话原生窗口)。
 
-独立 `iphone-use preview --device "$IOS_UDID" --no-open` 无需 Runner 或自动化会话。使用 `preview --device "$IOS_UDID" --stop` 显式停止。断开控制仅释放会话自己预热的预览。
+显式执行 `preview` 会使预览独立于会话，原会话的自动窗口随之退出。独立 `iphone-use preview --device "$IOS_UDID" --no-open` 无需 Runner 或自动化会话。使用 `preview --device "$IOS_UDID" --stop` 显式停止。断开控制仅释放会话自己预热的预览。
 
 ```sh
 iphone-use --session "$SESSION" preview            # 打开浏览器
@@ -176,14 +176,14 @@ iphone-use --session "$SESSION" preview --stop
 
 预览默认使用固定端口 **8765**。用 `iphone-use config get preview-port` 查看默认值，`iphone-use config set preview-port 9876` 保存下次启动使用的端口。单次指定 `iphone-use --session "$SESSION" preview --port 9877 --no-open` 优先级最高。端口占用会返回 `preview_port_in_use`，可在同一会话换端口重试；已运行的预览需先停止才能更换端口。
 
-目标上限为 30 fps，分辨率按浏览器画面区域 × DPR 自适应，上限为实际收到的媒体源尺寸；稳定 30 fps 尚未通过验收，资源紧张时可能卡顿。旋转会结束录屏片段，方向恢复可能延迟；无音频和网页触控。关闭标签页不等于停止预览，浏览器请求也不续期会话。避免与 Device Hub 同时连接/预览同一手机。完整使用步骤、实现与限制见[本地浏览器预览](docs/local-preview.md)，验证方法见[测试指南](docs/testing.md)。
+目标上限为 30 fps，分辨率按浏览器画面区域 × DPR 自适应，上限为实际收到的媒体源尺寸；稳定 30 fps 尚未通过验收，资源紧张时可能卡顿。旋转会结束录屏片段，方向恢复可能延迟；无音频和网页触控。关闭标签页不等于停止预览，浏览器请求也不续期会话。避免与 Device Hub 同时连接/预览同一手机。完整使用步骤、实现与限制见[本地实时预览](docs/local-preview.md)，验证方法见[测试指南](docs/testing.md)。
 
 ## Agent 接入约定
 
 推荐从项目自有公开 Git marketplace 安装自包含 [iPhone-use 插件](plugins/iphone-use/README.md)：
 
 ```sh
-# Codex：命令名已核对 CLI 0.146.0
+# Codex CLI
 codex plugin marketplace add hughlee824/iphone-use
 codex plugin add iphone-use@iphone-use
 
@@ -192,7 +192,7 @@ claude plugin marketplace add hughlee824/iphone-use
 claude plugin install iphone-use@iphone-use
 ```
 
-在新会话中分别调用 Codex 的 `$iphone-use:iphone-use` 或 Claude Code 的 `/iphone-use:iphone-use`。插件共用设备规则，包含只读前置检查、[Codex 动作工具和终端兼容路径](skills/iphone-use/references/codex-calls.md)及 [Claude Code Bash/Read 指引](skills/iphone-use/references/claude-code.md)。它不安装 CLI 或准备签名。Xcode、setup、首个任务和升级步骤见[插件指南](docs/plugins.md)与[完整首次任务路径](docs/first-task.md)。自有 marketplace 分发不代表已进入官方目录。
+在新会话中分别调用 Codex 的 `$iphone-use:iphone-use` 或 Claude Code 的 `/iphone-use:iphone-use`。插件共用设备规则，包含只读前置检查、[Codex 本地 MCP 工具和终端兼容路径](skills/iphone-use/references/codex-calls.md)及 [Claude Code Bash/Read 指引](skills/iphone-use/references/claude-code.md)。它不安装 CLI 或准备签名。Xcode、setup 和验证步骤见[完整首次任务路径](docs/first-task.md)。[插件需独立于 CLI 升级](docs/plugins.md#升级生效与卸载)。自有 marketplace 分发不代表已进入官方目录。
 
 DeepSeek Harness 可通过同目录中的 `dsh-iphone-use` bundle 接入，复用上述 skill。在 Add plugin 中填写 `dsh-iphone-use` 或 `https://github.com/hughlee824/iphone-use` 即可选择安装来源，验证范围见[DeepSeek Harness 安装](docs/plugins.md#deepseek-harness-安装)。
 
@@ -283,7 +283,7 @@ iPhone-use 处于早期开发阶段。真机验收覆盖上述实测环境，不
 | [设备与 App 发现](docs/discovery.md) | 发现命令、分页与 CoreDevice 诊断。 |
 | [观察契约](docs/observations.md) · [输出样例](docs/examples/observe/README.md) | 截图、AX 文本、缓存查询、引用及示例。 |
 | [动作接口](docs/actions.md) · [画面校验](docs/screen-guard.md) | 输入语义、可控拖动、稳定检测与派发前检查。 |
-| [本地浏览器预览](docs/local-preview.md) · [测试指南](docs/testing.md) | 两种模式的源码预览、录屏共存、性能与旋转限制。 |
+| [本地实时预览](docs/local-preview.md) · [测试指南](docs/testing.md) | 两种模式的原生窗口与浏览器预览、录屏共存、性能与旋转限制。 |
 | [架构与仓库布局](docs/architecture.md) | 模块职责、会话生命周期，以及公共文件与本地文件的边界。 |
 | [发布流程](docs/release-setup.md) | CLI 与 Runner 的构建、校验及分发。 |
 

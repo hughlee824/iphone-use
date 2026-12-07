@@ -54,7 +54,7 @@ export SESSION='SESSION_FROM_CONNECT'
 iphone-use --session "$SESSION" observe
 ```
 
-Open the returned PNG. Standard mode returns a screenshot observation such as `o1`, without AX element references. Read the screenshot dimensions and use **screen-point coordinates** for `--x` and `--y`. Map a point selected in the original PNG into the returned `screen_points` rectangle; do not pass PNG pixels or resized-preview coordinates directly. For a full-screen image, `x = screen.x + pixelX * screen.width / imageWidth`, and similarly for y. Use the current observation dimensions, not a fixed scale factor. Replace every placeholder below with the current observation and a button you have actually seen:
+Open the returned PNG. Standard mode returns a screenshot observation such as `o1` and may include accessibility references for inspection. Read the screenshot dimensions and use **screen-point coordinates** for `--x` and `--y`. Map a point selected in the original PNG into the returned `screen_points` rectangle; do not pass PNG pixels or resized-preview coordinates directly. For a full-screen image, `x = screen.x + pixelX * screen.width / imageWidth`, and similarly for y. Use the current observation dimensions, not a fixed scale factor. Replace every placeholder below with the current observation and a button you have actually seen:
 
 ```sh
 iphone-use --session "$SESSION" tap OBSERVATION_ID --x POINT_X --y POINT_Y --observe
@@ -81,7 +81,9 @@ Runner observations also include available elements; actions can use current ref
 
 After preparing the CLI and phone, follow the [Codex](plugins.md#codex-安装) or [Claude Code](plugins.md#claude-code-安装) installation steps. The client needs local Mac command execution and PNG-reading tools. The Codex plugin bundles local MCP action tools that call the CLI and return each action with its observation. Other clients use the CLI directly. It does not install the CLI or grant device access.
 
-The current plugin and portable skill require stable **CLI 0.4.0 or later**, with its matching Runner when using runner mode. CLI and plugin updates are separate; install from an available distribution channel and start a new client session after updating the plugin.
+[CLI 0.11.0](https://github.com/hughlee824/iphone-use/releases/tag/v0.11.0) ships with plugin ZIP **0.5.0**. The plugin and portable skill **0.5.0** require stable **CLI 0.4.0 or later**. Use the matching Runner for runner mode. Updating the CLI leaves installed plugins unchanged. Follow the [plugin upgrade steps](plugins.md#升级生效与卸载) and start a new client session.
+
+If your marketplace is pinned to an old tag, switch to the default branch before updating. In Codex, remove and re-add the marketplace. In Claude Code, back up the settings file that declares the source and remove only the old tag’s `ref` under `extraKnownMarketplaces.iphone-use.source` before adding the marketplace again. Ask your administrator about managed settings.
 
 Invoke `$iphone-use:iphone-use` in Codex, or `/iphone-use:iphone-use` in Claude Code, then send:
 
@@ -89,7 +91,9 @@ Invoke `$iphone-use:iphone-use` in Codex, or `/iphone-use:iphone-use` in Claude 
 
 If several phones are connected, specify which one to use. The agent must read the actual PNG, confirm the General page and report whether it disconnected a task-created session or preserved a borrowed one. A successful command or screenshot filename alone does not establish completion. If an input result is `unknown`, inspect the attached observation, or capture one if absent, before choosing the next action; never replay automatically.
 
-The plugin workflow opens one local preview by default, honors an explicit opt-out and reuses an existing preview. It closes task-created sessions and preserves borrowed sessions unless asked to disconnect. See [preview behavior](plugins.md#默认实时预览). Manual CLI `connect` does not open a browser. A command tool's background job ID is not a device session ID; collect the original command's output instead of starting it again.
+With CLI 0.11.0 and plugin 0.5.0, new Standard and Runner sessions that start their own preview automatically show a read-only Mac window. The CLI manages the window. Closing it keeps capture running. Ask for “no window” to keep background preview or “no preview” to skip both. The agent still reads the observation PNG and preserves borrowed connections and previews. See [preview behavior](plugins.md#默认实时预览).
+
+In a local interactive terminal, `connect` has the same window defaults. Use `--no-viewer` or `--no-prewarm-preview` to opt out. A command tool’s background job ID differs from the device session ID. Collect the original command’s output instead of starting it again.
 
 Review [privacy and data flow](privacy.md) before using personal apps. Other clients with local command execution and image reading can use the same loop through the [client adapters](plugins.md).
 

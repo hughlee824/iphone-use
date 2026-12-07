@@ -24,7 +24,7 @@ iPhone-use 的 CLI、客户端插件和通用 skill 安装器使用以下名称�
 
 ## 先检查环境
 
-插件与通用 skill **0.2.0 / 0.2.1 均要求稳定版 CLI 0.4.0 或更高版本**；Runner 使用与 CLI 配套的版本。最低版本要求不代表所有 macOS、iOS 或 App 均已验收，实际范围以对应发布说明为准。新安装使用各渠道实际已发布的版本，安装和升级步骤见[安装指南](install.md)。
+[CLI 0.11.0](https://github.com/hughlee824/iphone-use/releases/tag/v0.11.0) 附带插件 ZIP **0.5.0**。插件和通用 skill **0.5.0** 要求稳定版 **CLI 0.4.0 或更高版本**。若要使用两种模式的自动预览窗口，请配套使用 CLI 0.11.0。Runner 使用与 CLI 配套的版本。安装和升级步骤见[安装指南](install.md)。
 
 ```sh
 brew install hughlee824/tap/iphone-use
@@ -40,7 +40,7 @@ iphone-use --version
 
 ## Codex 安装
 
-以下是终端命令，已核对 Codex CLI 0.146.0。使用支持 `codex plugin --help` 的版本：
+在终端运行 `codex plugin --help`，确认有 `marketplace` 和 `add` 子命令。
 
 ```sh
 codex plugin marketplace add hughlee824/iphone-use
@@ -54,7 +54,7 @@ codex plugin list --marketplace iphone-use --json
 
 ## Claude Code 安装
 
-以下命令已在 Claude Code 2.1.250 上验收。在终端执行：
+在终端运行 `claude plugin --help`，确认有 `marketplace` 和 `install` 子命令。
 
 ```sh
 claude plugin marketplace add hughlee824/iphone-use
@@ -132,7 +132,7 @@ OpenCode 使用 `--agent opencode`。默认安装到当前项目 `.cursor/skills
 
 指定 Codex、Claude Code、DeepSeek Harness 作为安装目标会被拒绝并提示使用现有插件，避免同一个客户端增加第二份 skill。这些插件可以与独立安装在 Cursor/OpenCode 专用目录中的 skill 共存。安装器无法枚举组织下发、远程、自定义目录或显式加载的插件；在新会话检查实际 skill 列表，保留一个启用来源。扫描失败不会被视为无冲突。迁移必须显式处理已有来源，安装器不自动卸载或禁用其他工具管理的内容。
 
-不建议用第三方 `npx skills add ...` 替代上述命令：它不会运行我们的冲突检查，且目标 agent 参数不一定阻止共享目录被其他客户端扫描。通用 adapter 要求本机 shell、完整命令状态及真实 PNG 读图工具；云端 agent 或只有多模态模型但没有文件读图工具的客户端不满足真机操作条件。预览默认由 CLI 打开本机浏览器；设备会话和清理规则保持一致。
+不建议用第三方 `npx skills add ...` 替代上述命令：它不会运行我们的冲突检查，且目标 agent 参数不一定阻止共享目录被其他客户端扫描。通用 adapter 要求本机 shell、完整命令状态及真实 PNG 读图工具；云端 agent 或只有多模态模型但没有文件读图工具的客户端不满足真机操作条件。配套 CLI 默认管理[原生预览窗口](#默认实时预览)。
 
 安装器源码在 `packages/iphone-use-skill`，发布包通过 `python3 scripts/plugin/build-skill-package.py NEW_OUTPUT_DIRECTORY` 从共享源生成，再在输出目录执行 `npm pack --ignore-scripts`。不要直接发布缺少 skill 资源的源码子目录。自动化测试覆盖打包后的 npm exec、重复安装、兼容目录冲突、更新、卸载和文件保留。安装成功、agent 实际加载成功、真机任务成功须分别验收；不能把一个客户端的结果视为全部客户端的真机兼容承诺。
 
@@ -186,7 +186,10 @@ claude plugin marketplace update iphone-use
 claude plugin update iphone-use@iphone-use
 ```
 
-以上更新命令适用于跟随默认分支的 Git 来源。若曾固定 `v0.2.0` 标签，更新仍会留在该标签：Codex CLI 0.146.0 需要先 `codex plugin marketplace remove iphone-use`，再 `codex plugin marketplace add hughlee824/iphone-use`；Claude Code 2.1.250 可再次 `claude plugin marketplace add hughlee824/iphone-use` 切回默认分支。然后执行上面的更新命令。此处更换 Codex marketplace 来源会保留已安装插件，不是卸载插件。
+以上命令更新 Git 来源当前跟踪的分支或标签。如果曾固定旧标签（例如 `v0.10.0`）并希望跟随默认分支，先按客户端切换来源，再执行上面的更新命令。
+
+- **Codex CLI**：先执行 `codex plugin marketplace remove iphone-use`，再执行 `codex plugin marketplace add hughlee824/iphone-use`。移除 marketplace 会保留已安装的插件。
+- **Claude Code**：直接重新添加可能因 `extraKnownMarketplaces` 中的固定来源而失败。备份声明该来源的设置文件（用户级默认为 `~/.claude/settings.json`），仅移除 `extraKnownMarketplaces.iphone-use.source` 下固定旧标签的 `ref` 字段，保留其余设置，再执行 `claude plugin marketplace add hughlee824/iphone-use`。如果来源由组织管理，请联系管理员。
 
 重开客户端会话，核对安装缓存中 SKILL.md 的 workflow version，而非只看开发目录。发布方修改 skill/adapter 时必须同步三份客户端清单版本，再运行同步脚本更新仓库根清单；Claude 的版本缓存尤其需要版本号变化。正式包的 Runner 变化或签名过期时按 CLI 提示重新 setup。
 

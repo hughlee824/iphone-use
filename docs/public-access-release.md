@@ -1,6 +1,6 @@
 # Public access release
 
-The [website](https://iphone-use.com), CLI releases, Git marketplace and npm packages are separate distribution channels. Use release notes and package metadata for published versions; a source checkout or successful package install does not establish physical-device acceptance. The website is static; the plugin packages a skill, not an MCP service.
+The [website](https://iphone-use.com), CLI releases, Git marketplace and npm packages are separate distribution channels. Use release notes and package metadata for published versions; a source checkout or successful package install does not establish physical-device acceptance. The static website distributes installation instructions. Codex uses the plugin’s bundled local MCP server to call the CLI. Claude Code runs the CLI directly. Neither client requires a separately deployed service.
 
 ## Source ownership
 
