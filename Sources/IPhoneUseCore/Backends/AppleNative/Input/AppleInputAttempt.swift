@@ -30,6 +30,9 @@ final class AppleInputAttempt {
     var validatesTextResponder: Bool {
         action.textRegion == nil && (textInput != nil || target.textEditor != nil)
     }
+    lazy var checkEditorDisplay = NativeInputFrames.displayCheck(
+        backend: backend, context: screenContext, source: target.context)
+    var registeredKeyboardDuringInput = false
     var focusTapQueued = false
     var captures = 0
     var preInputChecks: [[String: Any]] = []
@@ -76,7 +79,12 @@ final class AppleInputAttempt {
         let pinch =
             action.kind == "pinch" ? try NativePinchPlan(gesture: target.gesture!, rotation: rotation) : nil
         self.hid = hid; self.visualGuard = visualGuard; self.screenContext = screenContext; self.timing = timing
-        inputFrames = try NativeInputFrames.prepare(backend: backend, context: screenContext, source: target.context)
+        if focusedContext != nil, target.textEditor != nil {
+            inputFrames = NativeInputFrames()
+        } else {
+            inputFrames = try NativeInputFrames.prepare(
+                backend: backend, context: screenContext, source: target.context)
+        }
         self.rotation = rotation; self.swipe = swipe; self.pinch = pinch
     }
 
@@ -146,16 +154,16 @@ final class AppleInputAttempt {
             check = try preflight(
                 stage: textInput?.usesPasteboard == true ? "before_clipboard" : "before_input")
             if case .pasteboard(let text) = textInput {
-                if let inputBudget { try inputFrames.verify(budget: inputBudget) }
+                if !validatesTextResponder, let inputBudget { try inputFrames.verify(budget: inputBudget) }
                 try stageClipboard(text)
                 // A clipboard operation can trigger UI. Recheck against the same
                 // source observation after staging; never replace the guard baseline.
-                check = try preflight(stage: "after_clipboard")
-                try backend.pasteboard!.checkOwnership()
+                guard let clipboard = backend.pasteboard else { throw NativeInputFrames.stale }
+                check = try clipboard.validateForPaste { try preflight(stage: "after_clipboard") }
             }
             try backend.cancellation.check()
             try backend.checkInputAvailability(budget: inputBudget)
-            if let inputBudget { try inputFrames.verify(budget: inputBudget) }
+            if !validatesTextResponder, let inputBudget { try inputFrames.verify(budget: inputBudget) }
             try timing.checkBeforeDispatch(now: ProcessInfo.processInfo.systemUptime)
         } catch let failure as ActionFailure {
             var result = failure.result ?? [:]
@@ -181,15 +189,11 @@ final class AppleInputAttempt {
                 throw IPhoneUseError("native_pasteboard_unavailable", pasteboardError)
             }
             if backend.pasteboard == nil {
-                let transport: NativeTransport
-                if let direct = backend.keyboardTunnel {
-                    transport = try direct.open(pasteboard: true)
-                } else if let tunnel = backend.tunnel {
-                    transport = try AppleServiceTransport(
-                        tunnel: tunnel, service: "com.apple.coredevice.pasteboardservice")
-                } else {
+                guard let tunnel = backend.tunnel else {
                     throw IPhoneUseError("native_pasteboard_unavailable", "Native tunnel is unavailable")
                 }
+                let transport = try AppleServiceTransport(
+                    tunnel: tunnel, service: "com.apple.coredevice.pasteboardservice")
                 backend.pasteboardTransport = transport
                 backend.pasteboard = NativeTextPasteboard(
                     pasteboardIO: AppleTextPasteboardIO(
@@ -209,8 +213,10 @@ final class AppleInputAttempt {
                 } catch { guardError = error; throw error }
             }
             try backend.pasteboard!.stage(text, sourceObservationID: action.reference.observation, beforeWrite: {
-                try checked(inputFrames.verify)
-            }, checkLifetime: { try checked(inputFrames.checkLifetime) })
+                try checked(validatesTextResponder ? checkEditorDisplay : inputFrames.verify)
+            }, checkLifetime: {
+                try checked(validatesTextResponder ? { try $0.check() } : inputFrames.checkLifetime)
+            })
         } catch {
             if let guardError { throw guardError }
             backend.pasteboardError = String(describing: error)

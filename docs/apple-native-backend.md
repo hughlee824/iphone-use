@@ -14,7 +14,7 @@ Device requests run serially in the session host. Connections, touch/key release
 
 Standalone standard `observe` requests a full-resolution decoded frame from a ready preview. Its first packet must arrive after the image request. The host verifies the preview binding again after AX completes. Without a ready preview it immediately requests a native PNG. If preview verification fails, the host discards both results and reads a native image and AX together. Eligible single-screen portrait iPhones reuse an Instruments screenshot connection. Duo and unverified rotations retain devicectl display selection.
 
-Input preflight keeps the image source of the original observation. A preview-backed target requires a fresh full-resolution frame from the same device, session, preview generation and display geometry. The host reads the active display and lock state before fetching pixels and again before dispatch. If the screenshot worker supports live state queries at action admission, both checks use its DeviceInfo channel and paired USB Lockdown session. They require distinct requests on the same worker generation and an increasing read sequence on the same Lockdown session. Otherwise both checks use independent `devicectl` queries. The host never changes query paths during an action. Only a JSON boolean `false` for `passcodeRequired` confirms unlock. A missing, invalid or stale reply, a locked device, a dark backlight or a display mismatch blocks dispatch. Obtain a new observation and choose the target again. The guard cannot switch to a native screenshot and continue the same input.
+Visual input preflight keeps the image source of the original observation. A preview-backed visual check requires a fresh full-resolution frame from the same device, session, preview generation and display geometry. The host reads the active display and lock state before fetching pixels and again before dispatch. If the screenshot worker supports live state queries at action admission, both checks use its DeviceInfo channel and paired USB Lockdown session. They require distinct requests on the same worker generation and an increasing read sequence on the same Lockdown session. Otherwise both checks use independent `devicectl` queries. The host never changes query paths during an action. Only a JSON boolean `false` for `passcodeRequired` confirms unlock. A missing, invalid or stale reply, a locked device, a dark backlight or a display mismatch blocks dispatch. Obtain a new observation and choose the target again. The guard cannot switch to a native screenshot and continue the same input.
 
 For preview-backed `tap`, `swipe`, `text-prepare` and non-editing key presses, the capture process compares decoded frames over a continuous 100 ms window. Only a tap requires the selected frame’s first packet to arrive at least 400 ms after host-side release. The two intervals overlap. See [post-action observation](actions.md#动作后观察) for the parallel AX read, refreshed PNG and recovery behavior. Coordinates use the observation’s screen-point rectangle and actual image dimensions.
 
@@ -26,13 +26,13 @@ On devices advertising multiple built-in touchscreens, standard mode matches the
 
 ## Keyboard and clipboard
 
-In standard mode, the first keyboard-backed `type` or `press` opens a USB/RSD tunnel and registers
-a session-owned keyboard. You can also run `text-prepare` before opening the editor, since
+In standard mode, the first keyboard-backed `type` or `press` registers a session-owned keyboard
+on the existing touch HID connection. You can also run `text-prepare` before opening the editor, since
 keyboard attachment can change the layout. Unscoped `type oN` binds the observed foreground
 text responder. `type oN:eN` binds the specified native editor. If it needs focus, the host
 checks the fully onscreen editor geometry, the screenshot and the live AX hit at the editor's
 center before tapping once. Once the keyboard is ready, both commands verify the original
-foreground responder before key dispatch and on both sides of clipboard staging. A focused
+foreground responder before key dispatch and on both sides of clipboard staging. These responder checks use live AX on the original reader lease and a live lock/display check. They acquire no images and do not require the preview to stay available. Dispatch requires a confirmed responder read started within the last 500 ms, including time spent waiting for AX and verifying clipboard ownership. Expired evidence requires a new observation. Lazy hardware keyboard registration can change focus as the software keyboard closes, so the first input requires two consecutive matches before sending keys or staging text. A focused
 editor may move partly offscreen. Typing and default Backspace stop if that editor becomes
 hidden or moves fully offscreen. For landscape typing, prepare the keyboard with
 `text-prepare`, visually confirm focus and supply the full field bounds with `--field-rect`. Explicit `--field-rect` on `type oN` retains visual checks. Subsequent actions reuse the prepared keyboard.
@@ -40,13 +40,13 @@ hidden or moves fully offscreen. For landscape typing, prepare the keyboard with
 observation or touch leaves the keyboard unregistered. After preparation, status
 reports `keyboard.serviceSource=rsd_registered`, `prepared=true` and the assigned service ID.
 
-This path holds a dedicated USB CoreDeviceProxy userspace tunnel, verifies the RSD device identity
-and opens the advertised HID port. The keyboard reports `keyboard.requiresMediaStream=false`.
-It opens no display service and leaves preview and recording ownership unchanged. The host performs the service RemoteXPC handshake, reads replies
-and requests service ID `0x100002001`. It verifies its keyboard by its unique name or by matching the assigned ID in the create reply to the sole new inventory entry.
-For Chinese or explicit paste, a second RemoteXPC socket on the same tunnel writes the general
-pasteboard under the usual backup and restoration rules. Modifier-down, Command-V and key release
-all use the original HID socket. Disconnect removes only the verified session keyboard.
+The keyboard reports `keyboard.transport=shared_hid` and `keyboard.requiresMediaStream=false`.
+Registration requests service ID `0x100002001`. The host verifies the session's unique product name
+or matches the assigned ID in the create reply to the sole new inventory entry.
+For Chinese or explicit paste, the host opens a separate pasteboard service on the paired tunnel.
+All key reports use the shared HID connection. Disconnect releases pressed keys and removes
+only the verified session keyboard before closing that connection. If the shared transport fails,
+reconnect before attempting further touch or keyboard input.
 A lost registration reply or unconfirmed removal is reported as uncertain.
 
 Check the actual editor after dispatch. The device can accept the connection and reports
@@ -55,7 +55,7 @@ The initial standard session and its observation checks still use the regular st
 
 Standard `type` supports ASCII key reports and literal clipboard paste. Editing shortcuts request selection or caret movement; the host cannot prove their app-specific effect. Unicode/multiline paste uses a transaction that preserves the original clipboard in memory. `text-finish` restores it only while ownership still matches. Process crashes, lost replies and concurrent clipboard writers limit restoration guarantees.
 
-Each pre-input stage compares a fresh image from the original source against the original observation. A request-relative dispatch budget prevents stale in-flight work; it does not expire an unchanged baseline merely because the agent spent time reasoning. Explicit caret exclusions are narrow, bound to the original observation, and never inferred from later differences. See [text commands](actions.md#实验性原生文字输入) and the [native text guard](native-text-phase-matching.md).
+Each visual pre-input stage compares a fresh image from the original source against the original observation. A request-relative dispatch budget prevents stale in-flight work; it does not expire an unchanged baseline merely because the agent spent time reasoning. Explicit caret exclusions are narrow, bound to the original observation, and never inferred from later differences. See [text commands](actions.md#实验性原生文字输入) and the [native text guard](native-text-phase-matching.md).
 
 Both modes also support explicit touch-paste staging without keyboard events; its [prepared outcome and cleanup contract](actions.md#纯剪贴板与触摸粘贴两种模式) differ from ordinary typing.
 
@@ -76,6 +76,6 @@ Recovery includes `automaticReplayAllowed=false`. Local IPC response loss does n
 
 ## Media and runtime limits
 
-Explicit preview/recording starts an independently owned media connection, without depending on either control mode. Touch and keyboard connections work independently of media. Input guards still require fresh pixels from the original source and validated display geometry. Lock state, backlight state and black pixels do not by themselves invalidate an observation. Both share streaming, decoding, recording and cleanup code; Runner input still uses XCTest. Ownership conflicts fail rather than stopping another client's stream. See [preview](local-preview.md) and [recording](runner-recording.md) for freshness recovery, orientation changes, validation and resource limits.
+Explicit preview/recording starts an independently owned media connection, without depending on either control mode. Touch and keyboard control work independently of media. Visual input guards require fresh pixels from the original source and validated display geometry. Lock state, backlight state and black pixels do not by themselves invalidate an observation. Both share streaming, decoding, recording and cleanup code; Runner input still uses XCTest. Ownership conflicts fail rather than stopping another client's stream. See [preview](local-preview.md) and [recording](runner-recording.md) for freshness recovery, orientation changes, validation and resource limits.
 
 Apple runtime/service interfaces are checked at their adapter boundaries but are not a stable public SDK contract. Unsupported shapes or signatures fail explicitly. Last-check-to-event races, app-defined shortcut behavior and transport uncertainty remain limitations. Test affected device paths after toolchain changes; host fakes alone cannot establish compatibility.

@@ -22,7 +22,6 @@ final class AppleDeviceBackend: SessionBackend {
     var buttonError: String?
     private var hidTransport: NativeTransport?
     var hid: NativeHIDAdapter?
-    var keyboardTunnel: KeyboardTunnel?
     var tunnel: ASPairedTunnel?
     var controlError: String?
     var controlErrorCode: String?
@@ -82,10 +81,7 @@ final class AppleDeviceBackend: SessionBackend {
             let input = makeHID(inputTransport, cancellation)
             let display = try NativeDisplay(cli!.read(["device", "info", "displays"]))
             try input.prepare(displayUniqueID: display.uniqueID)
-            input.registeredKeyboard = RegisteredKeyboard { [weak self] in
-                guard let self else { throw IPhoneUseError("native_session_closing", "Keyboard session closed") }
-                return try self.openKeyboardConnection()
-            }
+            input.registeredKeyboard = RegisteredKeyboard(transport: input.transport)
             hid = input
         } catch { try recordStartupFailure(error) }
         if axpReader != nil {
@@ -216,8 +212,6 @@ final class AppleDeviceBackend: SessionBackend {
         result.merge(pasteboard?.close() ?? ["pasteboardRestoreAcknowledged": true]) { _, new in new }
         pasteboardTransport?.cancel()
         pasteboardTransport = nil
-        if let keyboardTunnel { result["keyboardTunnelClosed"] = keyboardTunnel.close() }
-        keyboardTunnel = nil
         result.merge(cleanupFacts) { _, new in new }
         hidTransport?.cancel()
         buttonTransport?.cancel()
@@ -230,7 +224,6 @@ final class AppleDeviceBackend: SessionBackend {
         result["axAutomation"] = automation
         deviceLock = nil
         let connectionsClosed = result["tunnelReleaseAcknowledged"] as? Bool == true
-            && result["keyboardTunnelClosed"] as? Bool != false
             && result["recordingCleanupAcknowledged"] as? Bool == true
             && result["prewarmCleanupAcknowledged"] as? Bool != false
             && result["viewerCleanupAcknowledged"] as? Bool != false

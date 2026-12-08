@@ -1,6 +1,6 @@
 # Native text: observation-bound caret exception
 
-The current algorithm is `field-bound-caret-exclusion-v3`. Each visual pre-input stage uses **one fresh image from the original observation’s source**, either a full-resolution preview frame or a native screenshot. For preview focus checks, the AX worker waits after collecting the tree until the host receives the guard frame. It then rechecks the application, hit point, display and responder. This does not sample a blink cycle. Clipboard-based input still checks before staging and again before HID dispatch; both stages refer to the same original observation. The eight-second stage and thirty-second request deadlines remain.
+The current algorithm is `field-bound-caret-exclusion-v3`. Each visual pre-input stage uses **one fresh image from the original observation’s source**, either a full-resolution preview frame or a native screenshot. A focused native editor uses live AX and display state without a guard image. For a preview-backed tap to request focus, the AX worker waits after collecting the tree until the host receives the guard frame. It then rechecks the application, hit point, display and responder. This does not sample a blink cycle. Clipboard-based input still checks before staging and again before HID dispatch; both stages refer to the same original observation. The eight-second stage and thirty-second request deadlines remain.
 
 ## Confirming the region
 

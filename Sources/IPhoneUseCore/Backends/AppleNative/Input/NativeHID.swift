@@ -121,7 +121,7 @@ final class NativeHIDAdapter {
         if let registeredKeyboard {
             result["requestedServiceID"] = RegisteredKeyboard.requestedID
             result["serviceID"] = registeredKeyboard.serviceID
-            result["transport"] = "usb_userspace_rsd"
+            result["transport"] = "shared_hid"
             result["requiresMediaStream"] = false
             if keyboardReady {
                 result["registrationVerification"] = registeredKeyboard.inventoryVerified ? "inventory" : "create_reply"

@@ -33,12 +33,6 @@ extension AppleDeviceBackend {
         return try AppleInputAttempt(backend: self, action: action, target: target, textInput: textInput)
             .run(onInputStarted: onInputStarted)
     }
-    func openKeyboardConnection() throws -> NativeTransport {
-        guard let cli, let deviceLock else { throw IPhoneUseError("native_session_closing", "Keyboard session closed") }
-        let tunnel = try KeyboardTunnel(device: cli.device, ownership: deviceLock)
-        keyboardTunnel = tunnel
-        return try tunnel.open(pasteboard: false)
-    }
 
     func prepareText() throws -> [String: Any] {
         try cancellation.check()
@@ -52,7 +46,6 @@ extension AppleDeviceBackend {
         let alreadyPrepared = hid.keyboardStatus["prepared"] as? Bool == true
         let started = ProcessInfo.processInfo.systemUptime
         do { try hid.prepareKeyboard() } catch {
-            if !alreadyPrepared, hid.registeredKeyboard != nil { keyboardTunnel?.close() }
             throw ActionFailure(
                 code: (error as? ActionFailure)?.code ?? (error as? IPhoneUseError)?.code
                     ?? "native_keyboard_unavailable",

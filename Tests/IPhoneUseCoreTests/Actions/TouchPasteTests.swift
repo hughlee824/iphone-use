@@ -10,6 +10,7 @@ final class TouchPasteTestIO: NativeTextPasteboard.PasteboardAccess {
     var snapshots = 0
     var failRead = false
     var changeOnRead = false
+    var onRead: (() -> Void)?
     func snapshot() throws -> NativeTextPasteboard.Snapshot {
         snapshots += 1
         if snapshots == failSnapshotAt {
@@ -25,6 +26,7 @@ final class TouchPasteTestIO: NativeTextPasteboard.PasteboardAccess {
     }
     func read() throws -> [NativeTextPasteboard.Item] {
         if failRead { throw TransportError(description: "Read timed out", possiblySent: true) }
+        onRead?()
         if changeOnRead { count += 1 }
         return items
     }

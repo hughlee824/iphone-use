@@ -56,14 +56,47 @@ extension AppleInputAttempt {
     }
 
     func confirmTextFocus(stage: String, budget: NativeCaptureBudget) throws -> [String: Any] {
-        let frame = try textFocusFrame(budget: budget)
-        captures += 1
-        let confirmed = target.textEditor?.hasVisibleFocus(in: frame, on: screenContext.screen) == true
+        // Registering a hardware keyboard can asynchronously hide the software keyboard and
+        // change the responder. Require two independent matches before the first side effect.
+        try budget.beginValidation(source: NativeCaptureBudget.focusSource)
+        return try Self.checkEditorStages(stage, registered: registeredKeyboardDuringInput) {
+            try self.checkEditorFocus(stage: $0, budget: budget)
+        }
+    }
+
+    static func checkEditorStages<T>(_ stage: String, registered: Bool, check: (String) throws -> T) rethrows -> T {
+        if registered && stage != "after_clipboard" { _ = try check("after_keyboard_registration") }
+        return try check(stage)
+    }
+
+    private func checkEditorFocus(stage: String, budget: NativeCaptureBudget) throws -> [String: Any] {
+        guard let editor = target.textEditor, let cli = backend.cli, let reader = backend.axpReader else {
+            throw NativeInputFrames.stale
+        }
+        var checkedAt: Double?
+        let payload = try NativeInputFrames.focusPayload({
+            try reader.readFocus(device: cli.device, point: nil, frame: {
+                try self.checkEditorDisplay(budget)
+                checkedAt = ProcessInfo.processInfo.systemUptime
+            }, cancelled: {
+                self.backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= budget.deadline
+            })
+        }, checkCancellation: {
+            try self.backend.cancellation.check()
+            try budget.check()
+        })
+        try budget.check()
+        guard let checkedAt, let cutoff = payload["focusCheckUptime"] as? Double,
+            cutoff >= checkedAt, cutoff <= ProcessInfo.processInfo.systemUptime,
+            let snapshot = try? AXPSnapshot.decode(payload, device: cli.device) else {
+            throw focusFailure("Cannot verify the current foreground editor")
+        }
+        let confirmed = editor.matchesFocus(snapshot, source: target.context, screen: screenContext.screen.cgRect)
         let facts: [String: Any] = ["stage": stage, "sameTextResponderConfirmed": confirmed,
-                                    "captureSource": frame.metadata["captureSource"] ?? "unknown",
                                     "validation": "foreground_text_responder"]
         preInputChecks.append(facts)
-        guard confirmed else { throw focusFailure("The original editor no longer has confirmed keyboard focus", frame) }
+        guard confirmed else { throw focusFailure("The original editor no longer has confirmed keyboard focus") }
+        if stage != "after_keyboard_registration" { budget.focusCheckUptime = cutoff }
         return facts
     }
 
