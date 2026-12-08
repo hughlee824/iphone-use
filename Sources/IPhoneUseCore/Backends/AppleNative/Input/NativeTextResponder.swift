@@ -15,19 +15,23 @@ struct NativeTextResponder: Equatable {
         let metadata = capture.metadata
         guard metadata["axStatus"] as? String == "available", metadata["sourceTruncated"] as? Bool != true,
             let cleanup = metadata["axCleanup"] as? [String: Any],
-            let connection = cleanup["connectionLease"] as? [String: Any],
-            let lease = connection["generation"] as? String, UUID(uuidString: lease) != nil,
-            let bundle = metadata["axApplicationBundleId"] as? String, !bundle.isEmpty else { return nil }
+            let bundle = metadata["axApplicationBundleId"] as? String else { return nil }
+        self.init(nodes: capture.nodes, cleanup: cleanup, bundle: bundle, selecting: selected)
+    }
+
+    private init?(nodes: [AXNode], cleanup: [String: Any], bundle: String, selecting selected: AXNode?) {
+        guard !bundle.isEmpty, let connection = cleanup["connectionLease"] as? [String: Any],
+            let lease = connection["generation"] as? String, UUID(uuidString: lease) != nil else { return nil }
         let matches: [AXNode]
         if let selected, selected.attributes["attributeSource"] as? String == "axp-native-snapshot",
             let token = selected.attributes["nativeElement"] as? [String: Any],
             let pid = token["pid"] as? Int, let identity = token["objectID"] as? String {
-            matches = capture.nodes.filter {
+            matches = nodes.filter {
                 let element = $0.attributes["nativeElement"] as? [String: Any]
                 return element?["pid"] as? Int == pid && element?["objectID"] as? String == identity
             }
         } else if selected == nil {
-            matches = capture.nodes.filter { $0.attributes["keyboardFocus"] as? Bool == true }
+            matches = nodes.filter { $0.attributes["keyboardFocus"] as? Bool == true }
         } else { return nil }
         guard matches.count == 1, let node = matches.first,
             ["text_field", "search_field", "text_view"].contains(node.role),
@@ -38,6 +42,17 @@ struct NativeTextResponder: Equatable {
             let number = UInt64(objectID), number > 0, let field = Self.rect(node) else { return nil }
         self.lease = lease; self.bundle = bundle; self.pid = pid
         self.objectID = objectID; role = node.role; identifier = node.identifier; self.field = ScreenRect(field)
+    }
+
+    func matchesFocus(_ snapshot: AXPSnapshot, source: [String: Any], screen: CGRect) -> Bool {
+        guard source["displayRotation"] as? String == "rot0", source["nativeRotation"] as? String == "rot0",
+            snapshot.screen == screen, snapshot.displayID == source["displayID"] as? UInt64,
+            snapshot.displayUniqueID == nil || snapshot.displayUniqueID == source["displayUniqueID"] as? String,
+            (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) == 0,
+            let current = Self(nodes: snapshot.nodes, cleanup: snapshot.cleanup, bundle: snapshot.bundle,
+                               selecting: nil),
+            current.visibleField(on: ScreenRect(screen)) != nil else { return false }
+        return sameEditor(as: current)
     }
 
     func sameEditor(as other: Self?) -> Bool {

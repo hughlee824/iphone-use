@@ -27,6 +27,9 @@ final class NativeInputFrames {
         }
     }
 
+    // Already focused editors never need a coordinate frame or a live preview.
+    init() { preview = nil }
+
     init(source: String?, prepare: () -> Preview?) throws {
         switch source {
         case "preview_decoded_frame":
@@ -144,9 +147,7 @@ final class NativeInputFrames {
                 guard backend.cli?.device == identity.0, backend.generation == identity.1,
                     backend.tapWarmup?.frameForTap()?.state === prepared.state else { throw Self.stale }
             }
-            let worker = cli.nativeScreenshot?.worker
-            let generation = worker?.inputStateGeneration
-            var state = NativeInputState()
+            let display = displayCheck(backend: backend, context: context, source: source)
             return Preview(read: { deadline in
                 try current()
                 return try prepared.guardFrame(context: context, source: source, identity: identity, deadline: deadline)
@@ -156,21 +157,36 @@ final class NativeInputFrames {
                 try current()
             }, checkDisplay: { budget in
                 try current()
-                try budget.check()
-                let live: NativeDisplay
-                if let worker, let generation {
-                    guard worker.device == identity.0, cli.nativeScreenshot?.worker === worker else { throw Self.stale }
-                    let result = try worker.readInputState(generation: generation) {
-                        backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= budget.deadline
-                    }
-                    live = try state.validate(result)
-                } else {
-                    (live, _) = try NativeCaptureChecks.read { try cli.read($0, budget: budget) }
-                }
+                try display(budget)
                 try current()
-                try budget.check()
-                guard Self.displayMatches(live, context: context, source: source) else { throw Self.stale }
             })
+        }
+    }
+
+    // Keyboard focus and visual input share live lock/display validation, independently of frame ownership.
+    static func displayCheck(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any])
+        -> (NativeCaptureBudget) throws -> Void {
+        guard let cli = backend.cli else { return { _ in throw Self.stale } }
+        let worker = cli.nativeScreenshot?.worker
+        let generation = worker?.inputStateGeneration
+        var state = NativeInputState()
+        return { budget in
+            try backend.cancellation.check()
+            guard backend.cli?.device == cli.device, cli.device == source["deviceID"] as? String,
+                backend.generation == source["sessionGeneration"] as? String else { throw Self.stale }
+            try budget.check()
+            let live: NativeDisplay
+            if let worker, let generation {
+                guard worker.device == cli.device, cli.nativeScreenshot?.worker === worker else { throw Self.stale }
+                let result = try worker.readInputState(generation: generation) {
+                    backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= budget.deadline
+                }
+                live = try state.validate(result)
+            } else {
+                (live, _) = try NativeCaptureChecks.read { try cli.read($0, budget: budget) }
+            }
+            try budget.check()
+            guard Self.displayMatches(live, context: context, source: source) else { throw Self.stale }
         }
     }
 

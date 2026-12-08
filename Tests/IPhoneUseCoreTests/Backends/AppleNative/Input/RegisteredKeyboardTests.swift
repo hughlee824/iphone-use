@@ -7,12 +7,14 @@ private final class RegistrationTransport: NativeTransport {
     var services: [[String: Any]] = []
     var creations = 0, removals = 0
     var reports: [Data] = []
+    var destinations: [UInt64] = []
     var normalizedProduct: String?
+    var hideCreatedService = false
     var loseCreateReply = false
     var closed = false
 
     func request(_ message: [String: Any], timeout: TimeInterval) throws -> [String: Any] {
-        guard !closed else { throw KeyboardXPC.invalid }
+        guard !closed else { throw RegisteredKeyboard.invalid }
         let payload = try XCTUnwrap(message["payload"] as? [String: Any])
         if payload["connectedServices"] != nil { return ["connectedServices": services] }
         let create = try XCTUnwrap(payload["createService"] as? [String: Any])
@@ -21,19 +23,23 @@ private final class RegistrationTransport: NativeTransport {
         XCTAssertEqual(id, 0x100002001)
         creations += 1
         let product = try XCTUnwrap(service["Product"] as? String)
-        services.append(["_ServiceID": id, "Product": normalizedProduct ?? product])
-        if loseCreateReply { throw KeyboardXPC.invalid }
+        if !hideCreatedService {
+            services.append(["_ServiceID": id, "Product": normalizedProduct ?? product])
+        }
+        if loseCreateReply { throw TransportError(description: "Create reply lost", possiblySent: true) }
         return ["serviceID": id]
     }
     func send(_ message: [String: Any], timeout: TimeInterval) throws {
-        guard !closed else { throw KeyboardXPC.invalid }
+        guard !closed else { throw RegisteredKeyboard.invalid }
         let payload = try XCTUnwrap(message["payload"] as? [String: Any])
         if let remove = payload["removeService"] as? [String: Any] {
             XCTAssertEqual((remove["_0"] as? ASNativeUnsigned)?.value, 0x100002001)
-            removals += 1; services = []; return
+            removals += 1
+            services.removeAll { ($0["_ServiceID"] as? NSNumber)?.uint64Value == RegisteredKeyboard.requestedID }
+            return
         }
         let send = try XCTUnwrap(payload["send"] as? [String: Any])
-        XCTAssertEqual((send["_1"] as? ASNativeUnsigned)?.value, 0x100002001)
+        destinations.append(try XCTUnwrap(send["_1"] as? ASNativeUnsigned).value)
         reports.append(try XCTUnwrap(send["_0"] as? Data))
     }
     func cancel() { closed = true }
@@ -41,12 +47,14 @@ private final class RegistrationTransport: NativeTransport {
 
 final class RegisteredKeyboardTests: XCTestCase {
     func testPasteSendsModifierShortcutAndReleaseOnRegisteringConnection() throws {
-        var now = 0.0, opens = 0
-        let builtin = KeyboardTransport(), direct = RegistrationTransport()
-        let hid = NativeHIDAdapter(transport: builtin, cancellation: NativeCancellation(),
+        var now = 0.0
+        let direct = RegistrationTransport()
+        direct.services = KeyboardTransport().services
+        let hid = NativeHIDAdapter(transport: direct, cancellation: NativeCancellation(),
                                    wait: { now += $0 }, uptime: { now })
         try hid.prepare()
-        hid.registeredKeyboard = RegisteredKeyboard { opens += 1; return direct }
+        hid.registeredKeyboard = RegisteredKeyboard(transport: hid.transport)
+        XCTAssertEqual(hid.keyboardStatus["transport"] as? String, "shared_hid")
         XCTAssertEqual(hid.keyboardStatus["requiresMediaStream"] as? Bool, false)
         try hid.prepareKeyboard()
         try hid.prepareKeyboard()
@@ -54,29 +62,33 @@ final class RegisteredKeyboardTests: XCTestCase {
         XCTAssertEqual(hid.keyboardStatus["requiresMediaStream"] as? Bool, false)
         XCTAssertNil(hid.keyboardStatus["mediaRTPConfirmedAtPrepare"])
         _ = try hid.paste()
-        XCTAssertEqual(opens, 1)
         XCTAssertEqual(direct.creations, 1)
-        XCTAssertTrue(builtin.reports.isEmpty)
+        XCTAssertEqual(direct.destinations, Array(repeating: RegisteredKeyboard.requestedID, count: 3))
         XCTAssertEqual(direct.reports.map { Array($0.prefix(31)) }, [[0xe3], [0xe3, 0x19], []].map {
             Array(NativeKeyboard.report($0, timestamp: 0).prefix(31))
         })
         XCTAssertEqual(hid.closeKeyboard()["keyboardRemoveAcknowledged"] as? Bool, true)
         _ = hid.closeKeyboard()
         XCTAssertEqual(direct.removals, 1)
-        XCTAssertTrue(direct.closed)
+        XCTAssertFalse(direct.closed)
+        try hid.prepare()
+        try hid.report(contact: false, point: (10, 10))
+        XCTAssertEqual(direct.destinations.last, 987)
+        XCTAssertThrowsError(try hid.sendKeys([0x04]))
     }
 
     func testCollisionAndReplacementPreserveForeignKeyboard() throws {
         let transport = RegistrationTransport()
         let occupied: [[String: Any]] = [["_ServiceID": UInt64(0x100002001), "Product": "another owner"]]
         transport.services = occupied
-        let first = RegisteredKeyboard { transport }
+        let first = RegisteredKeyboard(transport: transport)
         XCTAssertThrowsError(try first.prepare())
         XCTAssertEqual(transport.creations, 0)
+        XCTAssertFalse(transport.closed)
         XCTAssertEqual(first.close()["keyboardRemovalRequired"] as? Bool, false)
 
         let secondTransport = RegistrationTransport()
-        let second = RegisteredKeyboard { secondTransport }
+        let second = RegisteredKeyboard(transport: secondTransport)
         _ = try second.prepare()
         secondTransport.services = occupied
         XCTAssertEqual(second.close()["keyboardRemoveAcknowledged"] as? Bool, false)
@@ -86,7 +98,7 @@ final class RegisteredKeyboardTests: XCTestCase {
     func testNormalizedInventoryBindsNewIDToCreateReceiptAndRechecksBeforeRemoval() throws {
         let transport = RegistrationTransport()
         transport.normalizedProduct = "Keyboard"
-        let keyboard = RegisteredKeyboard { transport }
+        let keyboard = RegisteredKeyboard(transport: transport)
         XCTAssertEqual(try keyboard.prepare(), RegisteredKeyboard.requestedID)
         XCTAssertFalse(keyboard.inventoryVerified)
         transport.services[0]["Product"] = "replacement"
@@ -94,10 +106,43 @@ final class RegisteredKeyboardTests: XCTestCase {
         XCTAssertEqual(transport.removals, 0)
     }
 
+    func testUnverifiedCreationRetiresSharedConnectionWithoutGuessingOwnership() throws {
+        let transport = RegistrationTransport()
+        transport.services = KeyboardTransport().services
+        let hid = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation())
+        try hid.prepare()
+        hid.registeredKeyboard = RegisteredKeyboard(transport: transport)
+        transport.hideCreatedService = true
+        XCTAssertThrowsError(try hid.prepareKeyboard())
+        XCTAssertTrue(transport.closed)
+        XCTAssertFalse(hid.isAvailable)
+        XCTAssertThrowsError(try hid.prepareKeyboard())
+        XCTAssertEqual(transport.creations, 1)
+        XCTAssertEqual(hid.closeKeyboard()["keyboardRemoveAcknowledged"] as? Bool, false)
+        XCTAssertEqual(transport.removals, 0)
+    }
+
+    func testLostCreateReplyMakesSharedControlUnavailable() throws {
+        let transport = RegistrationTransport()
+        transport.services = KeyboardTransport().services
+        let hid = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation())
+        try hid.prepare()
+        hid.registeredKeyboard = RegisteredKeyboard(transport: transport)
+        transport.loseCreateReply = true
+        XCTAssertThrowsError(try hid.prepareKeyboard()) { error in
+            XCTAssertEqual((error as? ActionFailure)?.possiblyExecuted, true)
+        }
+        XCTAssertFalse(hid.isAvailable)
+        XCTAssertThrowsError(try hid.prepareKeyboard())
+        XCTAssertEqual(transport.creations, 1)
+        XCTAssertEqual(hid.closeKeyboard()["keyboardRemoveAcknowledged"] as? Bool, false)
+        XCTAssertEqual(transport.removals, 0)
+    }
+
     func testCreateReplyLostNeverRegistersAgainOrSendsKeys() {
         let transport = RegistrationTransport()
         transport.loseCreateReply = true
-        let keyboard = RegisteredKeyboard { transport }
+        let keyboard = RegisteredKeyboard(transport: transport)
         XCTAssertThrowsError(try keyboard.prepare())
         XCTAssertThrowsError(try keyboard.prepare())
         XCTAssertThrowsError(try keyboard.send(NativeKeyboard.report([0xe3, 0x19], timestamp: 0)))

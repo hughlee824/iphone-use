@@ -97,6 +97,7 @@ struct NativeKeyboardAttachment {
 extension AppleInputAttempt {
     func prepareKeyboardForInput() throws {
         if validatesTextResponder {
+            registeredKeyboardDuringInput = hid.registeredKeyboard != nil && !hid.keyboardReady
             _ = try backend.prepareText()
             return
         }

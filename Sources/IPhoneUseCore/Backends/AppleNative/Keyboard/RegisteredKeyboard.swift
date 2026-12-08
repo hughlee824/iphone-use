@@ -1,21 +1,21 @@
 import Foundation
 import CoreFoundation
 
-// One registration attempt per lease. A lost create reply can leave a surface on
-// the device. Retiring its connection is safe, guessing a service to remove isn't.
+// The session owns the shared HID connection. Only remove our verified service.
+// Never replay a registration or guess the service ID after a lost create reply.
 final class RegisteredKeyboard {
-    private let open: () throws -> NativeTransport
+    static let invalid = IPhoneUseError("native_keyboard_protocol", "Invalid RemoteXPC keyboard message")
+    private let transport: NativeTransport
     static let requestedID: UInt64 = 0x100002001
     private let product = "iPhone-use keyboard " + UUID().uuidString
-    private var transport: NativeTransport?
     private var registeredEntry: NSDictionary?
     private(set) var inventoryVerified = false
     private var attempted = false
     private(set) var registrationMayExist = false
     private(set) var serviceID: UInt64?
 
-    init(open: @escaping () throws -> NativeTransport) {
-        self.open = open
+    init(transport: NativeTransport) {
+        self.transport = transport
     }
 
     private func envelope(_ payload: [String: Any]) -> [String: Any] {
@@ -28,60 +28,55 @@ final class RegisteredKeyboard {
             throw IPhoneUseError("native_keyboard_unavailable", "RSD registration already attempted; reconnect")
         }
         attempted = true
-        let channel = try open()
-        transport = channel
-        do {
-            let before = try inventory(channel)
-            guard !before.contains(where: { identifier($0["_ServiceID"]) == Self.requestedID }) else {
-                throw IPhoneUseError("native_keyboard_collision", "Requested keyboard identity is already in use")
-            }
-            registrationMayExist = true
-            let response = try channel.request(envelope(["createService": ["_0": descriptor]]), timeout: 5)
-            guard response["error"] == nil else { throw KeyboardXPC.invalid }
-            let id: UInt64
-            if let assigned = response["serviceID"] {
-                guard let valid = identifier(assigned) else { throw KeyboardXPC.invalid }
-                id = valid
-            } else { id = Self.requestedID }
-            guard !before.contains(where: { identifier($0["_ServiceID"]) == id }) else { throw KeyboardXPC.invalid }
-            Thread.sleep(forTimeInterval: 0.3)
-            let after = try inventory(channel)
-            let listed = after.filter { identifier($0["_ServiceID"]) == id }
-            // The device may normalize Product. Bind its explicit create receipt to the
-            // single inventory addition on this same exclusive HID connection.
-            let prior = Set(before.compactMap { identifier($0["_ServiceID"]) })
-            let additions = after.filter { !prior.contains(identifier($0["_ServiceID"]) ?? 0) }
-            let matchedName = owns(id, in: after)
-            let receipt = identifier(response["serviceID"]) == id && listed.count == 1 && additions.count == 1
-                && after.count == before.count + 1
-            guard matchedName || receipt else {
-                throw IPhoneUseError(
-                    "native_keyboard_ownership_unknown", "Cannot bind create reply to a new HID service")
-            }
-            inventoryVerified = matchedName
-            registeredEntry = listed.first as NSDictionary?
-            serviceID = id
-            return id
-        } catch { channel.cancel(); throw error }
+        let before = try inventory()
+        guard !before.contains(where: { identifier($0["_ServiceID"]) == Self.requestedID }) else {
+            throw IPhoneUseError("native_keyboard_collision", "Requested keyboard identity is already in use")
+        }
+        registrationMayExist = true
+        let response = try transport.request(envelope(["createService": ["_0": descriptor]]), timeout: 5)
+        guard response["error"] == nil else { throw Self.invalid }
+        let id: UInt64
+        if let assigned = response["serviceID"] {
+            guard let valid = identifier(assigned) else { throw Self.invalid }
+            id = valid
+        } else { id = Self.requestedID }
+        guard !before.contains(where: { identifier($0["_ServiceID"]) == id }) else { throw Self.invalid }
+        let after = try inventory()
+        let listed = after.filter { identifier($0["_ServiceID"]) == id }
+        // The device may normalize Product. Bind its explicit create receipt to the
+        // single inventory addition on this same exclusive HID connection.
+        let prior = Set(before.compactMap { identifier($0["_ServiceID"]) })
+        let additions = after.filter { !prior.contains(identifier($0["_ServiceID"]) ?? 0) }
+        let matchedName = owns(id, in: after)
+        let receipt = identifier(response["serviceID"]) == id && listed.count == 1 && additions.count == 1
+            && after.count == before.count + 1
+        guard matchedName || receipt else {
+            throw IPhoneUseError(
+                "native_keyboard_ownership_unknown", "Cannot bind create reply to a new HID service")
+        }
+        inventoryVerified = matchedName
+        registeredEntry = listed.first as NSDictionary?
+        serviceID = id
+        return id
     }
 
     func send(_ report: Data) throws {
-        guard let transport, let serviceID else { throw KeyboardXPC.invalid }
+        guard let serviceID else { throw Self.invalid }
         try transport.send(envelope(["send": ["_0": report, "_1": nativeUInt(serviceID)]]), timeout: 3)
     }
 
     func close() -> [String: Any] {
         let required = registrationMayExist
         var facts: [String: Any] = ["keyboardServiceSource": "rsd_registered", "keyboardRemovalRequired": required]
-        defer { transport?.cancel(); transport = nil; serviceID = nil }
-        if let transport, let serviceID {
+        defer { serviceID = nil }
+        if let serviceID {
             do {
-                let current = try inventory(transport)
+                let current = try inventory()
                 let listed = current.filter { identifier($0["_ServiceID"]) == serviceID }
                 let sameReceipt = !inventoryVerified && listed.count == 1 && registeredEntry?.isEqual(listed[0]) == true
                 if owns(serviceID, in: current) || sameReceipt {
                     try transport.send(envelope(["removeService": ["_0": nativeUInt(serviceID)]]), timeout: 3)
-                    let remaining = try inventory(transport)
+                    let remaining = try inventory()
                     registrationMayExist = remaining.contains { identifier($0["_ServiceID"]) == serviceID }
                 } else if !current.contains(where: { identifier($0["_ServiceID"]) == serviceID }) {
                     registrationMayExist = false
@@ -92,10 +87,10 @@ final class RegisteredKeyboard {
         return facts
     }
 
-    private func inventory(_ channel: NativeTransport) throws -> [[String: Any]] {
-        let response = try channel.request(envelope(["connectedServices": [:]]), timeout: 4)
+    private func inventory() throws -> [[String: Any]] {
+        let response = try transport.request(envelope(["connectedServices": [:]]), timeout: 4)
         guard let services = response["connectedServices"] as? [[String: Any]],
-            services.allSatisfy({ identifier($0["_ServiceID"]) != nil }) else { throw KeyboardXPC.invalid }
+            services.allSatisfy({ identifier($0["_ServiceID"]) != nil }) else { throw Self.invalid }
         return services
     }
     private func identifier(_ value: Any?) -> UInt64? {

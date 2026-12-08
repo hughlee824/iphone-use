@@ -31,6 +31,13 @@ extension NativeHIDAdapter {
             keyboardReady = true
             keyboardCleanup = nil
         } catch {
+            // A lost or unverifiable creation may leave a keyboard attached until the
+            // owning channel closes. Never remove an unverified service by guessed ID.
+            if error is TransportError || registeredKeyboard?.registrationMayExist == true {
+                surface = nil
+                surfaceDisplayUniqueID = nil
+                transport.cancel()
+            }
             throw ActionFailure(
                 code: "native_keyboard_unavailable", description: String(describing: error),
                 possiblyExecuted: registeredKeyboard?.registrationMayExist == true,

@@ -123,6 +123,18 @@ final class NativeTextPasteboard {
         return result
     }
 
+    // The clipboard can change while a live editor or the display is being checked.
+    func validateForPaste<T>(_ checkTarget: () throws -> T) throws -> T {
+        let target = try checkTarget()
+        do {
+            try checkOwnership()
+        } catch let conflict as IPhoneUseError where conflict.code == "native_pasteboard_changed" {
+            throw ActionFailure(code: conflict.code, description: conflict.description,
+                                possiblyExecuted: false, requiresObservation: true)
+        }
+        return target
+    }
+
     func checkOwnership() throws {
         guard let owned, !writeUncertain, try pasteboardIO.snapshot() == owned,
             try pasteboardIO.read() == payload, try pasteboardIO.snapshot() == owned

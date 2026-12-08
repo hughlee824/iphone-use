@@ -134,13 +134,11 @@ struct RunnerUSBTransport {
 final class RunnerSocket {
     private var descriptor: Int32
     var deadline: TimeInterval
-    private let name: String
-    private let errorPrefix: String
+    private let name = "Runner USB"
+    private let errorPrefix = "runner_socket"
     private var lineBuffer = Data()
 
-    init(ownedDescriptor: Int32, deadline: TimeInterval, keyboardService: Bool = false) throws {
-        name = keyboardService ? "RSD keyboard" : "Runner USB"
-        errorPrefix = keyboardService ? "native_keyboard_socket" : "runner_socket"
+    init(ownedDescriptor: Int32, deadline: TimeInterval) throws {
         descriptor = ownedDescriptor
         self.deadline = deadline
         var one: Int32 = 1

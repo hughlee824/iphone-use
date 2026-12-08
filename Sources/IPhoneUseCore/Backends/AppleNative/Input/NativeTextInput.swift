@@ -73,8 +73,7 @@ struct NativeInputTiming {
     }
 
     func checkBeforeDispatch(now: TimeInterval) throws {
-        // Clipboard ownership checks after the last capture share that capture's
-        // budget. They cannot leave a matching but now-old frame fit for dispatch.
+        // Clipboard ownership checks also consume the final validation's lifetime.
         guard let budget = finalCaptureBudget, budget.validationStartedAt != nil, now.isFinite,
             now < budget.deadline
         else {
@@ -82,6 +81,15 @@ struct NativeInputTiming {
                 code: "stale_observation",
                 description: "Input validation deadline expired; observe again before input",
                 possiblyExecuted: false, requiresObservation: true, result: ["inputTiming": result])
+        }
+        if budget.validationSource == NativeCaptureBudget.focusSource {
+            guard let cutoff = budget.focusCheckUptime, let start = budget.validationStartedAt,
+                cutoff >= start, cutoff <= now, now - cutoff <= 0.5 else {
+                throw ActionFailure(
+                    code: "native_keyboard_focus_unverified",
+                    description: "Editor focus evidence expired; observe again before input",
+                    possiblyExecuted: false, requiresObservation: true, result: ["inputTiming": result])
+            }
         }
     }
 
@@ -105,6 +113,9 @@ final class NativeCaptureBudget {
     let purpose: Purpose
     let noteDisplay: ((NativeDisplay) -> Void)?
     let screenshotStartDeadline: TimeInterval?
+    static let focusSource = "ax_focus_request"
+    // Timestamp immediately before the responder read, not when its reply arrived.
+    var focusCheckUptime: TimeInterval?
     private(set) var validationSource: String?
     private(set) var validationStartedAt: TimeInterval?
     var deadline: TimeInterval {
