@@ -68,7 +68,40 @@ static void CheckKeyboardWindow(NSString *mode) {
     Check(items.count == (miss ? 2 : 20));
     if (!miss) Check([items[4][@"attributes"][@"2025"] isEqual:@NO] && items[4][@"parent"] == NSNull.null);
 }
+static void CheckKeyboardCandidates(void) {
+    id root = Token(1), keyboard = Token(2), letter = Token(3), field = Token(4);
+    id remote = Token(4); [remote setPid:@456]; // Same object ID as the field, different process.
+    NSDictionary *row = Node(Token(5), @"UIView", @[Node(letter, @"UIAccessibilityElementKBKey", @[], nil)], nil);
+    NSDictionary *keys = Node(keyboard, @"UIKeyboardLayoutStar", @[row, Node(remote, @"AXRemoteElement", @[], nil)], nil);
+    NSDictionary *tree = Node(root, @"UIApplication", @[keys, Node(field, @"UITextField", @[], nil)], nil);
+    for (NSArray *candidates in @[@[], @[field], @[Token(3)], @[Token(2)]]) {
+        __block NSUInteger batches = 0, scalars = 0;
+        NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token) {
+            if (attr == 52 && token == root) return tree;
+            if (attr == 63 && [params[@"parameter"] isEqual:@3015]) return candidates;
+            if (attr == 52) {
+                Check(token == keyboard && [params[@"parameter"][@"attributes"] isEqual:@[@2025]]);
+                batches++;
+                // The key disappeared between snapshots. Its visibility must still be read individually.
+                return Node(keyboard, @"", @[], @YES);
+            }
+            Check(attr == 63 && [params[@"parameter"] isEqual:@2025] && token == candidates.firstObject);
+            scalars++;
+            return @NO;
+        });
+        BOOL keyCandidate = ASAXSame(candidates.firstObject, letter);
+        BOOL rootCandidate = ASAXSame(candidates.firstObject, keyboard);
+        Check(batches == (keyCandidate || rootCandidate));
+        Check(scalars == (keyCandidate || candidates.firstObject == field));
+        Check([result[@"keyboardBatchedCandidateCount"] unsignedIntegerValue] == rootCandidate);
+        NSDictionary *layout = result[@"tree"][@"children"][0];
+        if (keyCandidate) Check([layout[@"children"][0][@"children"][0][@"attributes"][@"2025"] isEqual:@NO]);
+        if (rootCandidate) Check([layout[@"attributes"][@"2025"] isEqual:@YES]);
+        if (candidates.firstObject == field) Check([result[@"tree"][@"children"][1][@"attributes"][@"2025"] isEqual:@NO]);
+    }
+}
 int main(void) { @autoreleasepool {
+    CheckKeyboardCandidates();
     for (NSString *mode in @[@"hit", @"miss", @"partial", @"wrongRoot", @"wrongWindow"]) CheckKeyboardWindow(mode);
     id root=Token(1),keyboard=Token(2),letter=Token(3),next=Token(4),field=Token(5),extra=Token(6);
     id changed=Token(11); [changed setIsApplicationElement:@YES];
@@ -107,11 +140,18 @@ int main(void) { @autoreleasepool {
     Check(supplement[@"parent"]==NSNull.null && [supplement[@"reportedChildCount"] isEqual:@2]);
     Check([supplement[@"attributes"][@"2025"] isEqual:@NO]);
     Check(tree[@"UIAccessibilitySnapshotKeyAttributes"][@2025]==nil);
+    // A batch can contain the key but omit its visibility. Only that key needs another read.
+    __block NSUInteger keyReads=0;
     NSDictionary *partial=ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token){
+        if(attr==52 && token==keyboard)return Node(keyboard,@"",@[
+            Node(letter,@"",@[],nil),Node(next,@"",@[],@YES)],@YES);
+        if(attr==63 && token==letter){Check([params[@"parameter"] isEqual:@2025]);keyReads++;return @NO;}
         if(attr==63 && token==field)return nil;
         if(attr==52 && token==extra)return Node(extra,@"Composite",@[],nil);
         return read(attr,params,token);
     });
+    Check(keyReads==1 && [partial[@"keyboardBatchedCandidateCount"] isEqual:@1]);
+    Check([partial[@"tree"][@"children"][0][@"children"][0][@"attributes"][@"2025"] isEqual:@NO]);
     Check(partial[@"tree"][@"children"][1][@"attributes"][@"2025"]==NSNull.null);
     Check(partial[@"supplementalElements"][0][@"attributes"][@"2025"]==NSNull.null);
     Check([partial[@"tree"][@"children"][0][@"children"][1][@"attributes"][@"2025"] isEqual:@YES]);

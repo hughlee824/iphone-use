@@ -88,14 +88,22 @@ static void CollectVisibleValues(NSDictionary *node, NSMutableDictionary *values
     for (NSDictionary *child in node[@"children"]) CollectVisibleValues(child,values);
 }
 
-static NSArray *Candidates(id root, ASAXCollectionRead read) {
+static NSString *TokenIdentity(id token) {
+    return [NSString stringWithFormat:@"%@/%@", [token valueForKey:@"pid"], [[token valueForKey:@"objectID"] stringValue]];
+}
+static BOOL HasCandidate(NSDictionary *record, NSSet *candidates) {
+    if ([candidates containsObject:TokenIdentity(record[@"UIAccessibilitySnapshotKeyElement"])]) return YES;
+    for (NSDictionary *child in record[@"UIAccessibilitySnapshotKeyChildren"])
+        if (HasCandidate(child, candidates)) return YES;
+    return NO;
+}
+static NSArray *Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen) {
     id tokens = read(63, @{@"parameter": @3015}, root);
     if (![tokens isKindOfClass:NSArray.class] || [tokens count] > 256) ASAXFail(@"AX candidate budget or shape invalid");
-    NSMutableSet *seen = [NSMutableSet new];
     for (id token in tokens) {
         if (!ASAXToken(token) || ![[token valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]])
             ASAXFail(@"AX candidate identity invalid");
-        NSString *identity = [[token valueForKey:@"objectID"] stringValue];
+        NSString *identity = TokenIdentity(token);
         if ([seen containsObject:identity]) ASAXFail(@"AX duplicate candidate");
         [seen addObject:identity];
     }
@@ -167,11 +175,13 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     ASNativeTimingCollect(timings, @"ax.structure_export", received);
     mark = ASNativeTimingCollect(timings, @"ax.structure", mark);
     NSMutableSet *identities = [NSMutableSet new]; CollectIdentities(exported, identities);
-    NSArray *tokens = Candidates(root, read);
+    NSMutableSet *candidateIDs = [NSMutableSet new];
+    NSArray *tokens = Candidates(root, read, candidateIDs);
     mark = ASNativeTimingCollect(timings, @"ax.candidates", mark);
     NSMutableDictionary *keyboardValues = [NSMutableDictionary new];
     NSMutableArray *roots = [NSMutableArray new]; FindKeyboardRecords(tree, roots);
-    if (roots.count == 1) {
+    // A keyboard subtree can outlive its keys in the candidate list during dismissal.
+    if (roots.count == 1 && HasCandidate(roots.firstObject, candidateIDs)) {
         id token = roots.firstObject[@"UIAccessibilitySnapshotKeyElement"];
         NSMutableDictionary *batchOptions = [options mutableCopy]; batchOptions[@"attributes"] = @[@2025];
         id batch = read(52, @{@"parameter": batchOptions}, token);
