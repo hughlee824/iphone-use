@@ -73,30 +73,23 @@ enum NativeRTCPReport: Equatable {
 
 }
 
-// RTP starts at an arbitrary sequence number and the receiver may join after stream startup.
-// Measure both counters relative to the first sender report. A missing
-// tail stays outstanding across reports until RTP catches up. Decoder continuity is checked
-// separately, so crossing a sequence gap still requires a complete, decodable image.
+// The sender counts packets from stream start. The receiver normalizes the first
+// RTP sequence to 1. Never infer an offset from arrival order: even the first SR
+// can overtake video, and a missed stream prefix is indistinguishable from loss.
 struct NativeRTPSenderProgress {
     private var lastSent: UInt32?
-    private var expected: UInt32?
+    private var reportedAt: TimeInterval?
 
-    mutating func accept(sent: UInt32, receivedThrough: UInt32, idle: Bool) -> Bool {
-        let advance = sent &- (lastSent ?? sent)
+    mutating func accept(sent: UInt32, at time: TimeInterval) -> Bool {
         // Half-range serial arithmetic accepts UInt32 wrap but ignores delayed older reports.
-        guard Int32(bitPattern: advance) >= 0 else { return false }
+        if let lastSent, Int32(bitPattern: sent &- lastSent) < 0 { return false }
         lastSent = sent
-        expected = (expected ?? receivedThrough) &+ advance
-        // While flowing, RTP can arrive ahead of its report. Never credit packets from an
-        // already idle screen against a later change, or erase an outstanding deficit.
-        if idle { _ = confirmIdle(receivedThrough: receivedThrough) }
+        reportedAt = time
         return true
     }
 
-    mutating func confirmIdle(receivedThrough: UInt32) -> Bool {
-        guard let expected else { return true }
-        guard Int32(bitPattern: receivedThrough &- expected) >= 0 else { return false }
-        self.expected = receivedThrough
-        return true
+    func confirmsIdle(receivedThrough: UInt32, lastPacket: TimeInterval, now: TimeInterval) -> Bool {
+        guard let reportedAt, reportedAt >= lastPacket, (0..<5).contains(now - reportedAt) else { return false }
+        return lastSent == receivedThrough
     }
 }

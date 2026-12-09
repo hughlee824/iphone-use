@@ -44,8 +44,7 @@ extension NativeRTPReceiver {
         incomingReports += 1; lastIncomingReport = now()
         var current = true
         let report = NativeRTCPReport.parse(Array(bytes.prefix(count)), expectedSSRC: expectedSSRC) { sent in
-            current = self.senderProgress.accept(sent: sent, receivedThrough: self.receivedThrough,
-                idle: self.lastPacket.map { self.now() - $0 >= 0.5 } ?? false)
+            current = self.senderProgress.accept(sent: sent, at: self.now())
         }
         guard current else { return }
         switch report {

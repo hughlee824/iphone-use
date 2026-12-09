@@ -10,9 +10,8 @@ extension NativeRTPReceiver {
             let time = now()
             guard failed == nil, !peerEnded, expectedSSRC != nil, snapshotFormatSupported,
                 let lastPacket, time - lastPacket >= 0.5,
-                let lastReport, let lastValidatedReport, lastValidatedReport >= lastPacket,
-                (0..<5).contains(time - lastReport), (0..<5).contains(time - lastValidatedReport),
-                senderProgress.confirmIdle(receivedThrough: receivedThrough)
+                let lastReport, (0..<5).contains(time - lastReport),
+                senderProgress.confirmsIdle(receivedThrough: receivedThrough, lastPacket: lastPacket, now: time)
             else { return nil }
             return snapshots?.idleInputFrame()
         }

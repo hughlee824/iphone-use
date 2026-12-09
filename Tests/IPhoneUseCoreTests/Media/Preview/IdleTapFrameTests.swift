@@ -18,7 +18,7 @@ extension NativePreviewTests {
             }
             Thread.sleep(forTimeInterval: 0.55)
             XCTAssertThrowsError(try read(first.metadata))
-            receiver.queue.sync { receiver.lastValidatedReport = receiver.now() }
+            report(2, to: receiver)
             XCTAssertThrowsError(try prepared.observationFrame(binding, deadline: deadline))
             XCTAssertThrowsError(try prepared.guardFrame(context: context, source: first.metadata,
                                                          identity: identity, deadline: deadline))
@@ -34,7 +34,7 @@ extension NativePreviewTests {
             XCTAssertThrowsError(try prepared.verifyGuardFrame(same, deadline: deadline))
             Thread.sleep(forTimeInterval: 0.55)
             XCTAssertThrowsError(try read(first.metadata))
-            receiver.queue.sync { receiver.lastValidatedReport = receiver.now() }
+            report(3, to: receiver)
             let newer = try read(first.metadata)
             XCTAssertEqual(newer.metadata["previewFrameSequence"] as? Int, next.sequence)
             try prepared.verifyGuardFrame(newer, deadline: deadline)
@@ -46,9 +46,9 @@ extension NativePreviewTests {
     func testIdleTapRejectsStaleHeartbeatAndIncompletePacket() throws {
         try withStandalonePreview { _, _, receiver, _, _ in
             Thread.sleep(forTimeInterval: 0.55)
-            receiver.queue.sync { receiver.lastValidatedReport = receiver.now() - 6 }
+            receiver.queue.sync { _ = receiver.senderProgress.accept(sent: 1, at: receiver.now() - 6) }
             XCTAssertNil(receiver.idleTapFrame())
-            receiver.queue.sync { receiver.lastValidatedReport = receiver.now() }
+            report(1, to: receiver)
             XCTAssertNotNil(receiver.idleTapFrame())
             let partial = Data([0x80, 100, 0, 2, 0, 0, 0, 2, 0, 0, 0, 123, 40, 1, 1])
             receiver.snapshots?.receive(partial, at: receiver.now())
@@ -119,47 +119,89 @@ extension NativePreviewTests {
         }
     }
 
-    func testIdleTapTracksArbitraryStartAndWrappedSenderProgress() {
+    func testIdleTapTracksWrappedSenderCountAndRejectsOldReports() {
         var progress = NativeRTPSenderProgress()
-        XCTAssertTrue(progress.accept(sent: .max - 1, receivedThrough: 65_535, idle: false))
-        XCTAssertTrue(progress.accept(sent: 0, receivedThrough: 65_536, idle: true))
-        XCTAssertFalse(progress.confirmIdle(receivedThrough: 65_536))
-        XCTAssertFalse(progress.accept(sent: .max, receivedThrough: 65_536, idle: true))
-        XCTAssertFalse(progress.confirmIdle(receivedThrough: 65_536))
-        XCTAssertTrue(progress.confirmIdle(receivedThrough: 65_537))
-        XCTAssertTrue(progress.accept(sent: 1, receivedThrough: 65_539, idle: false))
-        XCTAssertTrue(progress.accept(sent: 2, receivedThrough: 65_539, idle: true))
-        XCTAssertTrue(progress.confirmIdle(receivedThrough: 65_539))
+        XCTAssertTrue(progress.accept(sent: .max, at: 1))
+        XCTAssertTrue(progress.accept(sent: 0, at: 2))
+        XCTAssertFalse(progress.accept(sent: .max, at: 4))
+        XCTAssertTrue(progress.confirmsIdle(receivedThrough: 0, lastPacket: 1, now: 4))
+        XCTAssertFalse(progress.confirmsIdle(receivedThrough: 0, lastPacket: 1, now: 7))
+        XCTAssertFalse(progress.confirmsIdle(receivedThrough: 0, lastPacket: 3, now: 4))
     }
 
-    func testIdleTapTracksReportsBeforeFirstVideoAndClearsOnlySurplus() {
+    func testIdleTapNeverInfersAnOffsetFromTheFirstReport() {
         var progress = NativeRTPSenderProgress()
-        XCTAssertTrue(progress.accept(sent: 10, receivedThrough: 0, idle: false))
-        XCTAssertTrue(progress.accept(sent: 12, receivedThrough: 1, idle: true))
-        XCTAssertFalse(progress.confirmIdle(receivedThrough: 1))
-        XCTAssertTrue(progress.accept(sent: 12, receivedThrough: 3, idle: true))
-        XCTAssertTrue(progress.accept(sent: 13, receivedThrough: 3, idle: true))
-        XCTAssertFalse(progress.confirmIdle(receivedThrough: 3))
-        XCTAssertTrue(progress.confirmIdle(receivedThrough: 5))
-        XCTAssertTrue(progress.accept(sent: 14, receivedThrough: 5, idle: false))
-        XCTAssertFalse(progress.confirmIdle(receivedThrough: 5))
+        XCTAssertTrue(progress.accept(sent: 10, at: 1))
+        XCTAssertFalse(progress.confirmsIdle(receivedThrough: 9, lastPacket: 0, now: 1))
+        XCTAssertFalse(progress.confirmsIdle(receivedThrough: 11, lastPacket: 0, now: 1))
+        XCTAssertTrue(progress.accept(sent: 11, at: 2))
+        XCTAssertTrue(progress.confirmsIdle(receivedThrough: 11, lastPacket: 1, now: 2))
+        XCTAssertTrue(progress.accept(sent: 12, at: 3))
+        XCTAssertFalse(progress.confirmsIdle(receivedThrough: 11, lastPacket: 1, now: 3))
     }
 
     func testIdleTapRejectsSenderGapBetweenExportAndDispatch() throws {
         try withStandalonePreview { preview, prepared, receiver, send, _ in
             let identity = ("fixture", "session"), deadline = ProcessInfo.processInfo.systemUptime + 5
             let binding = try prepared.observationBinding(identity: identity, deadline: deadline)
-            report(100, to: receiver)
+            report(1, to: receiver)
             let source = try standaloneRead(preview) {
                 try prepared.observationFrame(binding, deadline: deadline)
             } sendNext: { _ = try self.guardTestFrame(receiver, send: send, sequence: 2) }
             Thread.sleep(forTimeInterval: 0.55)
-            report(101, to: receiver)
+            report(2, to: receiver)
             let frame = try prepared.guardFrame(context: previewDisplay(backlight: "activeOn").context,
                 source: source.metadata, identity: identity, deadline: deadline, allowIdle: true)
             try prepared.verifyGuardFrame(frame, deadline: deadline)
-            report(102, to: receiver)
+            report(3, to: receiver)
             XCTAssertThrowsError(try prepared.verifyGuardFrame(frame, deadline: deadline))
+        }
+    }
+
+    func testIdleTapNeedsFreshSenderEvidenceEvenWithLiveReceiverReports() throws {
+        try withStandalonePreview { _, _, receiver, send, _ in
+            func receiverReport() {
+                let bytes: [UInt8] = [128, 201, 0, 1, 0, 0, 0, 123]
+                receiver.queue.sync { receiver.receiveReport(bytes, count: bytes.count, expectedSSRC: 123) }
+            }
+            Thread.sleep(forTimeInterval: 0.55)
+            receiverReport()
+            XCTAssertNil(receiver.idleTapFrame())
+            report(1, to: receiver)
+            XCTAssertNotNil(receiver.idleTapFrame())
+            _ = try guardTestFrame(receiver, send: send, sequence: 2)
+            Thread.sleep(forTimeInterval: 0.55)
+            receiverReport()
+            XCTAssertNil(receiver.idleTapFrame())
+            report(2, to: receiver)
+            XCTAssertNotNil(receiver.idleTapFrame())
+        }
+    }
+
+    func testIdleTapFirstSenderReportCannotHideMissingTail() throws {
+        try withStandalonePreview { _, _, receiver, send, _ in
+            report(2, to: receiver) // Sender report overtakes packet 2.
+            _ = try guardTestFrame(receiver, send: send, sequence: 2)
+            _ = try guardTestFrame(receiver, send: send, sequence: 3)
+            Thread.sleep(forTimeInterval: 0.55)
+            report(4, to: receiver) // Packet 4 never arrives.
+            report(4, to: receiver)
+            XCTAssertNil(receiver.idleTapFrame())
+        }
+    }
+
+    func testIdleTapLateReportDoesNotDoubleCountReceivedPackets() throws {
+        try withStandalonePreview { _, _, receiver, send, _ in
+            report(1, to: receiver)
+            _ = try guardTestFrame(receiver, send: send, sequence: 2)
+            Thread.sleep(forTimeInterval: 0.55)
+            report(1, to: receiver)
+            report(2, to: receiver)
+            XCTAssertNotNil(receiver.idleTapFrame())
+            _ = try guardTestFrame(receiver, send: send, sequence: 3)
+            Thread.sleep(forTimeInterval: 0.55)
+            report(3, to: receiver)
+            XCTAssertNotNil(receiver.idleTapFrame())
         }
     }
 
@@ -169,7 +211,7 @@ extension NativePreviewTests {
             _ = try guardTestFrame(receiver, send: send, sequence: 3)
             _ = try guardTestFrame(receiver, send: send, sequence: 4, includeReduced: true)
             Thread.sleep(forTimeInterval: 0.55)
-            receiver.queue.sync { receiver.lastValidatedReport = receiver.now() }
+            report(4, to: receiver)
             XCTAssertNil(receiver.idleTapFrame())
         }
     }
