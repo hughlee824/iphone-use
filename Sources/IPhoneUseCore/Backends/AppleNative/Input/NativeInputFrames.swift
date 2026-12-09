@@ -121,7 +121,8 @@ final class NativeInputFrames {
     // A rejected frame can itself become the next observation. Never publish stale ownership on this path either.
     func checkedRejection(_ failure: ActionFailure) -> ActionFailure {
         guard preview != nil, let rejected = failure.rejectedCapture else { return failure }
-        if let last, let id = last.frame.metadata["captureID"] as? String,
+        if let last, last.frame.metadata["idleTapCheckedAt"] == nil,
+            let id = last.frame.metadata["captureID"] as? String,
             rejected.metadata["captureID"] as? String == id,
             (try? verify(budget: last.budget)) != nil { return failure }
         return ActionFailure(code: failure.code, description: failure.description,
@@ -137,7 +138,8 @@ final class NativeInputFrames {
                              possiblyExecuted: false, requiresObservation: true)
     }
 
-    static func prepare(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any]) throws -> Self {
+    static func prepare(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any],
+                        allowIdle: Bool = false) throws -> Self {
         try Self(source: source["captureSource"] as? String) {
             guard let cli = backend.cli, let prepared = backend.tapWarmup?.frameForTap(),
                 source["previewGeneration"] as? String == prepared.state.generation else { return nil }
@@ -150,7 +152,8 @@ final class NativeInputFrames {
             let display = displayCheck(backend: backend, context: context, source: source)
             return Preview(read: { deadline in
                 try current()
-                return try prepared.guardFrame(context: context, source: source, identity: identity, deadline: deadline)
+                return try prepared.guardFrame(context: context, source: source, identity: identity,
+                                               deadline: deadline, allowIdle: allowIdle)
             }, verify: { frame, deadline in
                 try current()
                 try prepared.verifyGuardFrame(frame, deadline: deadline)

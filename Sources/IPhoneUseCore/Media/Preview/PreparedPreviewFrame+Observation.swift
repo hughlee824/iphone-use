@@ -39,7 +39,7 @@ extension PreparedPreviewFrame {
     }
 
     // AX can legitimately take longer than the lifetime of an input guard. Require fresh *current*
-    // geometry and the same live media owner here. A subsequent action always captures its own new pixels.
+    // geometry and the same live media owner here. A subsequent action independently validates its target.
     func verifyObservation(_ binding: PreviewObservationBinding, frame: CapturedObservation,
                            deadline: Double) throws {
         guard frame.metadata["deviceID"] as? String == binding.identity.device,
@@ -56,30 +56,37 @@ extension PreparedPreviewFrame {
     }
 
     func readFullFrame(_ binding: PreviewObservationBinding, deadline: Double,
+                       allowIdle: Bool = false,
                        validate: (PreviewGuardProof) throws -> Void) throws -> CapturedObservation {
         let started = ProcessInfo.processInfo.systemUptime
         guard deadline.isFinite, deadline > started, binding.previewGeneration == state.generation else {
             throw PreviewSampleClient.unavailable
         }
         let device = URLQueryItem(name: "inputDevice", value: PreviewGuardProof.digest(binding.identity.device))
-        let (png, response) = try input.fetch(budget: min(1, deadline - started), query: [
-            device, URLQueryItem(name: "geometry", value: binding.geometry)
-        ])
+        var query = [device, URLQueryItem(name: "geometry", value: binding.geometry)]
+        if allowIdle { query.append(URLQueryItem(name: "idleTap", value: "1")) }
+        let (png, response) = try input.fetch(budget: min(1, deadline - started), query: query)
         guard response.value(forHTTPHeaderField: "X-Preview-Guard-Lease") == binding.lease,
             let header = response.value(forHTTPHeaderField: "X-Preview-Guard"), let data = Data(base64Encoded: header)
         else { throw PreviewSampleClient.unavailable }
         let proof = try JSONDecoder().decode(PreviewGuardProof.self, from: data)
         let sample = proof.sample
-        guard proof.context.valid, sample.firstPacket >= started, sample.sequence > 0,
+        guard proof.context.valid, sample.sequence > 0,
             sample.observationGeometry == binding.geometry else { throw PreviewSampleClient.unavailable }
+        if let checked = proof.idleCheckedAt {
+            guard allowIdle, checked >= started, sample.firstPacket > 0, sample.firstPacket <= sample.completed,
+                sample.completed <= checked else { throw PreviewSampleClient.unavailable }
+        } else if sample.firstPacket < started { throw PreviewSampleClient.unavailable }
         try validate(proof)
         let image = try pixels(png: png, sample: sample, context: proof.context, identity: binding.identity)
         let now = ProcessInfo.processInfo.systemUptime
         guard image.validatedPixels?.hash == proof.hash, now < deadline,
-            PreviewGuardProof.fresh(first: sample.firstPacket, completed: sample.completed, now: now)
+            PreviewGuardProof.fresh(first: proof.idleCheckedAt ?? sample.firstPacket,
+                                    completed: proof.idleCheckedAt ?? sample.completed, now: now)
         else { throw PreviewSampleClient.unavailable }
         var metadata = image.metadata
         metadata["previewGuardLease"] = binding.lease
+        metadata["idleTapCheckedAt"] = proof.idleCheckedAt
         metadata["captureTimingsMs"] = ["total": (now - started) * 1000]
         return CapturedObservation(nodes: [], metadata: metadata, screenshot: image.screenshot,
                                    validatedPixels: image.validatedPixels)

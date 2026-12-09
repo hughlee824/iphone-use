@@ -7,7 +7,9 @@ import AppleNativeBridge
 enum NativeRTCPReport: Equatable {
     case report, goodbye
 
-    static func parse(_ bytes: [UInt8], expectedSSRC: UInt32) -> Self? {
+    static func parse(_ bytes: [UInt8], expectedSSRC: UInt32,
+                      onSenderCount: ((UInt32) -> Void)? = nil) -> Self? {
+        var sent: UInt32?
         var offset = 0, reported = false, goodbye = false
         func uint32(_ index: Int) -> UInt32 {
             bytes[index..<(index + 4)].reduce(0) { ($0 << 8) | UInt32($1) }
@@ -21,6 +23,7 @@ enum NativeRTCPReport: Equatable {
             if type == 200 || type == 201 {
                 let minimum = (type == 200 ? 28 : 8) + count * 24
                 guard bodyLength >= minimum, uint32(offset + 4) == expectedSSRC else { return nil }
+                sent = type == 200 ? uint32(offset + 20) : sent
                 reported = true
             } else if type == 203 {
                 guard
@@ -35,6 +38,7 @@ enum NativeRTCPReport: Equatable {
             offset += length
         }
         if goodbye { return .goodbye }
+        sent.map { onSenderCount?($0) }
         return reported ? .report : nil
     }
     private static func unpaddedLength(_ bytes: [UInt8], offset: Int, length: Int) -> Int? {
@@ -67,4 +71,32 @@ enum NativeRTCPReport: Equatable {
         }
     }
 
+}
+
+// RTP starts at an arbitrary sequence number and the receiver may join after stream startup.
+// Measure both counters relative to the first sender report. A missing
+// tail stays outstanding across reports until RTP catches up. Decoder continuity is checked
+// separately, so crossing a sequence gap still requires a complete, decodable image.
+struct NativeRTPSenderProgress {
+    private var lastSent: UInt32?
+    private var expected: UInt32?
+
+    mutating func accept(sent: UInt32, receivedThrough: UInt32, idle: Bool) -> Bool {
+        let advance = sent &- (lastSent ?? sent)
+        // Half-range serial arithmetic accepts UInt32 wrap but ignores delayed older reports.
+        guard Int32(bitPattern: advance) >= 0 else { return false }
+        lastSent = sent
+        expected = (expected ?? receivedThrough) &+ advance
+        // While flowing, RTP can arrive ahead of its report. Never credit packets from an
+        // already idle screen against a later change, or erase an outstanding deficit.
+        if idle { _ = confirmIdle(receivedThrough: receivedThrough) }
+        return true
+    }
+
+    mutating func confirmIdle(receivedThrough: UInt32) -> Bool {
+        guard let expected else { return true }
+        guard Int32(bitPattern: receivedThrough &- expected) >= 0 else { return false }
+        self.expected = receivedThrough
+        return true
+    }
 }

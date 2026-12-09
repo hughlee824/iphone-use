@@ -57,6 +57,7 @@ final class NativeVideoSnapshot {
     private var recordingRotation: String?
     private var recordingHandler: ((Frame) -> Void)?
     private var receivedPackets = 0
+    private var decodedThroughPacket = 0
     private var decodedFrames = 0
     private var framesWithoutImage = 0
     private var decodeErrors = 0
@@ -102,7 +103,7 @@ final class NativeVideoSnapshot {
             generation += 1; queueOverflows += 1; latest = nil; latestPreview = nil; waitingForKeyframe = true
             condition.broadcast(); condition.unlock(); return
         }
-        let admittedGeneration = generation
+        let admittedGeneration = generation, packetIndex = receivedPackets
         pendingBytes += data.count
         condition.unlock()
         queue.async { [self] in
@@ -136,7 +137,7 @@ final class NativeVideoSnapshot {
                     resetDecoder(); lastTimestamp = nil
                     condition.lock(); referenceResets += 1; condition.unlock()
                 }
-                try decodeCandidate(candidate, admittedGeneration: admittedGeneration)
+                try decodeCandidate(candidate, admittedGeneration: admittedGeneration, packetIndex: packetIndex)
             } catch {
                 // A broken dependency chain is never reused for observation.
                 unitQueueWaitMs = 0
@@ -148,7 +149,8 @@ final class NativeVideoSnapshot {
     }
 
     // Runs only on the decoder queue, after packet admission and loss handling.
-    private func decodeCandidate(_ candidate: NativeVideoAccessUnit?, admittedGeneration: Int) throws {
+    private func decodeCandidate(_ candidate: NativeVideoAccessUnit?, admittedGeneration: Int,
+                                 packetIndex: Int) throws {
         guard let unit = candidate, let unitStarted = unit.firstPacketAt else { return }
         let packetWaitMs = unitQueueWaitMs
         unitQueueWaitMs = 0
@@ -182,7 +184,7 @@ final class NativeVideoSnapshot {
         let frame = Frame(
             image: image, firstPacketAt: unitStarted,
             completedAt: completed, timestamp: unit.timestamp, displayRotation: unit.displayRotation)
-        cache(frame, admittedGeneration: admittedGeneration)
+        cache(frame, admittedGeneration: admittedGeneration, packetIndex: packetIndex)
     }
 
     private func recordDecodeTiming(
@@ -206,7 +208,7 @@ final class NativeVideoSnapshot {
         condition.unlock()
     }
 
-    private func cache(_ frame: Frame, admittedGeneration: Int) {
+    private func cache(_ frame: Frame, admittedGeneration: Int, packetIndex: Int) {
         let image = frame.image
         condition.lock()
         if !closed, generation == admittedGeneration {
@@ -219,6 +221,7 @@ final class NativeVideoSnapshot {
                 ])
                 if resolutionChanges.count > 120 { resolutionChanges.removeFirst() }
             }
+            decodedThroughPacket = packetIndex
             // Leave a sequence gap after cache invalidation so stability cannot span a decoder interruption.
             previewSequence += latestPreview == nil ? 2 : 1
             var frame = frame
@@ -278,6 +281,14 @@ extension NativeVideoSnapshot {
         condition.lock(); defer { condition.unlock() }
         return closed ? nil : (includeReducedResolution ? latestPreview : latest)
     }
+    // An empty dispatch queue alone does not exclude an unfinished RTP access unit.
+    func idleInputFrame() -> Frame? {
+        condition.lock(); defer { condition.unlock() }
+        guard !closed, !waitingForKeyframe, pendingBytes == 0, decodedThroughPacket == receivedPackets
+        else { return nil }
+        return latest
+    }
+
     var hasRecordingHandler: Bool {
         condition.lock(); defer { condition.unlock() }
         return recordingHandler != nil

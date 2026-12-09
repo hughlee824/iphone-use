@@ -81,8 +81,8 @@ extension NativePreviewTests {
         }
     }
 
-    private func standaloneRead(_ preview: NativePreview, fetch: @escaping () throws -> CapturedObservation,
-                                sendNext: () throws -> Void) throws -> CapturedObservation {
+    func standaloneRead(_ preview: NativePreview, fetch: @escaping () throws -> CapturedObservation,
+                        sendNext: () throws -> Void) throws -> CapturedObservation {
         let box = InputRead()
         DispatchQueue.global().async {
             box.result = Result { try fetch() }
@@ -98,8 +98,8 @@ extension NativePreviewTests {
         return try XCTUnwrap(box.result).get()
     }
 
-    private func withStandalonePreview(_ body: (NativePreview, PreparedPreviewFrame, NativeRTPReceiver,
-                                                (UInt8) -> Void, () throws -> Void) throws -> Void) throws {
+    func withStandalonePreview(_ body: (NativePreview, PreparedPreviewFrame, NativeRTPReceiver,
+                                        (UInt8) -> Void, () throws -> Void) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let service = try PreviewService(directory: directory, port: 0)
         try service.start()
