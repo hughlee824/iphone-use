@@ -98,13 +98,14 @@ enum AXPObservation {
                 throw IPhoneUseError(
                     "axp_context_changed", "AX display or acquisition time conflicts with this screenshot")
             }
-            metadata["axStatus"] = "available"
+            metadata["axStatus"] = snapshot.candidatesMissing ? "partial" : "available"
             metadata["sourceBundleId"] = snapshot.bundle
             metadata["snapshotStartedAt"] = snapshot.started
             metadata["snapshotFinishedAt"] = snapshot.finished
             metadata["axCleanup"] = snapshot.cleanup
             metadata["axCollection"] = snapshot.collection
-            if (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) > 0 {
+            if snapshot.candidatesMissing
+                || (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) > 0 {
                 metadata["sourceTruncated"] = true
             }
             metadata["axApplicationBundleId"] = snapshot.bundle // Not verified foreground identity.

@@ -24,7 +24,9 @@ enum StandardCompactAX {
     private static func header(_ capture: CapturedObservation, id: String, hasUnknownVisibility: Bool) -> String {
         let metadata = capture.metadata
         var fields = ["obs=\(id)"]
-        if metadata["axStatus"] as? String != "available" {
+        if metadata["axStatus"] as? String == "partial" {
+            fields.append("ax=partial reason=candidate_result_missing visibility=unknown refs=inspect_only")
+        } else if metadata["axStatus"] as? String != "available" {
             fields.append("ax=unavailable")
             if let error = metadata["axError"] as? String {
                 fields.append("reason=\(quoted(String(error.prefix(256))))")
@@ -68,7 +70,9 @@ enum StandardCompactAX {
         let tabs = AXTabOwnership(capture.nodes, selected: projection.indices)
         let nodes = presentationRoles(capture.nodes, tabs: tabs)
         let screen = PresentedAX.rect(capture.metadata["screenFrame"])
-        let layout = AXListLayout(nodes, selected: projection.indices, screen: screen, tabs: tabs)
+        // A partial tree has no confirmed rows from which to expand a viewport.
+        let viewport = capture.metadata["axStatus"] as? String == "partial" ? nil : screen
+        let layout = AXListLayout(nodes, selected: projection.indices, screen: viewport, tabs: tabs)
         let body = CompactAX.render(nodes, including: layout.selected, layout: layout)
         let info = header(capture, id: id, hasUnknownVisibility: body.hasUnknownVisibility)
         guard !nodes.isEmpty || capture.metadata["axStatus"] as? String == "available" else { return [info] }
