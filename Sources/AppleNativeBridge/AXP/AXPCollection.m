@@ -63,12 +63,17 @@ static void CollectIdentities(NSDictionary *tree, NSMutableSet *identities) {
     [identities addObject:ExportIdentity(tree[@"element"])];
     for (NSDictionary *child in tree[@"children"]) CollectIdentities(child,identities);
 }
-static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary *visibility, NSUInteger *matched) {
+static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullable visibility, NSUInteger *matched) {
     NSMutableDictionary *copy=[tree mutableCopy];
     id value=visibility[ExportIdentity(tree[@"element"])];
     if (value) {
         NSMutableDictionary *fields=[tree[@"attributes"] mutableCopy];
         fields[@"2025"]=value;copy[@"attributes"]=fields;(*matched)++;
+    } else if (!visibility && tree[@"attributes"][@"2025"]) {
+        // Without a candidate list, even unsolicited visibility must remain unknown.
+        NSMutableDictionary *fields = [tree[@"attributes"] mutableCopy];
+        [fields removeObjectForKey:@"2025"];
+        copy[@"attributes"] = fields;
     }
     NSMutableArray *children=[NSMutableArray new];
     for (NSDictionary *child in tree[@"children"]) [children addObject:MergeVisibility(child,visibility,matched)];
@@ -97,9 +102,16 @@ static BOOL HasCandidate(NSDictionary *record, NSSet *candidates) {
         if (HasCandidate(child, candidates)) return YES;
     return NO;
 }
-static NSArray *Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen) {
+static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen) {
     id tokens = read(63, @{@"parameter": @3015}, root);
-    if (![tokens isKindOfClass:NSArray.class] || [tokens count] > 256) ASAXFail(@"AX candidate budget or shape invalid");
+    if (!tokens) return nil;
+    if (![tokens isKindOfClass:NSArray.class])
+        ASAXFail([NSString stringWithFormat:@"AX candidate result not array (type=%@, count=unavailable)",
+                  NSStringFromClass([tokens class])]);
+    NSUInteger candidateCount = [tokens count];
+    if (candidateCount > 256)
+        ASAXFail([NSString stringWithFormat:@"AX candidate limit exceeded (type=%@, count=%lu, limit=256)",
+                  NSStringFromClass([tokens class]), (unsigned long)candidateCount]);
     for (id token in tokens) {
         if (!ASAXToken(token) || ![[token valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]])
             ASAXFail(@"AX candidate identity invalid");
@@ -178,6 +190,14 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     NSMutableSet *candidateIDs = [NSMutableSet new];
     NSArray *tokens = Candidates(root, read, candidateIDs);
     mark = ASNativeTimingCollect(timings, @"ax.candidates", mark);
+    NSUInteger matched = 0;
+    if (!tokens) {
+        // The reader still verifies the root, selection and display before publishing this structure.
+        return @{@"tree": MergeVisibility(exported, nil, &matched), @"supplementalElements": @[],
+            @"collectionTimingsMs": timings, @"collectionStrategy": @"full_tree_candidate_visibility_keyboard_batch_v1",
+            @"visibilityCoverage": @"unavailable", @"reason": @"candidate_result_missing",
+            @"candidateCount": NSNull.null, @"keyboardBatchedCandidateCount": @0};
+    }
     NSMutableDictionary *keyboardValues = [NSMutableDictionary new];
     NSMutableArray *roots = [NSMutableArray new]; FindKeyboardRecords(tree, roots);
     // A keyboard subtree can outlive its keys in the candidate list during dismissal.
@@ -246,7 +266,6 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
         visibility[identity] = value ?: NSNull.null;
     }
     ASNativeTimingCollect(timings, @"ax.candidate_visibility", mark);
-    NSUInteger matched = 0;
     NSDictionary *merged = MergeVisibility(exported, visibility, &matched);
     if (matched + supplements.count + omitted < tokens.count) ASAXFail(@"AX candidate coverage incomplete");
     return @{@"tree": merged, @"supplementalElements": supplements,

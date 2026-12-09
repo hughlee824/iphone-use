@@ -48,6 +48,7 @@ extension HostRequestExecution {
         facts["textLength"] = (request["text"] as? String)?.count
         let metadata = entry?.capture.metadata ?? [:]
         facts["axStatus"] = metadata["axStatus"] as? String
+        if metadata["axStatus"] as? String == "partial" { facts["axReason"] = "candidate_result_missing" }
         facts["stable"] = (metadata["postActionStability"] as? [String: Any])?["stable"] as? Bool
         let level = eventLevel(facts, result: result)
         persist(facts, level: level, diagnostics: diagnostics, entry: entry, guardPNG: guardPNG)
@@ -81,7 +82,8 @@ extension HostRequestExecution {
     }
 
     private func eventLevel(_ facts: [String: Any], result: [String: Any]) -> DiagnosticLevel {
-        if facts["axStatus"] as? String == "unavailable" || facts["observationError"] as? Bool == true
+        if facts["axStatus"] as? String == "partial" || facts["axStatus"] as? String == "unavailable"
+            || facts["observationError"] as? Bool == true
             || response["outcome"] as? String == "not_dispatched" { return .warn }
         if response["ok"] as? Bool == false && result["transportStatus"] as? String != "sent" { return .error }
         return .info

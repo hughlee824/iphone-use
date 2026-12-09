@@ -1,13 +1,34 @@
 import Foundation
 
 extension AXPSnapshot {
+    var candidatesMissing: Bool { collection["visibilityCoverage"] as? String == "unavailable" }
+
+    // An absent list is distinct from a successful enumeration of zero candidates.
+    private static func structureOnly(_ payload: [String: Any], nodes: [AXNode]) throws -> [String: Any] {
+        guard payload["reason"] as? String == "candidate_result_missing",
+            payload["candidateCount"] is NSNull,
+            integer(payload["keyboardBatchedCandidateCount"], maximum: 0) == 0,
+            let supplements = payload["supplementalElements"] as? [Any], supplements.isEmpty,
+            payload["keyboardWindowProbed"] == nil, payload["keyboardWindowMatchedCount"] == nil,
+            payload["omittedSupplementalCandidateCount"] == nil,
+            nodes.allSatisfy({ $0.attributes["visible"] == nil && $0.attributes["candidateVisibilityUnknown"] == nil })
+        else { throw invalid() }
+        return ["strategy": "full_tree_candidate_visibility_keyboard_batch_v1",
+                "visibilityCoverage": "unavailable", "reason": "candidate_result_missing",
+                "candidateCount": NSNull(), "keyboardBatchedCandidateCount": 0, "supplementalNodeCount": 0]
+    }
+
     static func appendSupplements(_ payload: [String: Any], pid: Int, nodes: inout [AXNode]) throws -> [String: Any] {
         guard let strategy = payload["collectionStrategy"] else {
-            guard payload["supplementalElements"] == nil else { throw invalid() }
+            guard payload["supplementalElements"] == nil, payload["visibilityCoverage"] == nil,
+                payload["reason"] == nil else { throw invalid() }
             return [:]
         }
-        guard strategy as? String == "full_tree_candidate_visibility_keyboard_batch_v1",
-            payload["visibilityCoverage"] as? String == "semantic_candidates",
+        guard strategy as? String == "full_tree_candidate_visibility_keyboard_batch_v1" else { throw invalid() }
+        if payload["visibilityCoverage"] as? String == "unavailable" {
+            return try structureOnly(payload, nodes: nodes)
+        }
+        guard payload["visibilityCoverage"] as? String == "semantic_candidates", payload["reason"] == nil,
             let candidates = integer(payload["candidateCount"], maximum: 256),
             let batched = integer(payload["keyboardBatchedCandidateCount"], maximum: candidates),
             let supplements = payload["supplementalElements"] as? [[String: Any]],

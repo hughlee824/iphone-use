@@ -36,6 +36,10 @@ extension ObservationCache {
             "observation": entry.id, "refs": entry.validity, "screenshot": screenshot, "snapshot": snapshot,
             "text": lines.joined(separator: "\n")
         ]
+        if metadata["axStatus"] as? String == "partial" {
+            response["axStatus"] = "partial"
+            response["sourceTruncated"] = true
+        }
         if let query = detail?.query { response["query"] = query }
         let reference = entry.directory.appendingPathComponent("ax-before.png")
         if capture.axComparisonScreenshot != nil {
@@ -73,6 +77,9 @@ extension ObservationCache {
              screenshot_at=\(metadata["screenshotCapturedAt"] ?? "unknown")
             """
         ] + ObservationAcquisition.lines(metadata)
+        if metadata["axStatus"] as? String == "partial" {
+            lines.append("reason=candidate_result_missing visibility=unknown refs=inspect_only")
+        }
         if let error = metadata["axError"] as? String {
             lines.append(
                 "ax_error=\(quoted(String(error.prefix(256))))\(error.count > 256 ? " detail_clipped=true" : "")"

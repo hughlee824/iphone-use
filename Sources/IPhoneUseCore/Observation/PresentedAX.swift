@@ -14,6 +14,18 @@ enum PresentedAX {
 
     static func project(_ capture: CapturedObservation) -> Projection {
         let nodes = capture.nodes
+        if capture.metadata["axStatus"] as? String == "partial" {
+            // Only the independently matched responder can be shown without a candidate list.
+            let screen = rect(capture.metadata["screenFrame"])
+            let focused = nodes.filter { $0.attributes["keyboardFocus"] as? Bool == true }
+            var indices = Set<Int>()
+            if focused.count == 1, let field = focused.first, let screen,
+                let frame = rect(field.attributes["frame"]), !frame.isEmpty, frame.intersects(screen) {
+                indices.insert(field.index)
+            }
+            return Projection(indices: indices, hierarchyKnown: false, geometryKnown: screen != nil,
+                              omittedKeyboardCharacters: 0, semanticCandidatesOnly: false, unqueriedChildControls: 0)
+        }
         let keyboardCharacters = AXKeyboardPresentation.ordinaryCharacterIndices(nodes)
         let collection = capture.metadata["axCollection"] as? [String: Any]
         let semanticCandidatesOnly = collection?["strategy"] as? String

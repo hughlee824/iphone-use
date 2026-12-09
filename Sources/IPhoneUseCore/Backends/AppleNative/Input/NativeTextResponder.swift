@@ -45,7 +45,9 @@ struct NativeTextResponder: Equatable {
     }
 
     func matchesFocus(_ snapshot: AXPSnapshot, source: [String: Any], screen: CGRect) -> Bool {
-        guard source["displayRotation"] as? String == "rot0", source["nativeRotation"] as? String == "rot0",
+        // Live preflight decodes AX directly, without the capture's axStatus/sourceTruncated checks.
+        guard !snapshot.candidatesMissing,
+            source["displayRotation"] as? String == "rot0", source["nativeRotation"] as? String == "rot0",
             snapshot.screen == screen, snapshot.displayID == source["displayID"] as? UInt64,
             snapshot.displayUniqueID == nil || snapshot.displayUniqueID == source["displayUniqueID"] as? String,
             (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) == 0,

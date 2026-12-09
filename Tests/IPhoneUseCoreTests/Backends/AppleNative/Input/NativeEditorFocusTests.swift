@@ -27,10 +27,20 @@ final class NativeEditorFocusTests: XCTestCase {
     }
 
     private func snapshot(_ nodes: [AXNode], bundle: String = "test.app", generation: String? = nil,
-                          omitted: Int = 0) -> AXPSnapshot {
+                          omitted: Int = 0, coverage: String = "semantic_candidates") -> AXPSnapshot {
         AXPSnapshot(nodes: nodes, bundle: bundle, screen: screen, displayID: 1, displayUniqueID: "main",
                     started: 1, finished: 2, cleanup: ["connectionLease": ["generation": generation ?? lease]],
-                    collection: ["omittedSupplementalCandidateCount": omitted])
+                    collection: ["omittedSupplementalCandidateCount": omitted, "visibilityCoverage": coverage])
+    }
+
+    func testMissingCandidatesCannotRevalidateAnOtherwiseMatchingLiveResponder() throws {
+        let target = try original()
+        let unknown = field(["visible": NSNull()])
+        XCTAssertTrue(target.matchesFocus(snapshot([unknown]), source: source, screen: screen))
+        for node in [unknown, field()] {
+            let partial = snapshot([node], coverage: "unavailable")
+            XCTAssertFalse(target.matchesFocus(partial, source: source, screen: screen))
+        }
     }
 
     func testMatchingFocusDoesNotDependOnFieldPositionOrImage() throws {

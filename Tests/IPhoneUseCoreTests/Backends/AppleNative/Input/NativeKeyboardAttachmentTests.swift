@@ -256,3 +256,71 @@ final class NativeKeyboardAttachmentTests: XCTestCase {
         XCTAssertThrowsError(try binding.settledFrame(original: baseline) { try XCTUnwrap(moving.next()) })
     }
 }
+
+extension NativeKeyboardAttachmentTests {
+    func testPartialTreeCannotGrantEditorAuthorityOrWeakenVisualGuards() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = ObservationCache(directory: directory)
+        var attributes = editor().attributes
+        attributes["attributeSource"] = "axp-native-snapshot"
+        let node = AXNode(index: 0, parent: nil, role: "text_field", attributes: attributes)
+        let source = try frame(screenPNG(), [node])
+        for status in ["available", "unavailable", "partial"] {
+            var metadata = source.metadata
+            metadata["backend"] = "apple-native"
+            metadata["axStatus"] = status
+            metadata["sourceTruncated"] = status == "partial"
+            let capture = CapturedObservation(nodes: status == "unavailable" ? [] : [node],
+                                              metadata: metadata, screenshot: source.screenshot)
+            let stored = try cache.store(capture)
+            let ref = try XCTUnwrap(stored["observation"] as? String)
+            let press = try DeviceAction(operation: "press", request: ["reference": ref, "key": "backspace"],
+                                         allowScreenText: true)
+            let selected = try typeAction(ref + ":e1")
+            if status == "available" {
+                XCTAssertNotNil(try cache.resolveTarget(for: selected).textEditor)
+            } else {
+                XCTAssertThrowsError(try cache.resolveTarget(for: selected))
+            }
+            for action in [try typeAction(ref), press] {
+                switch status {
+                case "available":
+                    XCTAssertNotNil(try cache.resolveTarget(for: action).textEditor)
+                case "partial":
+                    XCTAssertThrowsError(try cache.resolveTarget(for: action)) {
+                        XCTAssertEqual(($0 as? ActionFailure)?.code, "native_keyboard_focus_unverified")
+                    }
+                default:
+                    let target = try cache.resolveTarget(for: action)
+                    XCTAssertNil(target.textEditor)
+                    XCTAssertNotNil(target.textGuard)
+                }
+            }
+            let tap = try DeviceAction(operation: "tap", request: ["reference": ref, "x": 100, "y": 120])
+            XCTAssertNotNil(try cache.resolveTarget(for: tap).gesture)
+            let visual = try DeviceAction(operation: "type", request: [
+                "reference": ref, "text": "x", "mode": "insert", "fieldRect": "20,100,350,44"
+            ], allowScreenText: true)
+            XCTAssertNotNil(try cache.resolveTarget(for: visual).textFieldGuard)
+        }
+    }
+
+    func testPartialTreeCannotConfirmKeyboardAttachmentOrFocusTap() throws {
+        let fixture = try original()
+        var metadata = fixture.source.metadata
+        metadata["axStatus"] = "partial"
+        metadata["sourceTruncated"] = true
+        var attributes = editor().attributes
+        attributes["attributeSource"] = "axp-native-snapshot"
+        let selected = AXNode(index: 0, parent: nil, role: "text_field", attributes: attributes)
+        let partial = CapturedObservation(nodes: [selected], metadata: metadata, screenshot: fixture.source.screenshot)
+        XCTAssertNil(NativeTextResponder(partial, selecting: selected))
+        XCTAssertFalse(fixture.binding.responder.hasVisibleFocus(in: partial, on: context.screen))
+        XCTAssertNil(try NativeKeyboardAttachment(source: partial, field: field,
+                                                   guard: fixture.baseline, fieldGuard: nil))
+        XCTAssertThrowsError(try fixture.binding.confirm(partial)) {
+            XCTAssertEqual(($0 as? ActionFailure)?.code, "native_keyboard_focus_unverified")
+        }
+    }
+}
