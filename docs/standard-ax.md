@@ -32,7 +32,7 @@ The provider does not use or close the existing remoted RSD session, change pair
 
 For read-only AX and native screenshot acquisition, DTX interruption status `2` permits rebuilding only when the same transport has reported disconnect or its channel reports cancellation. These facts can arrive after the reply callback; waiting for them uses the existing request deadline. An uncorroborated interruption and other nonzero statuses remain non-retryable refusals, even if another disconnect is observed. Both acquisition paths use the shared DTX classification; it does not authorize retrying actions or replaying input.
 
-The adapter requires the supported AXP API version, an existing USB pairing, and an eligible primary portrait display. Dormant wireless media surfaces are allowed; unsupported orientation or ambiguous display topology falls back to screenshots. Existing standard-mode toolchain/DDI requirements remain; this does not promise every App exposes all screen content.
+The adapter requires the supported AXP API version, an existing USB pairing, and an eligible primary portrait display. Dormant wireless media surfaces and [empty TVOut slots](architecture.md#display-identity) are allowed; unsupported orientation or ambiguous display topology falls back to screenshots. Existing standard-mode toolchain/DDI requirements remain; this does not promise every App exposes all screen content.
 
 ## Connection lifecycle and receive budgets
 

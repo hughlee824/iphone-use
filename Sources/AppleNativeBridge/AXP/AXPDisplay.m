@@ -2,15 +2,17 @@
 #import <math.h>
 
 static BOOL Number(id value) { return [value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID() && isfinite([value doubleValue]); }
-// After reboot, DeviceInfo can list unused wireless slots with an unknown backlight.
+// Legacy inventories can contain empty wireless or TVOut slots.
 // Share this narrow exception with the screenshot, input guard and preview paths.
-BOOL ASIsWirelessDisplayPlaceholder(NSDictionary<NSString *, id> *display) {
+BOOL ASIsEmptyDisplaySlot(NSDictionary<NSString *, id> *display) {
     id type = display[@"type"], bounds = display[@"bounds"], primary = display[@"primary"];
     if (![primary isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)primary) != CFBooleanGetTypeID()
-        || [primary boolValue] || display[@"active"] || ![display[@"backlightState"] isEqual:@"unknown"]
+        || [primary boolValue] || display[@"active"]
         || ![type isKindOfClass:NSDictionary.class] || [type count] != 1
-        || ![type[@"wireless"] isKindOfClass:NSDictionary.class]
         || ![bounds isKindOfClass:NSArray.class] || [bounds count] != 2) return NO;
+    BOOL wireless = [type[@"wireless"] isKindOfClass:NSDictionary.class] && [display[@"backlightState"] isEqual:@"unknown"];
+    BOOL external = [type[@"external"] isKindOfClass:NSDictionary.class] && [display[@"backlightState"] isEqual:@"off"];
+    if (!wireless && !external) return NO;
     for (id pair in bounds) {
         if (![pair isKindOfClass:NSArray.class] || [pair count] != 2) return NO;
         for (id value in pair) if (!Number(value) || [value doubleValue] != 0) return NO;
@@ -40,9 +42,10 @@ NSDictionary *ASAXDisplayGeometry(NSDictionary *info, NSError **error) {
                 primary = display; primaryIndex = index;
             } else {
                 if (![display[@"primary"] isEqual:@NO]) Reject(@"AX display topology unsupported", @"primary", @"false for non-primary display", index);
-                if (ASIsWirelessDisplayPlaceholder(display)) hasPlaceholder = YES;
-                else if (![display[@"backlightState"] isEqual:@"off"]) Reject(@"AX display topology unsupported", @"backlightState", @"off or an empty wireless slot", index);
+                if (ASIsEmptyDisplaySlot(display)) { hasPlaceholder = YES; dormant++; continue; }
+                if (![display[@"backlightState"] isEqual:@"off"]) Reject(@"AX display topology unsupported", @"backlightState", @"off or an empty slot", index);
                 if (![display[@"type"] isKindOfClass:NSDictionary.class]) Reject(@"AX display topology unsupported", @"type", @"dictionary", index);
+                if (display[@"type"][@"external"]) Reject(@"AX display topology unsupported", @"type.external", @"empty external slot", index);
                 if (!display[@"type"][@"wireless"]) Reject(@"AX display topology unsupported", @"type.wireless", @"present", index);
                 dormant++;
             }
@@ -50,8 +53,8 @@ NSDictionary *ASAXDisplayGeometry(NSDictionary *info, NSError **error) {
         if (!primary) Reject(@"AX primary display unavailable", @"displays.primary", @"one primary display", -1);
         if (hasPlaceholder && activity >= 0) Reject(@"AX display activity incomplete", @"active", @"no mixed activity flags", activity);
         if ([primary[@"active"] isEqual:@NO]) Reject(@"AX primary display unavailable", @"active", @"not false", primaryIndex);
-        if (dormant && ![primary[@"type"] isKindOfClass:NSDictionary.class]) Reject(@"AX primary display unavailable", @"type", @"dictionary with dormant wireless displays", primaryIndex);
-        if (dormant && !primary[@"type"][@"integrated"]) Reject(@"AX primary display unavailable", @"type.integrated", @"present with dormant wireless displays", primaryIndex);
+        if (dormant && ![primary[@"type"] isKindOfClass:NSDictionary.class]) Reject(@"AX primary display unavailable", @"type", @"dictionary with dormant displays", primaryIndex);
+        if (dormant && !primary[@"type"][@"integrated"]) Reject(@"AX primary display unavailable", @"type.integrated", @"present with dormant displays", primaryIndex);
         if (![primary[@"currentOrientation"] isEqual:@"rot0"]) Reject(@"AX orientation unsupported", @"currentOrientation", @"rot0", primaryIndex);
         if (![primary[@"nativeOrientation"] isEqual:@"rot0"]) Reject(@"AX orientation unsupported", @"nativeOrientation", @"rot0", primaryIndex);
         if (![@[@"activeOn", @"activeDimmed"] containsObject:primary[@"backlightState"] ?: info[@"backlightState"] ?: NSNull.null])
@@ -104,6 +107,7 @@ static NSDictionary *Row(id row, NSUInteger index) {
     id type = row[@"type"];
     out[@"type"] = Value(type);
     if ([type isKindOfClass:NSDictionary.class]) {
+        out[@"type.external"] = Value(type[@"external"]);
         out[@"type.wireless"] = Value(type[@"wireless"]);
         out[@"type.integrated"] = Value(type[@"integrated"]);
     }
