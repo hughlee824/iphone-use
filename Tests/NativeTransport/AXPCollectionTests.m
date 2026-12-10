@@ -64,7 +64,34 @@ static void CheckMissingCandidates(void) {
         return nil;
     }); });
 }
+static void CheckHostedWidgets(void) {
+    id root = Token(1), icon = Token(2), widget = Token(2);
+    [widget setPid:@456]; // Object IDs alone cannot identify a candidate.
+    NSMutableDictionary *tree = [Node(root, @"UIApplication", @[Node(icon, @"Icon", @[], nil)], nil) mutableCopy];
+    __block NSArray *tokens = @[widget, icon];
+    __block NSUInteger visibilityReads = 0;
+    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token) {
+        if (attr == 52 && token == root) return tree;
+        if (attr == 63 && token == root && [params[@"parameter"] isEqual:@3015]) return tokens;
+        Check(attr == 63 && token == icon && [params[@"parameter"] isEqual:@2025]);
+        visibilityReads++;
+        return @YES;
+    };
+    Reject(^{ ASAXCollect(root, read); });
+    tree[@"UIAccessibilitySnapshotKeyAttributes"] = @{@3003: @"com.apple.springboard"};
+    NSDictionary *result = ASAXCollect(root, read);
+    Check([result[@"candidateCount"] isEqual:@1] && [result[@"supplementalElements"] isEqual:@[]]);
+    Check([result[@"tree"][@"children"][0][@"attributes"][@"2025"] isEqual:@YES]);
+    tokens = @[widget];
+    Check([ASAXCollect(root, read)[@"candidateCount"] isEqual:@0]);
+    for (NSArray *invalid in @[@[widget, widget], @[widget, icon, icon], @[widget, NSNull.null]]) {
+        tokens = invalid;
+        Reject(^{ ASAXCollect(root, read); });
+    }
+    Check(visibilityReads == 1);
+}
 static void CheckCandidateDiagnostics(void) {
+    CheckHostedWidgets();
     CheckMissingCandidates();
     CheckCandidateReply(NSNull.null, [NSString stringWithFormat:@"AX candidate result not array (type=%@, count=unavailable)",
                                       NSStringFromClass([NSNull.null class])]);

@@ -102,7 +102,7 @@ static BOOL HasCandidate(NSDictionary *record, NSSet *candidates) {
         if (HasCandidate(child, candidates)) return YES;
     return NO;
 }
-static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen) {
+static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen, BOOL springBoard) {
     id tokens = read(63, @{@"parameter": @3015}, root);
     if (!tokens) return nil;
     if (![tokens isKindOfClass:NSArray.class])
@@ -112,14 +112,21 @@ static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutabl
     if (candidateCount > 256)
         ASAXFail([NSString stringWithFormat:@"AX candidate limit exceeded (type=%@, count=%lu, limit=256)",
                   NSStringFromClass([tokens class]), (unsigned long)candidateCount]);
+    NSMutableArray *local = [NSMutableArray new];
+    NSMutableSet *foreign = [NSMutableSet new];
     for (id token in tokens) {
-        if (!ASAXToken(token) || ![[token valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]])
+        if (!ASAXToken(token) || ![[token valueForKey:@"objectID"] isKindOfClass:NSNumber.class])
             ASAXFail(@"AX candidate identity invalid");
+        BOOL sameProcess = [[token valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]];
+        if (!sameProcess && !springBoard) ASAXFail(@"AX candidate identity invalid");
+        // SpringBoard can enumerate hosted widgets. Never query them or use them for keyboard matching.
+        NSMutableSet *identities = sameProcess ? seen : foreign;
         NSString *identity = TokenIdentity(token);
-        if ([seen containsObject:identity]) ASAXFail(@"AX duplicate candidate");
-        [seen addObject:identity];
+        if ([identities containsObject:identity]) ASAXFail(@"AX duplicate candidate");
+        [identities addObject:identity];
+        if (sameProcess) [local addObject:token];
     }
-    return tokens;
+    return local;
 }
 // Window snapshots are scoped to this read. A repeated identity is ambiguous even if
 // only one occurrence has a visibility value.
@@ -188,7 +195,8 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     mark = ASNativeTimingCollect(timings, @"ax.structure", mark);
     NSMutableSet *identities = [NSMutableSet new]; CollectIdentities(exported, identities);
     NSMutableSet *candidateIDs = [NSMutableSet new];
-    NSArray *tokens = Candidates(root, read, candidateIDs);
+    BOOL springBoard = [exported[@"attributes"][@"3003"] isEqual:@"com.apple.springboard"];
+    NSArray *tokens = Candidates(root, read, candidateIDs, springBoard);
     mark = ASNativeTimingCollect(timings, @"ax.candidates", mark);
     NSUInteger matched = 0;
     if (!tokens) {
