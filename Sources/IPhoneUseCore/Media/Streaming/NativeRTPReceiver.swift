@@ -53,10 +53,8 @@ final class NativeRTPReceiver: NativeMediaReceiver {
         guard inet_pton(AF_INET6, deviceAddress, &destination.sin6_addr) == 1 else {
             throw IPhoneUseError("native_invalid_address", "Expected device IPv6 address")
         }
-        let routeFD = socket(AF_INET6, SOCK_DGRAM, 0)
-        guard routeFD >= 0 else { throw IPhoneUseError("native_media_socket_failed", "Cannot create route socket") }
-        defer { Darwin.close(routeFD) }
-        var local = try Self.routeAddress(routeFD, destination: destination)
+        let tunnel = try NativeMediaTunnel.interface(for: destination.sin6_addr)
+        var local = try Self.routeAddress(destination: destination, tunnel: tunnel)
         var length = socklen_t(MemoryLayout<sockaddr_in6>.size)
         var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         guard inet_ntop(AF_INET6, &local.sin6_addr, &text, socklen_t(text.count)) != nil else {
@@ -69,6 +67,7 @@ final class NativeRTPReceiver: NativeMediaReceiver {
         guard descriptor >= 0 else { throw IPhoneUseError("native_media_socket_failed", "Cannot create media socket") }
         var retained = false
         defer { if !retained { Darwin.close(descriptor) } }
+        try NativeMediaTunnel.bind(descriptor, to: tunnel)
         local.sin6_port = 0
         let bound = withUnsafePointer(to: &local) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -97,7 +96,11 @@ final class NativeRTPReceiver: NativeMediaReceiver {
         reader = source
         source.resume()
     }
-    private static func routeAddress(_ routeFD: Int32, destination: sockaddr_in6) throws -> sockaddr_in6 {
+    private static func routeAddress(destination: sockaddr_in6, tunnel: UInt32?) throws -> sockaddr_in6 {
+        let routeFD = socket(AF_INET6, SOCK_DGRAM, 0)
+        guard routeFD >= 0 else { throw IPhoneUseError("native_media_socket_failed", "Cannot create route socket") }
+        defer { Darwin.close(routeFD) }
+        try NativeMediaTunnel.bind(routeFD, to: tunnel)
         var destination = destination
         let connected = withUnsafePointer(to: &destination) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
