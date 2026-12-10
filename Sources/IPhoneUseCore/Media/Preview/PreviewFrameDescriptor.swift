@@ -35,6 +35,13 @@ extension NativePreview {
     func observationState(_ target: String) -> [String: Any] {
         var state = facts()
         let query = URLComponents(string: "http://localhost" + target)?.queryItems
+        if let geometry = query?.first(where: { $0.name == "idleTapGeometry" })?.value {
+            if let frame = idleTapFrame(geometry: geometry) {
+                state["observationGeometry"] = geometry
+                state["idleTapSequence"] = frame.sequence
+            }
+            return state
+        }
         if query?.contains(URLQueryItem(name: "observationGeometry", value: "1")) == true,
             let display, let frame = receiver?.snapshots?.previewFrame(includeReducedResolution: true),
             NativeVideoSnapshot.isFresh(frame, after: 0, now: ProcessInfo.processInfo.systemUptime) {

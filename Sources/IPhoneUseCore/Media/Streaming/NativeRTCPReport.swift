@@ -7,7 +7,9 @@ import AppleNativeBridge
 enum NativeRTCPReport: Equatable {
     case report, goodbye
 
-    static func parse(_ bytes: [UInt8], expectedSSRC: UInt32) -> Self? {
+    static func parse(_ bytes: [UInt8], expectedSSRC: UInt32,
+                      onSenderCount: ((UInt32) -> Void)? = nil) -> Self? {
+        var sent: UInt32?
         var offset = 0, reported = false, goodbye = false
         func uint32(_ index: Int) -> UInt32 {
             bytes[index..<(index + 4)].reduce(0) { ($0 << 8) | UInt32($1) }
@@ -21,6 +23,7 @@ enum NativeRTCPReport: Equatable {
             if type == 200 || type == 201 {
                 let minimum = (type == 200 ? 28 : 8) + count * 24
                 guard bodyLength >= minimum, uint32(offset + 4) == expectedSSRC else { return nil }
+                sent = type == 200 ? uint32(offset + 20) : sent
                 reported = true
             } else if type == 203 {
                 guard
@@ -35,6 +38,7 @@ enum NativeRTCPReport: Equatable {
             offset += length
         }
         if goodbye { return .goodbye }
+        sent.map { onSenderCount?($0) }
         return reported ? .report : nil
     }
     private static func unpaddedLength(_ bytes: [UInt8], offset: Int, length: Int) -> Int? {
@@ -67,4 +71,25 @@ enum NativeRTCPReport: Equatable {
         }
     }
 
+}
+
+// The sender counts packets from stream start. The receiver normalizes the first
+// RTP sequence to 1. Never infer an offset from arrival order: even the first SR
+// can overtake video, and a missed stream prefix is indistinguishable from loss.
+struct NativeRTPSenderProgress {
+    private var lastSent: UInt32?
+    private var reportedAt: TimeInterval?
+
+    mutating func accept(sent: UInt32, at time: TimeInterval) -> Bool {
+        // Half-range serial arithmetic accepts UInt32 wrap but ignores delayed older reports.
+        if let lastSent, Int32(bitPattern: sent &- lastSent) < 0 { return false }
+        lastSent = sent
+        reportedAt = time
+        return true
+    }
+
+    func confirmsIdle(receivedThrough: UInt32, lastPacket: TimeInterval, now: TimeInterval) -> Bool {
+        guard let reportedAt, reportedAt >= lastPacket, (0..<5).contains(now - reportedAt) else { return false }
+        return lastSent == receivedThrough
+    }
 }

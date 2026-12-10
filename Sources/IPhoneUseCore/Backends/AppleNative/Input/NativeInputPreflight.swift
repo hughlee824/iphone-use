@@ -106,6 +106,7 @@ struct NativeInputPreflight {
             "validationAndCheckMs": budget?.validationStartedAt.map { (sample.checkedAt - $0) * 1000 } as Any?
                 ?? NSNull(), "captureSource": frame.metadata["captureSource"] ?? "unknown",
             "captureTimingsMs": frame.metadata["captureTimingsMs"] ?? [:],
+            "idlePreviewReused": frame.metadata["idleTapCheckedAt"] != nil,
             "orientationRevalidated": frame.metadata["orientationRevalidated"] as? Bool ?? false,
             "orientationRecovery": frame.metadata["orientationRecovery"] ?? [:], "screenGuard": check.result,
             "inTime": sample.inTime, "fieldRejection": fieldRejection ?? "none"

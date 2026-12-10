@@ -31,15 +31,23 @@ extension NativeRTPReceiver {
             guard ssrc == expectedSSRC else { rejectedDatagrams += 1; continue }
             let sequence = UInt32(bytes[2]) << 8 | UInt32(bytes[3])
             let delta = Int16(bitPattern: UInt16(sequence) &- UInt16(truncatingIfNeeded: highest))
-            if received == 0 { highest = sequence } else if delta > 0 { highest &+= UInt32(delta) }
+            if received == 0 {
+                sequenceOrigin = sequence &- 1
+                highest = sequence
+            } else if delta > 0 { highest &+= UInt32(delta) }
             received += 1; lastPacket = now()
             let packet = Data(bytes.prefix(count))
             if snapshotFormatSupported { snapshots?.receive(packet, at: lastPacket!) }
         }
     }
-    private func receiveReport(_ bytes: [UInt8], count: Int, expectedSSRC: UInt32) {
+    func receiveReport(_ bytes: [UInt8], count: Int, expectedSSRC: UInt32) {
         incomingReports += 1; lastIncomingReport = now()
-        switch NativeRTCPReport.parse(Array(bytes.prefix(count)), expectedSSRC: expectedSSRC) {
+        var current = true
+        let report = NativeRTCPReport.parse(Array(bytes.prefix(count)), expectedSSRC: expectedSSRC) { sent in
+            current = self.senderProgress.accept(sent: sent, at: self.now())
+        }
+        guard current else { return }
+        switch report {
         case .report:
             validatedReports += 1; lastValidatedReport = now()
             videoClock.receive(Data(bytes.prefix(count)), ssrc: expectedSSRC)

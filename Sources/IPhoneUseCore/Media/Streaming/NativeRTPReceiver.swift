@@ -16,6 +16,8 @@ final class NativeRTPReceiver: NativeMediaReceiver {
     var expectedSSRC: UInt32?
     var localSSRC: UInt32 = 0
     var highest: UInt32 = 0
+    var sequenceOrigin: UInt32 = 0
+    var receivedThrough: UInt32 { highest &- sequenceOrigin }
     var received = 0
     var reports = 0
     var lastPacket: TimeInterval?
@@ -25,6 +27,7 @@ final class NativeRTPReceiver: NativeMediaReceiver {
     var lastIncomingReport: TimeInterval?
     var lastValidatedReport: TimeInterval?
     var validatedReports = 0
+    var senderProgress = NativeRTPSenderProgress()
     var peerEnded = false
     var datagrams = 0
     var rejectedDatagrams = 0

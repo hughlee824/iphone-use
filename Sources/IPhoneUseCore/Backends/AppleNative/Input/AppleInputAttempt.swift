@@ -83,7 +83,8 @@ final class AppleInputAttempt {
             inputFrames = NativeInputFrames()
         } else {
             inputFrames = try NativeInputFrames.prepare(
-                backend: backend, context: screenContext, source: target.context)
+                backend: backend, context: screenContext, source: target.context,
+                allowIdle: action.kind == "tap" && action.coordinate)
         }
         self.rotation = rotation; self.swipe = swipe; self.pinch = pinch
     }
