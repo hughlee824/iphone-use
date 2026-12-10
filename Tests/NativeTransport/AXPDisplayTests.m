@@ -44,6 +44,19 @@ int main(void) { @autoreleasepool {
     }
     NSMutableDictionary *active = Primary(); active[@"active"] = @YES;
     Validate(@[active, slot], @"displays[0].active");
+    NSMutableDictionary *tv = [slot mutableCopy];
+    tv[@"type"] = @{@"external": @{}}; tv[@"backlightState"] = @"off";
+    Validate(@[slot, tv, Primary(), wireless], nil);
+    Validate(@[active, tv], @"displays[0].active");
+    for (NSArray *mutation in @[
+        @[@"bounds", @[@[@0, @0], @[@1920, @1080]]], @[@"bounds", NSNull.null],
+        @[@"type", @{@"external": @{}, @"wireless": @{}}], @[@"active", @YES], @[@"active", @NO]]) {
+        NSMutableDictionary *row = [tv mutableCopy];
+        row[mutation[0]] = mutation[1];
+        Validate(@[Primary(), row], @"displays[1].type.external");
+    }
+    tv[@"backlightState"] = @"unknown";
+    Validate(@[Primary(), tv], @"displays[1].backlightState");
     NSArray *mutations = @[
         @[@"primary", NSNull.null, @"primary"],
         @[@"backlightState", @"unknown", @"backlightState"],

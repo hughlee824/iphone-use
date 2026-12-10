@@ -32,7 +32,7 @@ The provider does not use or close the existing remoted RSD session, change pair
 
 For read-only AX and native screenshot acquisition, DTX interruption status `2` permits rebuilding only when the same transport has reported disconnect or its channel reports cancellation. These facts can arrive after the reply callback; waiting for them uses the existing request deadline. An uncorroborated interruption and other nonzero statuses remain non-retryable refusals, even if another disconnect is observed. Both acquisition paths use the shared DTX classification; it does not authorize retrying actions or replaying input.
 
-The adapter requires the supported AXP API version, an existing USB pairing, and an eligible primary portrait display. Dormant wireless media surfaces are allowed; unsupported orientation or ambiguous display topology falls back to screenshots. Existing standard-mode toolchain/DDI requirements remain; this does not promise every App exposes all screen content.
+The adapter requires the supported AXP API version, an existing USB pairing, and an eligible primary portrait display. Dormant wireless media surfaces and [empty TVOut slots](architecture.md#display-identity) are allowed; unsupported orientation or ambiguous display topology falls back to screenshots. Existing standard-mode toolchain/DDI requirements remain; this does not promise every App exposes all screen content.
 
 ## Connection lifecycle and receive budgets
 
@@ -65,6 +65,8 @@ Standard compact AX shows a `tab_bar` when a confirmed visible button with the n
 ## Full structure, candidate visibility and keyboard presentation
 
 The read-only collector first exports the full structural snapshot without requesting per-node `visible`. It then enumerates native semantic candidates, records their reported visibility and preserves candidates absent from the structural traversal as separate supplemental nodes. Supplemental nodes have no invented parent, explicitly unknown hierarchy and an untraversed reported child count. A successful candidate visibility read with no value is recorded as unknown. The node remains inspectable, is counted in `axCollection.unknownVisibilityCandidateCount`, and supplies no verified visibility or input authority. The combined result remains bounded; malformed replies, correlation errors and timeouts retain screenshot fallback.
+
+When the root bundle is `com.apple.springboard`, hosted widgets can contribute candidates from other processes. They count toward the raw candidate limit but are excluded from visibility queries, keyboard matching, supplements and the reported candidate count. Duplicate identities still fail collection. Other apps still reject cross-process candidates.
 
 If the candidate request succeeds but returns no result (`nil`), Standard keeps the validated structure for read-only inspection. The compact header reports `ax=partial reason=candidate_result_missing visibility=unknown refs=inspect_only`. The candidate count is unknown (`null`), not zero. No candidate visibility or supplemental nodes are inferred. The normal app, display and screenshot association checks still apply. A valid empty array remains a successful enumeration. Invalid replies, oversized lists and failed requests still fall back to the screenshot.
 

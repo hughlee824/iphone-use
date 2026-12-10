@@ -40,6 +40,24 @@ final class NativeDisplayTests: XCTestCase {
         }
     }
 
+    func testDormantTVOutRequiresAnEmptyExternalSlot() throws {
+        let rows = try XCTUnwrap(legacyMediaInventory()["displays"] as? [[String: Any]])
+        let tvOut: [String: Any] = ["primary": false, "type": ["external": [:]],
+                                 "backlightState": "off", "bounds": [[0, 0], [0, 0]]]
+        let facts = ["displays": rows + [tvOut]]
+        let main = try NativeDisplay(["displays": [rows[0]]])
+        XCTAssertEqual(try NativeDisplay(facts), main)
+        XCTAssertEqual(try NativePreviewDisplay.read { _ in facts }, main)
+        for change: [String: Any] in [
+            ["primary": true], ["active": false], ["active": true], ["backlightState": "unknown"],
+            ["backlightState": "activeOn"], ["bounds": [[0, 0], [1920, 1080]]], ["bounds": NSNull()],
+            ["type": ["wireless": [:], "external": [:]]]
+        ] {
+            let extra = tvOut.merging(change) { _, new in new }
+            XCTAssertThrowsError(try NativeDisplay(["displays": rows + [extra]]))
+        }
+    }
+
     func testEmptyWirelessSlotsAfterBootPreserveMainDisplayForCaptureAndPreview() throws {
         let rows = try XCTUnwrap(legacyMediaInventory()["displays"] as? [[String: Any]])
         let primary = try NativeDisplay(["displays": [rows[0]]])

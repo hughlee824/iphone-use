@@ -51,7 +51,7 @@ FOUNDATION_EXPORT BOOL ASReadDeviceLog(NSString *udid, void (^ready)(void),
 // Runs only in the bounded native AX subprocess; never sends input or starts Runner.
 FOUNDATION_EXPORT NSDictionary * _Nullable ASReadAXSnapshot(NSString *udid, NSError **error);
 FOUNDATION_EXPORT NSDictionary * _Nullable ASAXDisplayGeometry(NSDictionary *info, NSError **error);
-FOUNDATION_EXPORT BOOL ASIsWirelessDisplayPlaceholder(NSDictionary<NSString *, id> *display);
+FOUNDATION_EXPORT BOOL ASIsEmptyDisplaySlot(NSDictionary<NSString *, id> *display);
 NS_ASSUME_NONNULL_END
 
 FOUNDATION_EXPORT BOOL ASRunObservationWorker(NSString * _Nonnull device, NSString * _Nonnull kind, NSString * _Nonnull generation, NSError * _Nullable * _Nullable error);
