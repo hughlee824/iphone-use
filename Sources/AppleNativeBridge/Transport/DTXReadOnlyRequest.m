@@ -48,7 +48,7 @@ id ASDTXReadOnlyRequestWithObjects(id channel, NSString *selector, NSArray *obje
                 ASNativeSemanticFail([NSString stringWithFormat:@"%@ request refused: status=%u", context, code]);
         } else {
             if (NSProcessInfo.processInfo.systemUptime >= deadline)
-                ASNativeConnectionFail([context stringByAppendingString:@" reply timed out"]);
+                ASNativeReplyTimeout([context stringByAppendingString:@" reply timed out"], @"dtx_reply_timeout");
             if (ready) return result;
         }
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];

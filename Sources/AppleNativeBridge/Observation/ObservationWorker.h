@@ -12,8 +12,7 @@
 - (BOOL)next;
 - (BOOL)nextWithHealthCheck:(void (^)(void))check;
 - (void)publish:(NSDictionary *)value;
-- (void)closed:(NSDictionary *)facts error:(NSString *)error;
-- (void)closed:(NSDictionary *)facts error:(NSString *)error kind:(NSString *)kind;
+- (void)closed:(NSDictionary *)facts failure:(NSException *)failure;
 @end
 NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *commands);
 NSDictionary *ASRunScreenshotObservation(NSString *device, ASObservationCommands *commands);

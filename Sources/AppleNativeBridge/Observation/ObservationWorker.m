@@ -83,12 +83,12 @@
     [self write:@{@"event":@"result", @"generation":_generation, @"id":_request, @"value":value}];
     _lastActivity = NSProcessInfo.processInfo.systemUptime;
 }
-- (void)closed:(NSDictionary *)facts error:(NSString *)error {
-    [self closed:facts error:error kind:@"failure"];
-}
-- (void)closed:(NSDictionary *)facts error:(NSString *)error kind:(NSString *)kind {
-    [self write:@{@"event":@"closed", @"generation":_generation, @"cleanup":facts ?: @{},
-        @"error":error ?: (id)NSNull.null, @"errorKind":error ? kind : (id)NSNull.null}];
+- (void)closed:(NSDictionary *)facts failure:(NSException *)failure {
+    NSMutableDictionary *event = [@{@"event":@"closed", @"generation":_generation, @"cleanup":facts ?: @{},
+        @"error":failure ? (failure.reason ?: @"Observation worker failed") : (id)NSNull.null,
+        @"errorKind":failure ? ASNativeFailureKind(failure) : (id)NSNull.null} mutableCopy];
+    event[@"axFailure"] = failure.userInfo[@"axFailure"];
+    [self write:event];
 }
 @end
 BOOL ASRunObservationWorker(NSString *device, NSString *kind, NSString *generation, NSError **error) {
@@ -98,10 +98,9 @@ BOOL ASRunObservationWorker(NSString *device, NSString *kind, NSString *generati
         if ([kind isEqual:@"ax"]) facts = ASRunAXObservation(device, commands);
         else if ([kind isEqual:@"screenshot"]) facts = ASRunScreenshotObservation(device, commands);
         else ASAXFail(@"Unknown observation service");
-        [commands closed:facts error:nil]; return YES;
+        [commands closed:facts failure:nil]; return YES;
     } @catch (NSException *exception) {
-        @try { [commands closed:exception.userInfo[@"cleanup"] error:exception.reason ?: @"Observation worker failed"
-            kind:ASNativeFailureKind(exception)]; } @catch (NSException *ignored) {}
+        @try { [commands closed:exception.userInfo[@"cleanup"] failure:exception]; } @catch (NSException *ignored) {}
         if (error) *error = [NSError errorWithDomain:@"iPhone-use.Observation" code:1 userInfo:@{NSLocalizedDescriptionKey:exception.reason ?: @"Observation worker failed"}];
         return NO;
     }

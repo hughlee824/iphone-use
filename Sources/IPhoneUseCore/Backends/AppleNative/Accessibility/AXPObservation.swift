@@ -92,8 +92,11 @@ enum AXPObservation {
         _ reply: AXPParallelRead.Reply, image: CapturedObservation, device: String,
         metadata: inout [String: Any]
     ) -> [AXNode] {
+        metadata.removeValue(forKey: "axReadDiagnostics")
         do {
-            let snapshot = try AXPSnapshot.decode(reply.payload.get(), device: device)
+            let payload = try reply.payload.get()
+            metadata["axReadDiagnostics"] = payload["axReadDiagnostics"]
+            let snapshot = try AXPSnapshot.decode(payload, device: device)
             guard matches(snapshot, image, interval: reply) else {
                 throw IPhoneUseError(
                     "axp_context_changed", "AX display or acquisition time conflicts with this screenshot")
@@ -113,6 +116,9 @@ enum AXPObservation {
             metadata.removeValue(forKey: "axErrorCode")
             return snapshot.nodes
         } catch {
+            if let diagnostics = (error as? IPhoneUseError)?.diagnostics["axReadDiagnostics"] {
+                metadata["axReadDiagnostics"] = diagnostics
+            }
             metadata["axStatus"] = "unavailable"
             metadata["axError"] = (error as? IPhoneUseError)?.description ?? "AXP read failed; use the screenshot"
             metadata["axErrorCode"] = (error as? IPhoneUseError)?.code ?? "axp_unavailable"

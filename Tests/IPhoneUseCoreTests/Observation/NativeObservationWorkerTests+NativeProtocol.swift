@@ -37,6 +37,26 @@ extension NativeObservationWorkerTests {
         }
         return executable
     }
+    func testSilentNativeAXPeerRetainsVersionTimeoutThroughBothCleanups() throws {
+        let worker = NativeObservationWorker(
+            device: "ax_silent_version", kind: "ax", executable: try nativePeer(), arguments: [])
+        defer { _ = worker.close() }
+        let image = CapturedObservation(nodes: [], metadata: [
+            "deviceID": "device", "sessionGeneration": "generation"
+        ], screenshot: try screenPNG())
+        let result = try AXPObservation.capture(
+            device: "device", generation: "generation", read: { try worker.read(cancelled: $0) },
+            screenshot: { image }, checkCancellation: {})
+        let facts = try XCTUnwrap(result.metadata["axReadDiagnostics"] as? [String: Any])
+        for key in ["firstFailure", "reconnect"] {
+            let attempt = try XCTUnwrap(facts[key] as? [String: Any])
+            XCTAssertEqual(attempt["stage"] as? String, "ax.api_version")
+            XCTAssertEqual(attempt["reason"] as? String, "dtx_reply_timeout")
+        }
+        XCTAssertEqual(result.metadata["axErrorCode"] as? String, "observation_connection_failed")
+        XCTAssertEqual(result.screenshot, image.screenshot)
+    }
+
     func testNativeReportedConnectionFailureRecoversWithoutSecondExplicitRead() throws {
         let executable = try nativePeer()
         let worker = NativeObservationWorker(device: "recover", kind: "ax", executable: executable, arguments: [])

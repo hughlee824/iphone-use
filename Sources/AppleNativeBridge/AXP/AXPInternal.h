@@ -2,6 +2,19 @@
 NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSDictionary *ASReadDisplayInfo(ASNativeChannel *channel);
 FOUNDATION_EXPORT void ASAXFail(NSString *reason);
+// Preserve the innermost read stage across both DTX and tunnel teardown. Only the
+// exception name controls retry eligibility. No exception text enters the diagnostic.
+static inline NSException *ASAXFailureWithCleanup(NSException *error, NSString *stage, NSDictionary *cleanup) {
+    NSString *reason = error.userInfo[@"replyTimeout"];
+    if (!reason) {
+        if ([error.name isEqual:@"ObservationConnectionFailure"]) reason = @"connection_failed";
+        else if ([error.name isEqual:@"ObservationSemanticFailure"]) reason = @"request_refused";
+        else reason = @"service_failed";
+    }
+    NSDictionary *failure = error.userInfo[@"axFailure"] ?: @{@"stage":stage, @"reason":reason};
+    return [NSException exceptionWithName:error.name reason:error.reason
+                                userInfo:@{@"cleanup":cleanup, @"axFailure":failure}];
+}
 FOUNDATION_EXPORT BOOL ASAXArchiveIsBounded(NSData *packet);
 FOUNDATION_EXPORT NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue * _Nullable (^_Nullable focusPoint)(void), void (^_Nullable beforeFocus)(void), BOOL (^_Nullable next)(void (^check)(void)), void (^_Nullable consume)(NSDictionary *));
 FOUNDATION_EXPORT NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void));

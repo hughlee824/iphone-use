@@ -31,6 +31,6 @@ NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *comman
         [info cancel];
         cleanup[@"tunnelClosed"] = provider ? @([provider close]) : (failure.userInfo[@"tunnelReleaseAcknowledged"] ?: @YES);
     }
-    if (failure) @throw [NSException exceptionWithName:failure.name reason:failure.reason userInfo:@{@"cleanup":cleanup}];
+    if (failure) @throw ASAXFailureWithCleanup(failure, @"ax.service_open", cleanup);
     return cleanup;
 }
