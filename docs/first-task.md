@@ -15,7 +15,7 @@ Start with **standard mode**: screenshots and native HID, without Runner install
 
 ## Install the CLI
 
-Install the public package with `brew install hughlee824/tap/iphone-use`, or download and verify an archive from [GitHub Releases](https://github.com/hughlee824/iphone-use/releases). For a manual package, retain its `bin` and `libexec` layout and add `bin` to PATH. It can run outside the source repository. Local candidate packages and `swift build` remain separate development paths.
+Install with `brew install hughlee824/tap/iphone-use`, or download the macOS archive and its matching `.sha256` file from the [latest stable release](https://github.com/hughlee824/iphone-use/releases/latest). Verify the checksum before extracting the archive. Keep `bin` and `libexec` together and add `bin` to PATH. The package runs outside the source repository. Local candidate packages and `swift build` remain separate development paths.
 
 ```sh
 command -v iphone-use
@@ -81,7 +81,7 @@ Runner observations also include available elements; actions can use current ref
 
 After preparing the CLI and phone, follow the [Codex](plugins.md#codex-安装) or [Claude Code](plugins.md#claude-code-安装) installation steps. The client needs local Mac command execution and PNG-reading tools. The Codex plugin bundles local MCP action tools that call the CLI and return each action with its observation. Other clients use the CLI directly. It does not install the CLI or grant device access.
 
-[CLI 0.11.0](https://github.com/hughlee824/iphone-use/releases/tag/v0.11.0) ships with plugin ZIP **0.5.0**. The plugin and portable skill **0.5.0** require stable **CLI 0.4.0 or later**. Use the matching Runner for runner mode. Updating the CLI leaves installed plugins unchanged. Follow the [plugin upgrade steps](plugins.md#升级生效与卸载) and start a new client session.
+The CLI package includes its matching Runner. The plugin and portable skill share a version number independent of the CLI. You can find it in the plugin ZIP filename on the release page. Version **0.5.0** of either requires stable **CLI 0.4.0 or later**. Updating the CLI leaves installed plugins and skills unchanged. Follow the [plugin upgrade steps](plugins.md#升级生效与卸载) and start a new client session.
 
 If your marketplace is pinned to an old tag, switch to the default branch before updating. In Codex, remove and re-add the marketplace. In Claude Code, back up the settings file that declares the source and remove only the old tag’s `ref` under `extraKnownMarketplaces.iphone-use.source` before adding the marketplace again. Ask your administrator about managed settings.
 
@@ -91,7 +91,7 @@ Invoke `$iphone-use:iphone-use` in Codex, or `/iphone-use:iphone-use` in Claude 
 
 If several phones are connected, specify which one to use. The agent must read the actual PNG, confirm the General page and report whether it disconnected a task-created session or preserved a borrowed one. A successful command or screenshot filename alone does not establish completion. If an input result is `unknown`, inspect the attached observation, or capture one if absent, before choosing the next action; never replay automatically.
 
-With CLI 0.11.0 and plugin 0.5.0, new Standard and Runner sessions that start their own preview automatically show a read-only Mac window. The CLI manages the window. Closing it keeps capture running. Ask for “no window” to keep background preview or “no preview” to skip both. The agent still reads the observation PNG and preserves borrowed connections and previews. See [preview behavior](plugins.md#默认实时预览).
+With plugin 0.5.0, CLI 0.11.0 and later automatically open a read-only Mac window when a new Standard or Runner session starts its own preview. Closing it keeps capture running. Ask for “no window” to keep background preview or “no preview” to skip both. The agent still reads the observation PNG and preserves borrowed connections and previews. See [preview behavior](plugins.md#默认实时预览).
 
 In a local interactive terminal, `connect` has the same window defaults. Use `--no-viewer` or `--no-prewarm-preview` to opt out. A command tool’s background job ID differs from the device session ID. Collect the original command’s output instead of starting it again.
 
