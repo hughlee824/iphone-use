@@ -74,6 +74,19 @@ Read `controlErrorCode`, `controlError`, `hidState`, `sessionClosing` and `recov
 
 Recovery includes `automaticReplayAllowed=false`. Local IPC response loss does not establish host exit or non-dispatch; check the original session. Error summaries retain sanitized underlying Apple reasons rather than replacing them with guessed authorization failures.
 
+### Home service setup
+
+If the separate Home service fails to open, the request returns `not_dispatched` with
+`result.phase=home_service_setup` and `result.inputReportsSent=0`. Check
+`result.homeServiceErrorCode` and `result.recovery` for the cause and next step.
+The first CoreDevice failure keeps the general `backend_error` code. Later Home requests
+return `native_home_unavailable` without reopening the service.
+
+Status shows `capabilities.home=false` and the Home-specific recovery under `systemButtons`.
+Other controls can remain available. Resolve any reported prerequisite, close the session
+you own, then explicitly reconnect and observe before deciding on a new Home action.
+A send with an unknown outcome still requires inspection and must never be replayed automatically.
+
 ## Media and runtime limits
 
 Explicit preview/recording starts an independently owned media connection, without depending on either control mode. Touch and keyboard control work independently of media. Visual input guards require pixels from the original source and validated display geometry. Lock state, backlight state and black pixels do not by themselves invalidate an observation. Both share streaming, decoding, recording and cleanup code; Runner input still uses XCTest. Ownership conflicts fail rather than stopping another client's stream. See [preview](local-preview.md) and [recording](runner-recording.md) for freshness recovery, orientation changes, validation and resource limits.

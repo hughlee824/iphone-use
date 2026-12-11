@@ -133,18 +133,16 @@ final class AppleInputAttempt {
                 throw ScreenGuard.Failure.invalidGuard
             }
             if let buttonError = backend.buttonError {
-                throw IPhoneUseError("native_home_unavailable", buttonError)
+                throw buttonError.rejection(code: "native_home_unavailable")
             }
             if backend.buttonTransport == nil {
-                guard let tunnel = backend.tunnel else {
-                    throw IPhoneUseError("native_hid_unavailable", "Native tunnel unavailable")
-                }
                 do {
-                    backend.buttonTransport = try AppleServiceTransport(
-                        tunnel: tunnel, service: "com.apple.coredevice.hid.indigo")
+                    backend.buttonTransport = try backend.makeButtonTransport(backend.tunnel)
                 } catch {
-                    backend.buttonError = String(describing: error)
-                    throw error // Preserve the denial; never retry service creation in this session.
+                    let failure = NativeHomeServiceFailure(error)
+                    backend.buttonError = failure // Never reopen a failed service in this session.
+                    // Preserve the first request's public error code, including the generic bridge error.
+                    throw failure.rejection(code: error is IPhoneUseError ? failure.cause : "backend_error")
                 }
             }
         }
