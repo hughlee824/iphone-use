@@ -182,6 +182,9 @@ public enum AgentOutput {
             summary["nextStep"] = "observe_before_next_input"
         } else {
             summary["nextStep"] = "follow_error_and_reference_validity"
+            if action["outcome"] as? String == "not_dispatched", details["phase"] as? String == "home_service_setup" {
+                summary["recoveryHint"] = (details["recovery"] as? [String: Any])?["message"]
+            }
         }
         if details["phase"] as? String == "awaiting_touch_paste" {
             summary["nextStep"] = "inspect_then_touch_paste_and_verify_before_text_finish"

@@ -19,7 +19,7 @@ final class AppleDeviceBackend: SessionBackend {
     var pasteboard: NativeTextPasteboard?
     var pasteboardError: String?
     var buttonTransport: NativeTransport?
-    var buttonError: String?
+    var buttonError: NativeHomeServiceFailure?
     private var hidTransport: NativeTransport?
     var hid: NativeHIDAdapter?
     var tunnel: ASPairedTunnel?
@@ -31,10 +31,17 @@ final class AppleDeviceBackend: SessionBackend {
     var independentMedia: PreviewCaptureClient?
     private var recordingSupported = false
 
+    let makeButtonTransport: (ASPairedTunnel?) throws -> NativeTransport
     private let makeHID: (NativeTransport, NativeCancellation) -> NativeHIDAdapter
 
     init(
         config: HostConfiguration, paths: SessionPaths, axpReader: AXPReader? = AXPReader(),
+        makeButtonTransport: @escaping (ASPairedTunnel?) throws -> NativeTransport = { tunnel in
+            guard let tunnel else {
+                throw IPhoneUseError("native_hid_unavailable", "Native tunnel unavailable")
+            }
+            return try AppleServiceTransport(tunnel: tunnel, service: "com.apple.coredevice.hid.indigo")
+        },
         makeHID: @escaping (NativeTransport, NativeCancellation) -> NativeHIDAdapter = {
             NativeHIDAdapter(transport: $0, cancellation: $1)
         }
@@ -42,6 +49,7 @@ final class AppleDeviceBackend: SessionBackend {
         self.config = config
         self.paths = paths
         self.axpReader = axpReader
+        self.makeButtonTransport = makeButtonTransport
         self.makeHID = makeHID
     }
     func start() throws -> [String: Any] {
@@ -128,7 +136,7 @@ final class AppleDeviceBackend: SessionBackend {
                 "source": "owned_native_rtp", "codec": "hevc",
                 "method": "native_rtp"
             ], "capabilities": capabilities(control: control, closing: closing),
-            "systemButtons": ["servicePrepared": buttonTransport != nil, "error": buttonError as Any? ?? NSNull()],
+            "systemButtons": buttonError?.status ?? ["servicePrepared": buttonTransport != nil, "error": NSNull()],
             "keyboard": hid?.keyboardStatus ?? [:],
             "textInputMethods": [
                 "asciiHID": control.available && hid?.canType == true,
