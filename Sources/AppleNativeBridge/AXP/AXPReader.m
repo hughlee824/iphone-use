@@ -167,10 +167,10 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
         if (!ASAXSelectionMatches(root, hit, front))
             ASAXFail(@"AX application identity invalid");
         mark = ASNativeTimingCollect(timings, @"ax.root_before", mark);
-        NSDictionary *collection = ASAXCollect(root, ^id(NSUInteger attribute, NSDictionary *parameters, id token) {
+        NSDictionary *collection = ASAXCollect(root, ^id(NSUInteger attribute, NSDictionary *parameters, id token,
+                                                           NSString *readStage) {
+            stage = readStage;
             BOOL fullTree = attribute == 52 && token == root && [parameters[@"parameter"][@"maxDepth"] integerValue] == 48;
-            if (attribute == 52) stage = fullTree ? @"ax.structure_read" : @"ax.keyboard_visibility";
-            else stage = [parameters[@"parameter"] isEqual:@3015] ? @"ax.candidates" : @"ax.candidate_visibility";
             return ReadAttribute(connection, target, state, 2, parameters, token, attribute, fullTree ? timings : nil);
         });
         mark = ASNativeTimingCollect(timings, @"ax.tree", mark);

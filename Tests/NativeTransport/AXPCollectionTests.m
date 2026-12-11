@@ -26,7 +26,7 @@ static void CheckCandidateReply(id reply, NSString *expectedFailure) {
     id root = Token(1);
     __block NSUInteger reads = 0;
     @try {
-        NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token) {
+        NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
             reads++;
             if (attr == 52 && token == root) return Node(root, @"UIApplication", @[], nil);
             if (attr == 63 && [params[@"parameter"] isEqual:@3015]) return reply;
@@ -43,7 +43,7 @@ static void CheckMissingCandidates(void) {
     NSDictionary *field = Node(Token(3), @"UITextField", @[], @YES);
     NSDictionary *tree = Node(root, @"UIApplication", @[Node(Token(2), @"UIView", @[field], @NO)], NSNull.null);
     __block NSUInteger reads = 0;
-    NSDictionary *partial = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token) {
+    NSDictionary *partial = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
         reads++;
         Check(token == root);
         if (reads == 1 && attr == 52) return tree;
@@ -58,7 +58,7 @@ static void CheckMissingCandidates(void) {
     Check(!app[@"attributes"][@"2025"] && !group[@"attributes"][@"2025"] && !editor[@"attributes"][@"2025"]);
     Check([editor[@"attributes"][@"5003"] isEqual:@"UITextField"] && [editor[@"element"][@"objectID"] isEqual:@"3"]);
     Check([field[@"UIAccessibilitySnapshotKeyAttributes"][@2025] isEqual:@YES]);
-    Reject(^{ ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token) {
+    Reject(^{ ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
         if (attr == 52) return tree;
         ASAXFail(@"timeout");
         return nil;
@@ -70,7 +70,7 @@ static void CheckHostedWidgets(void) {
     NSMutableDictionary *tree = [Node(root, @"UIApplication", @[Node(icon, @"Icon", @[], nil)], nil) mutableCopy];
     __block NSArray *tokens = @[widget, icon];
     __block NSUInteger visibilityReads = 0;
-    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token) {
+    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
         if (attr == 52 && token == root) return tree;
         if (attr == 63 && token == root && [params[@"parameter"] isEqual:@3015]) return tokens;
         Check(attr == 63 && token == icon && [params[@"parameter"] isEqual:@2025]);
@@ -119,10 +119,11 @@ static void CheckKeyboardWindow(NSString *mode) {
         keys[2] = Node(tokens[2], @"UIAccessibilityElementKBKey", @[], nil);
     }
     __block NSUInteger probes = 0, batches = 0, singles = 0;
-    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token) {
+    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
         if (attr == 63) { Check([params[@"parameter"] isEqual:@3015]); return tokens; }
         NSDictionary *options = params[@"parameter"];
         if (token == root && [options[@"maxDepth"] isEqual:@48]) return Node(root, @"Application", @[], nil);
+        Check([stage isEqual:@"ax.candidate_visibility"]);
         if (token == root) {
             probes++;
             Check([options[@"maxDepth"] isEqual:@2] && [options[@"attributes"] isEqual:@[@5003]]);
@@ -159,7 +160,7 @@ static void CheckKeyboardCandidates(void) {
     NSDictionary *tree = Node(root, @"UIApplication", @[keys, Node(field, @"UITextField", @[], nil)], nil);
     for (NSArray *candidates in @[@[], @[field], @[Token(3)], @[Token(2)]]) {
         __block NSUInteger batches = 0, scalars = 0;
-        NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token) {
+        NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
             if (attr == 52 && token == root) return tree;
             if (attr == 63 && [params[@"parameter"] isEqual:@3015]) return candidates;
             if (attr == 52) {
@@ -202,8 +203,13 @@ int main(void) { @autoreleasepool {
         Node(next,@"UIAccessibilityElementKBKey",@[],nil)],nil);
     NSDictionary *tree=Node(root,@"UIApplication",@[keys,Node(field,@"UITextField",@[],nil)],nil);
     __block NSUInteger calls=0,scalars=0;
-    ASAXCollectionRead read=^id(NSUInteger attribute,NSDictionary *parameters,id token){
+    ASAXCollectionRead read=^id(NSUInteger attribute,NSDictionary *parameters,id token,NSString *stage){
         calls++;
+        // A depth-zero supplemental candidate is a snapshot too, even when the keyboard is visible.
+        if (attribute == 63 && [parameters[@"parameter"] isEqual:@3015]) Check([stage isEqual:@"ax.candidates"]);
+        else if (token == root) Check([stage isEqual:@"ax.structure_read"]);
+        else if (token == keyboard) Check([stage isEqual:@"ax.keyboard_visibility"]);
+        else Check([stage isEqual:@"ax.candidate_visibility"]);
         if(attribute==63){
             if([parameters[@"parameter"] isEqual:@3015])return @[letter,next,field,extra];
             Check([parameters[@"parameter"] isEqual:@2025]);scalars++;Check(token==field);return @YES;
@@ -230,25 +236,25 @@ int main(void) { @autoreleasepool {
     Check(tree[@"UIAccessibilitySnapshotKeyAttributes"][@2025]==nil);
     // A batch can contain the key but omit its visibility. Only that key needs another read.
     __block NSUInteger keyReads=0;
-    NSDictionary *partial=ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token){
+    NSDictionary *partial=ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token,NSString *stage){
         if(attr==52 && token==keyboard)return Node(keyboard,@"",@[
             Node(letter,@"",@[],nil),Node(next,@"",@[],@YES)],@YES);
         if(attr==63 && token==letter){Check([params[@"parameter"] isEqual:@2025]);keyReads++;return @NO;}
         if(attr==63 && token==field)return nil;
         if(attr==52 && token==extra)return Node(extra,@"Composite",@[],nil);
-        return read(attr,params,token);
+        return read(attr,params,token,stage);
     });
     Check(keyReads==1 && [partial[@"keyboardBatchedCandidateCount"] isEqual:@1]);
     Check([partial[@"tree"][@"children"][0][@"children"][0][@"attributes"][@"2025"] isEqual:@NO]);
     Check(partial[@"tree"][@"children"][1][@"attributes"][@"2025"]==NSNull.null);
     Check(partial[@"supplementalElements"][0][@"attributes"][@"2025"]==NSNull.null);
     Check([partial[@"tree"][@"children"][0][@"children"][1][@"attributes"][@"2025"] isEqual:@YES]);
-    Reject(^{ ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token){
+    Reject(^{ ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token,NSString *stage){
         if(attr==52 && token==root)return Node(otherHit,@"AXRemoteElement",@[],nil);
-        return read(attr,params,token);
+        return read(attr,params,token,stage);
     }); });
     for(NSString *failure in @[@"duplicate",@"foreign",@"missing-child",@"wrong-keyboard",@"nonbool",@"request-failure"]){
-        Reject(^{ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token){
+        Reject(^{ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token,NSString *stage){
             if([failure isEqual:@"missing-child"] && token==root && attr==52){
                 NSMutableDictionary *bad=[tree mutableCopy];bad[@"UIAccessibilitySnapshotKeyChildrenCount"]=@99;return bad;
             }
@@ -261,13 +267,13 @@ int main(void) { @autoreleasepool {
                 if([failure isEqual:@"nonbool"])return @1;
                 if([failure isEqual:@"request-failure"])ASAXFail(@"timeout");
             }
-            return read(attr,params,token);
+            return read(attr,params,token,stage);
         });});
     }
     // No keyboard and ambiguous keyboard roots retain exact per-candidate fallback.
     for(NSArray *children in @[@[Node(field,@"UITextField",@[],nil)],@[keys,keys]]){
         __block NSUInteger reads=0;
-        NSDictionary *fallback=ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token){
+        NSDictionary *fallback=ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token,NSString *stage){
             reads++;
             if(attr==52){Check(token==root);return Node(root,@"UIApplication",children,nil);}
             if([params[@"parameter"] isEqual:@3015])return @[[children count]==1?field:letter];

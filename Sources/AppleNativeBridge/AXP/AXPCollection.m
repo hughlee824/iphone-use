@@ -103,7 +103,7 @@ static BOOL HasCandidate(NSDictionary *record, NSSet *candidates) {
     return NO;
 }
 static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen, BOOL springBoard) {
-    id tokens = read(63, @{@"parameter": @3015}, root);
+    id tokens = read(63, @{@"parameter": @3015}, root, @"ax.candidates");
     if (!tokens) return nil;
     if (![tokens isKindOfClass:NSArray.class])
         ASAXFail([NSString stringWithFormat:@"AX candidate result not array (type=%@, count=unavailable)",
@@ -140,7 +140,7 @@ static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXColl
     NSMutableDictionary *shallow = [options mutableCopy];
     shallow[@"maxDepth"] = @2; // AXP depth 1 returns only the root.
     shallow[@"attributes"] = @[@5003];
-    id top = read(52, @{@"parameter": shallow}, root);
+    id top = read(52, @{@"parameter": shallow}, root, @"ax.candidate_visibility");
     if (![top isKindOfClass:NSDictionary.class] || !ASAXSame(top[@"UIAccessibilitySnapshotKeyElement"], root))
         ASAXFail(@"AX shallow application root changed");
     NSArray *children = top[@"UIAccessibilitySnapshotKeyChildren"];
@@ -163,7 +163,7 @@ static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXColl
     id window = windows.firstObject;
     NSMutableDictionary *batch = [options mutableCopy];
     batch[@"attributes"] = [options[@"attributes"] arrayByAddingObject:@2025];
-    id record = read(52, @{@"parameter": batch}, window);
+    id record = read(52, @{@"parameter": batch}, window, @"ax.candidate_visibility");
     if (![record isKindOfClass:NSDictionary.class] || !ASAXSame(record[@"UIAccessibilitySnapshotKeyElement"], window)
         || ![record[@"UIAccessibilitySnapshotKeyAttributes"][@5003] isEqual:@"UIRemoteKeyboardWindow"])
         ASAXFail(@"AX keyboard window root changed");
@@ -185,7 +185,7 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
         @"maxArrayCount": @512, @"traverseFromParentsToChildren": @YES, @"snapshotKeyHonorModalViews": @NO};
     NSMutableDictionary *timings = [NSMutableDictionary new];
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
-    id tree = read(52, @{@"parameter": options}, root);
+    id tree = read(52, @{@"parameter": options}, root, @"ax.structure_read");
     NSTimeInterval received = ASNativeTimingCollect(timings, @"ax.structure_read", mark);
     if (![tree isKindOfClass:NSDictionary.class] || !ASAXSame(tree[@"UIAccessibilitySnapshotKeyElement"], root))
         ASAXFail(@"AX root mismatch");
@@ -212,7 +212,7 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     if (roots.count == 1 && HasCandidate(roots.firstObject, candidateIDs)) {
         id token = roots.firstObject[@"UIAccessibilitySnapshotKeyElement"];
         NSMutableDictionary *batchOptions = [options mutableCopy]; batchOptions[@"attributes"] = @[@2025];
-        id batch = read(52, @{@"parameter": batchOptions}, token);
+        id batch = read(52, @{@"parameter": batchOptions}, token, @"ax.keyboard_visibility");
         if (![batch isKindOfClass:NSDictionary.class] || !ASAXSame(batch[@"UIAccessibilitySnapshotKeyElement"], token))
             ASAXFail(@"AX keyboard snapshot correlation failed");
         NSUInteger batchCount = 0;
@@ -245,7 +245,7 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
             }
             NSMutableDictionary *single = [options mutableCopy];
             single[@"attributes"] = [attributes arrayByAddingObject:@2025]; single[@"maxDepth"] = @0;
-            id record = read(52, @{@"parameter": single}, token);
+            id record = read(52, @{@"parameter": single}, token, @"ax.candidate_visibility");
             if (![record isKindOfClass:NSDictionary.class] || !ASAXSame(record[@"UIAccessibilitySnapshotKeyElement"], token))
                 ASAXFail(@"AX supplemental correlation failed");
             id reported = record[@"UIAccessibilitySnapshotKeyChildrenCount"], children = record[@"UIAccessibilitySnapshotKeyChildren"];
@@ -268,7 +268,7 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
         }
         id value = keyboardValues[identity];
         if (value) batched++;
-        else value = read(63, @{@"parameter": @2025}, token);
+        else value = read(63, @{@"parameter": @2025}, token, @"ax.candidate_visibility");
         if (value && value != NSNull.null && CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID())
             ASAXFail(@"AX candidate visibility invalid");
         visibility[identity] = value ?: NSNull.null;
