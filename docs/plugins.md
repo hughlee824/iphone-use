@@ -5,7 +5,7 @@
 
 [公开网站](https://iphone-use.com) → [安装 CLI](install.md) → 安装本页插件 → [选择模式并连接](first-task.md#connect-in-standard-mode) → 首个真机任务。完整英文路径见 [First task](first-task.md)。
 
-插件是 **CLI + skill** 封装，共用设备操作契约，在 Codex 中以插件自带的本地 MCP 工具执行点击、输入、主动观察等动作，每次返回 CLI 回执及对应截图。预检和兼容路径仍使用终端。其他客户端分别使用 Claude Code 的 Bash、TaskOutput 和 Read，以及 DeepSeek Harness 的 bash、job_output 和 read_image。它不含 CLI、不创建开发签名、不自动接入手机，Codex 工具通过 Mac 上的 `/usr/bin/python3`（Xcode 环境）启动，无需另行部署服务。
+插件包含操作 iPhone 的 skill，调用 Mac 上单独安装的 CLI。Codex 使用插件自带的本地 MCP 工具执行点击、输入、主动观察等动作，每次返回 CLI 回执及对应截图。预检和兼容路径仍使用终端。其他客户端分别使用 Claude Code 的 Bash、TaskOutput 和 Read，以及 DeepSeek Harness 的 bash、job_output 和 read_image。安装插件不会创建开发签名或自动连接手机。Codex 工具通过 Mac 上的 `/usr/bin/python3`（Xcode 环境）启动，无需另行部署服务。
 
 Codex 将普通 `observe` 作为工具执行记录展示。Agent 在同一次调用中收到原始 PNG 和完整 Compact AX。
 
@@ -24,7 +24,9 @@ iPhone-use 的 CLI、客户端插件和通用 skill 安装器使用以下名称�
 
 ## 先检查环境
 
-[CLI 0.11.0](https://github.com/hughlee824/iphone-use/releases/tag/v0.11.0) 附带插件 ZIP **0.5.0**。插件和通用 skill **0.5.0** 要求稳定版 **CLI 0.4.0 或更高版本**。若要使用两种模式的自动预览窗口，请配套使用 CLI 0.11.0。Runner 使用与 CLI 配套的版本。安装和升级步骤见[安装指南](install.md)。
+从[最新稳定版](https://github.com/hughlee824/iphone-use/releases/latest)下载 CLI 时，Runner 已包含在安装包中。插件 ZIP 是单独的附件，文件名中的版本号对应插件。插件和通用 skill 共用版本号，独立于 CLI 更新。
+
+插件和通用 skill **0.5.0** 要求稳定版 **CLI 0.4.0 或更高版本**。两种模式的自动预览窗口从 CLI 0.11.0 起提供。安装和升级步骤见[安装指南](install.md)。
 
 ```sh
 brew install hughlee824/tap/iphone-use

@@ -19,7 +19,7 @@ Your agent needs local command execution on the Mac and the ability to read PNG 
 
 [Website](https://iphone-use.com) · [First iPhone task](docs/first-task.md) · [Client plugins](docs/plugins.md) · [Commands](#commands) · [Documentation](#documentation)
 
-CLI and plugin channels update independently. These guides describe the current source; use [release notes](https://github.com/hughlee824/iphone-use/releases) and installed command help to check version-specific support.
+This guide follows the current source. Check `iphone-use --version`, the command’s `--help` and the [release notes for your version](https://github.com/hughlee824/iphone-use/releases) for compatibility.
 
 ## Control modes
 
@@ -66,9 +66,9 @@ iphone-use --version
 
 Running the installer again shows the upgrade command when a newer version is available. For a website installation, run `iphone-use upgrade` after disconnecting active sessions. Older CLIs can use the command printed by the installer.
 
-Homebrew and verified release downloads are also available. Source developers can run `swift build` and use `.build/debug/iphone-use`. For a local candidate package, keep the complete directory and add its `bin` to PATH. See the [installation and upgrade guide](docs/install.md).
+You can also install with Homebrew or download and verify the [latest stable CLI package](https://github.com/hughlee824/iphone-use/releases/latest). Source developers can run `swift build` and use `.build/debug/iphone-use`. For a local candidate package, keep the complete directory and add its `bin` to PATH. See the [installation and upgrade guide](docs/install.md).
 
-**2. Set up your agent.** Follow the instructions for your client and start a new session if required. The plugin and portable skill update separately from the CLI and require stable **CLI 0.4.0 or later**. If you use only the CLI, you can skip this step. See [agent integration](#agent-integration) and [client compatibility](docs/plugins.md#先检查环境).
+**2. Set up your agent.** Skip this step if you only use the CLI. The plugin and portable skill use the same version number and update separately from the CLI. Version **0.5.0** of either requires stable **CLI 0.4.0 or later**. Follow the [instructions for your client](#agent-integration) and check [client compatibility](docs/plugins.md#先检查环境). Start a new session after updating.
 
 ### After installation
 
@@ -157,11 +157,11 @@ Coordinates use **screen points**, not screenshot pixels. Swipe direction descri
 
 ## Local live preview
 
-[CLI 0.11.0](https://github.com/hughlee824/iphone-use/releases/tag/v0.11.0) supports a read-only Mac window and browser preview in both Standard and Runner modes. Both use the native video stream without Device Hub. The release notes describe device checks on an Apple Silicon Mac with macOS 27, Xcode 27 and an iPhone 12 Pro.
+Standard and Runner both support a read-only Mac window and a browser preview. They use the same native video stream without Device Hub.
 
 The viewer selects the device appearance by exact `productType`: retained official artwork for 23 iPhone 11–16 models, and independently drawn parameterized frames for covered newer models including 17 / Air and 18 Pro / Pro Max. Missing assets or unknown models use a drawn frame; the plain-view toggle has been removed. Portrait and both landscape directions remain supported. The model name and connection indicator sit below the device; the fullscreen button has been removed. Debug builds provide an appearance comparison button when official artwork is available; Release builds hide it. The page follows the system color scheme and keeps the video size and centre unchanged when switching appearances. All 33 supported identifiers have model-specific opening geometry calibrated against the corresponding retained PNG or public dimensional drawing; see the [calibration inventory](docs/preview-hardware-calibration.md). Duo uses separate independently drawn inner and outer frames with a hinge transition. Restricted newer Apple artwork is not included. See [Product Bezels provenance and separate license](assets/preview/README.md).
 
-New Standard and Runner sessions from plugin 0.5.0 or a local interactive terminal automatically show a read-only Mac window when they start their own background preview. Closing the window keeps capture running. Use `connect --no-viewer` to skip the window or `connect --no-prewarm-preview` to skip both. See [native window controls](docs/local-preview.md#会话原生窗口).
+Starting with CLI 0.11.0, a new Standard or Runner session automatically opens a read-only Mac window when it starts its own background preview. This applies to sessions started from plugin 0.5.0 or a local interactive terminal. Closing the window keeps capture running. Use `connect --no-viewer` to skip the window or `connect --no-prewarm-preview` to skip both. See [native window controls](docs/local-preview.md#会话原生窗口).
 
 Running `preview` explicitly makes the preview independent and closes the session’s automatic window. An independent `iphone-use preview --device "$IOS_UDID" --no-open` needs no Runner or control session. Stop it explicitly with `preview --device "$IOS_UDID" --stop`. Disconnect releases only the session’s own background preview.
 

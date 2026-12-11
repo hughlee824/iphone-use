@@ -18,7 +18,7 @@ Runner 当前验收范围见源码仓库的 `docs/testing.md`。免费 Personal 
 
 ## 手动安装：Release 安装包或候选包
 
-从 [GitHub Releases](https://github.com/HughLee824/iphone-use/releases) 中实际已发布的版本取得 `.tar.gz` 和 `.tar.gz.sha256`；维护者验证草稿或使用本地候选包时，从该草稿或候选包提供者取得同一版本的两个文件。将它们放在新的空目录，在该目录校验并解压。版本号必须来自实际文件名，不能预设某版本已公开：
+从[最新稳定版](https://github.com/hughlee824/iphone-use/releases/latest)下载同一版本的 macOS 安装包 `.tar.gz` 和校验文件 `.tar.gz.sha256`。如需指定版本，请在 [GitHub Releases](https://github.com/hughlee824/iphone-use/releases) 中选择对应的发布记录。验收草稿或本地候选包时，从同一草稿或候选包提供者取得这两个文件。将它们放在新的空目录，把下方的 `VERSION_FROM_SUPPLIED_FILENAME` 替换为实际文件名中的版本号，再校验并解压。
 
 ```sh
 IPHONE_USE_VERSION='VERSION_FROM_SUPPLIED_FILENAME'
@@ -85,7 +85,7 @@ iphone-use --session "$SESSION" disconnect
 
 示例中的设备、会话、观察 ID 和坐标都必须替换为当前真实值。`--x/--y` 接收屏幕点：`x = screen.x + pixelX × screen.width / imageWidth`，y 同理，尺寸来自本次观察；不能固定除以 3，也不能直接传缩放预览坐标。新用户省略 `--mode` 时默认 standard；旧配置可能保留 runner。单次 `--mode` 不改默认值，需要持久选择时使用 `iphone-use config set mode standard`，保存在 `~/.iphone-use/config.json`。标准模式不安装或启动 Runner，不使用已有签名准备记录，也不隐式切换到 XCTest。
 
-CLI 0.11.0 从配套客户端或本机交互式终端新建 Standard 或 Runner 会话时，默认在后台预热，并为会话自己启动的预览打开 Mac 只读窗口。关窗后采集继续。连接时加 `--no-viewer` 可只关闭窗口，加 `--no-prewarm-preview` 可同时跳过预热和开窗。借用已有连接或独立预览时保持原状。
+从 CLI 0.11.0 起，通过配套客户端或本机交互式终端新建 Standard 或 Runner 会话时，默认在后台预热，并为会话自己启动的预览打开 Mac 只读窗口。关窗后采集继续。连接时加 `--no-viewer` 可只关闭窗口，加 `--no-prewarm-preview` 可同时跳过预热和开窗。借用已有连接或独立预览时保持原状。
 
 如需浏览器预览，运行 `iphone-use --session "$SESSION" preview`。显式启动后预览独立于会话，原会话的自动窗口退出。看完用 `iphone-use --session "$SESSION" preview --stop` 停止自己启动的预览。详见源码仓库的 `docs/local-preview.md`。
 
@@ -169,6 +169,8 @@ Homebrew 用户运行 `brew install HughLee824/tap/iphone-use`，升级时以 [T
 
 ### 插件渠道
 
-外部 Agent 插件与通用 skill 单独分发，版本号与 CLI 不同。CLI 0.11.0 的发布附件为 `iphone-use-plugin-0.5.0.zip`。插件和通用 skill 0.5.0 要求稳定版 CLI 0.4.0 或更高版本。Codex 和 Claude Code 从 Git marketplace 安装，DeepSeek Harness 可安装 `dsh-iphone-use`，Cursor 和 OpenCode 使用 `iphone-use-skill`。升级 CLI 后仍须分别更新插件或 skill，并开始新会话。新旧插件不要同时启用，避免同一手机任务匹配到两套操作说明。
+CLI 安装包包含配套的 Runner。插件和通用 skill 共用版本号，独立于 CLI 发布。插件 ZIP 的文件名标明插件版本，例如 `iphone-use-plugin-0.5.0.zip`。插件和通用 skill 0.5.0 都要求稳定版 CLI 0.4.0 或更高版本。
+
+Codex 和 Claude Code 从 Git marketplace 安装，DeepSeek Harness 可安装 `dsh-iphone-use`，Cursor 和 OpenCode 使用 `iphone-use-skill`。升级 CLI 不会自动更新插件或 skill。需要更新时，请按客户端的方式单独升级，再新开会话。新旧插件不要同时启用，避免同一手机任务匹配到两套操作说明。
 
 二进制编译下限为 Apple Silicon / macOS 15，不能据此推断标准模式支持旧系统；标准模式当前仍要求上述 27 环境。发布流程见源码仓库的 `docs/release-setup.md`。
