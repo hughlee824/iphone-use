@@ -22,6 +22,7 @@ final class NativeObservationWorker {
     private let transaction = NSLock()
     private var connection: Connection?
     private let revoked = NativeCancellation()
+    private var pendingAXPrewarmFailure: [String: Any]?
     private var cleanup: [String: Any] = ["connectionClosed": true, "tunnelClosed": true]
 
     init(device: String, kind: String, executable: URL = Bundle.main.executableURL!,
@@ -32,29 +33,47 @@ final class NativeObservationWorker {
     }
     func prewarm(cancelled: () -> Bool = { false }) throws {
         transaction.lock(); defer { transaction.unlock() }
-        do { _ = try open(deadline: uptime + 12, cancelled: cancelled) } catch { retire(); throw error }
+        let started = uptime
+        pendingAXPrewarmFailure = nil
+        do { _ = try open(deadline: started + 12, cancelled: cancelled) } catch {
+            if kind == "ax" {
+                pendingAXPrewarmFailure = AXReadDiagnostics.failure(error, stage: "ax.service_open", started: started)
+            }
+            retire()
+            throw error
+        }
     }
     func read(startBefore: TimeInterval? = nil, focusPoint: CGPoint? = nil,
               cancelled: () -> Bool) throws -> [String: Any] {
         transaction.lock(); defer { transaction.unlock() }
         let deadline = uptime + requestTimeout
+        var diagnostics = kind == "ax" ? AXReadDiagnostics(prewarmFailure: pendingAXPrewarmFailure) : nil
+        pendingAXPrewarmFailure = nil
         // Only read-only acquisitions are retried, on a NEW generation, within the original deadline.
         for attempt in 0..<2 {
             if let startBefore, uptime >= startBefore { throw samplingEnded }
+            let started = uptime
+            var stage = "ax.service_open"
             do {
                 let current = try open(deadline: deadline, cancelled: cancelled)
+                stage = "ax.capture"
                 if let startBefore, uptime >= startBefore { throw samplingEnded }
                 var command: [String: Any] = ["op": "capture"]
                 if let focusPoint { command["focusPoint"] = ["x": focusPoint.x, "y": focusPoint.y] }
                 command["screenshotStartDeadline"] = startBefore
-                return try exchange(command, on: current, deadline: deadline, cancelled: cancelled)
+                var value = try exchange(command, on: current, deadline: deadline, cancelled: cancelled)
+                if let diagnostics { value["axReadDiagnostics"] = diagnostics.completed(started: started) }
+                return value
             } catch let error as IPhoneUseError where error.code == "capture_timeout" {
                 throw error // An idle, healthy connection may outlive the sampling window.
             } catch {
+                diagnostics?.record(AXReadDiagnostics.failure(error, stage: stage, started: started))
                 retire()
                 if attempt == 1 || revoked.isCancelled || cancelled() || uptime >= deadline
                     || startBefore.map({ uptime >= $0 }) == true
-                    || (error as? IPhoneUseError)?.code == "observation_service_failed" { throw error }
+                    || (error as? IPhoneUseError)?.code == "observation_service_failed" {
+                    throw diagnostics?.reporting(error) ?? error
+                }
             }
         }
         throw IPhoneUseError("observation_worker_unavailable", "Observation connection unavailable")
@@ -131,6 +150,10 @@ final class NativeObservationWorker {
         IPhoneUseError("capture_timeout", "Tap screenshot sampling has ended")
     }
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+}
+
+// Process lifetime and generation-bound worker messages.
+extension NativeObservationWorker {
     private func open(deadline: TimeInterval, cancelled: () -> Bool) throws -> Connection {
         guard !revoked.isCancelled, !cancelled(), uptime < deadline else {
             throw IPhoneUseError("native_cancelled", "Observation session closed or expired")
@@ -190,7 +213,8 @@ final class NativeObservationWorker {
                         ? "observation_connection_failed" : "observation_service_failed"
                     throw IPhoneUseError(
                         value["error"] is String ? failureCode : "observation_worker_closed",
-                        value["error"] as? String ?? "Observation service closed")
+                        value["error"] as? String ?? "Observation service closed",
+                        diagnostics: kind == "ax" ? AXReadDiagnostics.workerFailure(value) : [:])
                 }
                 return value
             }

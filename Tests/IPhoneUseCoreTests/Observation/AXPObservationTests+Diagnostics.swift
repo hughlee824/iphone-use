@@ -4,6 +4,26 @@ import IPhoneUseRunnerSupport
 @testable import IPhoneUseCore
 
 extension AXPObservationTests {
+    func testRecoveredReadKeepsEvidenceSeparateFromSnapshotValidation() throws {
+        let image = try screenshot()
+        let diagnostics: [String: Any] = [
+            "firstFailure": ["stage": "ax.hit_before", "reason": "semantic_reply_timeout", "elapsedMs": 4000],
+            "reconnect": ["outcome": "succeeded", "elapsedMs": 500]
+        ]
+        for stale in [false, true] {
+            var value = payload()
+            value["axReadDiagnostics"] = diagnostics
+            if stale { value["startedAt"] = Date().timeIntervalSince1970 - 60 }
+            let result = try AXPObservation.capture(
+                device: "device", generation: "generation", read: { _ in value },
+                screenshot: { image }, checkCancellation: {})
+            XCTAssertEqual(result.metadata["axReadDiagnostics"] as? NSDictionary, diagnostics as NSDictionary)
+            XCTAssertEqual(result.metadata["axStatus"] as? String, stale ? "unavailable" : "available")
+            XCTAssertEqual(result.metadata["axErrorCode"] as? String, stale ? "axp_context_changed" : nil)
+            XCTAssertEqual(result.nodes.isEmpty, stale)
+        }
+    }
+
     func testSingleScreenshotHasRequestTimingWithoutInventedComparison() throws {
         let image = try screenshot()
         var captures = 0
@@ -12,6 +32,7 @@ extension AXPObservationTests {
             screenshot: { captures += 1; return image }, checkCancellation: {})
         XCTAssertEqual(captures, 1)
         XCTAssertEqual(result.nodes.count, 3)
+        XCTAssertNil(result.metadata["axReadDiagnostics"])
         XCTAssertEqual(result.screenshot, image.screenshot)
         XCTAssertNil(result.axComparisonScreenshot)
         XCTAssertNil(result.metadata["axScreenComparison"])

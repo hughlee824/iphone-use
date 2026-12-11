@@ -70,6 +70,14 @@ void ASAXFail(NSString *reason) {
 }
 NSDictionary *ASRunAXObservation(NSString *mode, ASObservationCommands *commands) {
     @try {
+        if ([mode isEqual:@"ax_silent_version"]) {
+            // A connected but silent local peer exercises the real DTX version deadline.
+            int sockets[2];
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets)) ASAXFail(@"socketpair failed");
+            @try { ASAXReadTree(sockets[0], ^{ return @{}; }); }
+            @finally { close(sockets[1]); }
+            ASAXFail(@"Silent AX peer unexpectedly replied");
+        }
         if ([mode isEqual:@"screenshot_cutoff"]) {
             [commands ready];
             while ([commands next]) {
@@ -113,8 +121,9 @@ NSDictionary *ASRunAXObservation(NSString *mode, ASObservationCommands *commands
         return @{@"connectionClosed":@YES, @"tunnelClosed":@YES};
     } @catch (NSException *error) {
         // Match actual AX/screenshot teardown: retain the failure name while attaching cleanup.
-        @throw [NSException exceptionWithName:error.name reason:error.reason
-            userInfo:@{@"cleanup":@{@"connectionClosed":@YES, @"tunnelClosed":@YES}}];
+        NSDictionary *cleanup = @{@"connectionClosed":@YES, @"tunnelClosed":@YES};
+        if ([mode hasPrefix:@"ax_"]) @throw ASAXFailureWithCleanup(error, @"ax.service_open", cleanup);
+        @throw [NSException exceptionWithName:error.name reason:error.reason userInfo:@{@"cleanup":cleanup}];
     }
 }
 NSDictionary *ASRunScreenshotObservation(NSString *mode, ASObservationCommands *commands) {

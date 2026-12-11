@@ -86,6 +86,16 @@ Ordinary observations retain one PNG, the complete AX snapshot and `observationA
 
 The cache and evidence exporter still support earlier diagnostic captures containing `axComparisonScreenshot`; such historical images follow normal eviction and cleanup and never become fresh action references. Post-action readiness comparison remains separate from AX association. Device/display and application-root/process checks remain enforced; coordinate input retains its independent [action guard](screen-guard.md).
 
+### Read failures and reconnection
+
+For Standard observations, inspect `metadata.axReadDiagnostics` in the private `snapshot.json` saved by `observe --evidence-dir`. A normal first-attempt success without a prewarm error omits this field.
+
+- `firstFailure` records the first failed read's `stage`, `reason` and `elapsedMs`. For example, an `ax.hit_before` query can time out waiting for a matching AX response (`semantic_reply_timeout`).
+- `reconnect.outcome` is `not_attempted`, `succeeded` or `failed`. An attempted replacement includes its own `elapsedMs`. A failure also includes its stage and reason, such as `ax.api_version` with `dtx_reply_timeout`. Success means the replacement worker returned a response. Check `axStatus` for the final result after snapshot and display validation.
+- An optional `prewarmFailure` records an earlier connection preparation failure separately on the first ordinary read. It does not consume a read attempt.
+
+Each elapsed time covers the corresponding worker attempt, including any connection setup and native cleanup before its reply. The shared deadline also includes retirement between attempts. The history uses bounded codes and timings and expires with that read. It does not authorize retries. The existing `axError` and `axErrorCode` still describe the final failure when AX falls back to a screenshot.
+
 ## Display validation diagnostics
 
 Display validation retains its existing eligibility rules and does not retry automatically. Rejections identify the display-array index and the first failing field, such as `displays[1].backlightState`; an unsupported or uncertain display still falls back to the screenshot.

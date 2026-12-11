@@ -50,7 +50,12 @@ int main(int argc,const char **argv) { @autoreleasepool {
         @try {
             if([mode isEqual:@"call-timeout"]){peer.delay=5;Call(peer,state,@"deviceAPIVersion",@[]);}
             else {peer.delay=0;Read(peer,[ASAXReaderTarget new],state,1,@{},nil);}
-        } @catch(NSException *exception){threw=YES;}
+        } @catch(NSException *exception){
+            threw=YES;
+            NSString *reason=[mode isEqual:@"call-timeout"] ? @"dtx_reply_timeout" : @"semantic_reply_timeout";
+            assert([exception.userInfo[@"replyTimeout"] isEqual:reason]);
+            assert([ASNativeFailureKind(exception) isEqual:@"connection"]);
+        }
         assert(threw);
     }
     double elapsed=NSProcessInfo.processInfo.systemUptime-began;

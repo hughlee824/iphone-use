@@ -5,6 +5,10 @@
 static inline void ASNativeConnectionFail(NSString *reason) {
     @throw [NSException exceptionWithName:@"ObservationConnectionFailure" reason:reason userInfo:nil];
 }
+static inline void ASNativeReplyTimeout(NSString *reason, NSString *code) {
+    @throw [NSException exceptionWithName:@"ObservationConnectionFailure" reason:reason
+                                 userInfo:@{@"replyTimeout":code}];
+}
 static inline void ASNativeSemanticFail(NSString *reason) {
     @throw [NSException exceptionWithName:@"ObservationSemanticFailure" reason:reason userInfo:nil];
 }
