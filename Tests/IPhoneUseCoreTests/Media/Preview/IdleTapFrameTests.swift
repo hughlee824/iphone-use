@@ -58,7 +58,7 @@ extension NativePreviewTests {
         }
     }
 
-    private func report(_ sent: UInt32, to receiver: NativeRTPReceiver) {
+    func report(_ sent: UInt32, to receiver: NativeRTPReceiver) {
         var bytes: [UInt8] = [128, 200, 0, 6, 0, 0, 0, 123]
         bytes += [UInt8](repeating: 0, count: 12)
         withUnsafeBytes(of: sent.bigEndian) { bytes.append(contentsOf: $0) }

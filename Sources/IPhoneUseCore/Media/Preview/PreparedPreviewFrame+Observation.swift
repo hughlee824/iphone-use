@@ -67,29 +67,40 @@ extension PreparedPreviewFrame {
         if allowIdle { query.append(URLQueryItem(name: "idleTap", value: "1")) }
         if home { query.append(URLQueryItem(name: "home", value: "1")) }
         let (png, response) = try input.fetch(budget: min(1, deadline - started), query: query)
-        guard response.value(forHTTPHeaderField: "X-Preview-Guard-Lease") == binding.lease,
-            let header = response.value(forHTTPHeaderField: "X-Preview-Guard"), let data = Data(base64Encoded: header)
-        else { throw PreviewSampleClient.unavailable }
-        let proof = try JSONDecoder().decode(PreviewGuardProof.self, from: data)
+        guard response.value(forHTTPHeaderField: "X-Preview-Guard-Lease") == binding.lease else {
+            throw PreviewInputFailure.binding.error
+        }
+        let proof = try PreviewGuardProof.decode(response, started: started, allowIdle: allowIdle)
         let sample = proof.sample
-        guard proof.context.valid, sample.sequence > 0,
-            sample.observationGeometry == binding.geometry else { throw PreviewSampleClient.unavailable }
-        if let checked = proof.idleCheckedAt {
-            guard allowIdle, checked >= started, sample.firstPacket > 0, sample.firstPacket <= sample.completed,
-                sample.completed <= checked else { throw PreviewSampleClient.unavailable }
-        } else if sample.firstPacket < started { throw PreviewSampleClient.unavailable }
+        guard sample.observationGeometry == binding.geometry else { throw PreviewInputFailure.geometry.error }
         try validate(proof)
         let image = try pixels(png: png, sample: sample, context: proof.context, identity: binding.identity)
         let now = ProcessInfo.processInfo.systemUptime
-        guard image.validatedPixels?.hash == proof.hash, now < deadline,
+        guard image.validatedPixels?.hash == proof.hash else { throw PreviewInputFailure.proof.error }
+        guard now < deadline,
             PreviewGuardProof.fresh(first: proof.idleCheckedAt ?? sample.firstPacket,
                                     completed: proof.idleCheckedAt ?? sample.completed, now: now)
-        else { throw PreviewSampleClient.unavailable }
+        else { throw PreviewInputFailure.invalidated.error }
         var metadata = image.metadata
         metadata["previewGuardLease"] = binding.lease
         metadata["idleTapCheckedAt"] = proof.idleCheckedAt
         metadata["captureTimingsMs"] = ["total": (now - started) * 1000]
         return CapturedObservation(nodes: [], metadata: metadata, screenshot: image.screenshot,
                                    validatedPixels: image.validatedPixels)
+    }
+}
+
+private extension PreviewGuardProof {
+    static func decode(_ response: HTTPURLResponse, started: Double, allowIdle: Bool) throws -> Self {
+        guard let header = response.value(forHTTPHeaderField: "X-Preview-Guard"),
+            let data = Data(base64Encoded: header),
+            let proof = try? JSONDecoder().decode(Self.self, from: data), proof.context.valid, proof.sample.sequence > 0
+        else { throw PreviewInputFailure.proof.error }
+        let sample = proof.sample
+        if let checked = proof.idleCheckedAt {
+            guard allowIdle, checked >= started, sample.firstPacket > 0, sample.firstPacket <= sample.completed,
+                sample.completed <= checked else { throw PreviewInputFailure.proof.error }
+        } else if sample.firstPacket < started { throw PreviewInputFailure.proof.error }
+        return proof
     }
 }

@@ -15,21 +15,26 @@ extension PreparedPreviewFrame {
             let completed = source["previewFrameCompletedUptime"] as? Double, completed > 0, completed <= started,
             let sequence = source["previewFrameSequence"] as? Int, sequence > 0,
             let lease = source["previewGuardLease"] as? String, !lease.isEmpty
-        else { throw PreviewSampleClient.unavailable }
+        else { throw PreviewInputFailure.binding.error }
         let binding = PreviewObservationBinding(identity: identity, previewGeneration: state.generation,
                                                 geometry: geometry, lease: lease)
         return try readFullFrame(binding, deadline: deadline, allowIdle: allowIdle, home: home) { proof in
             let sample = proof.sample
             let same = proof.idleCheckedAt != nil && sample.sequence == sequence && sample.completed == completed
                 && proof.hash == source["frameHash"] as? String
-            guard context.matches(proof.context), same || (sample.completed > completed && sample.sequence > sequence),
+            guard same || (sample.completed > completed && sample.sequence > sequence) else {
+                throw PreviewInputFailure.proof.error
+            }
+            guard context.matches(proof.context),
                 sample.displayID == source["displayID"] as? UInt64,
                 sample.uniqueID == source["displayUniqueID"] as? String,
                 sample.rotation == source["displayRotation"] as? String,
                 sample.nativeRotation == source["nativeRotation"] as? String,
                 sample.scale == source["pointScale"] as? Double,
                 sample.nativeWidth == source["screenshotWidth"] as? Int,
-                sample.nativeHeight == source["screenshotHeight"] as? Int else { throw PreviewSampleClient.unavailable }
+                sample.nativeHeight == source["screenshotHeight"] as? Int else {
+                throw PreviewInputFailure.geometry.error
+            }
         }
     }
 
@@ -44,22 +49,22 @@ extension PreparedPreviewFrame {
             let first = metadata["captureStartedUptime"] as? Double,
             let completed = metadata["previewFrameCompletedUptime"] as? Double,
             PreviewGuardProof.fresh(first: idle ?? first, completed: idle ?? completed, now: now)
-        else { throw PreviewSampleClient.unavailable }
-        let (body, response) = try state.fetch(budget: min(0.5, deadline - now), query: [
+        else { throw PreviewInputFailure.invalidated.error }
+        let (body, response) = try state.fetch(budget: min(0.5, deadline - now), verifyingInput: true, query: [
             idle == nil ? URLQueryItem(name: "observationGeometry", value: "1")
                 : URLQueryItem(name: "idleTapGeometry", value: geometry),
             URLQueryItem(name: "inputDevice", value: PreviewGuardProof.digest(device))
         ])
         let status = try jsonObject(body), finished = ProcessInfo.processInfo.systemUptime
+        guard response.value(forHTTPHeaderField: "X-Preview-Guard-Lease") == lease,
+            status["generation"] as? String == state.generation else { throw PreviewInputFailure.binding.error }
         if idle != nil {
             guard let current = status["idleTapSequence"] as? Int,
-                current == metadata["previewFrameSequence"] as? Int else { throw PreviewSampleClient.unavailable }
+                current == metadata["previewFrameSequence"] as? Int else { throw PreviewInputFailure.invalidated.error }
         }
-        guard response.value(forHTTPHeaderField: "X-Preview-Guard-Lease") == lease,
-            status["state"] as? String == "streaming", status["mediaHealthy"] as? Bool == true,
-            status["generation"] as? String == state.generation, status["observationGeometry"] as? String == geometry,
-            finished < deadline,
+        guard status["state"] as? String == "streaming", status["mediaHealthy"] as? Bool == true,
+            status["observationGeometry"] as? String == geometry, finished < deadline,
             PreviewGuardProof.fresh(first: idle ?? first, completed: idle ?? completed, now: finished)
-        else { throw PreviewSampleClient.unavailable }
+        else { throw PreviewInputFailure.invalidated.error }
     }
 }

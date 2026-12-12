@@ -30,10 +30,11 @@ extension NativePreview {
     func sendInputFrame(_ connection: NWConnection, target: String) {
         let query = URLComponents(string: "http://localhost" + target)?.queryItems
         let start = ProcessInfo.processInfo.systemUptime
-        guard !selectionPending, query?.first(where: { $0.name == "generation" })?.value == generation,
+        guard !selectionPending else { rejectInput(connection, .busy); return }
+        guard query?.first(where: { $0.name == "generation" })?.value == generation,
             let expectedGeometry = query?.first(where: { $0.name == "geometry" })?.value,
             !expectedGeometry.isEmpty else {
-            send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return
+            rejectInput(connection, .binding); return
         }
         // Bound full-size encodes even when a viewer issues concurrent read requests.
         selectionPending = true
@@ -41,18 +42,31 @@ extension NativePreview {
         let allowIdle = query?.contains(URLQueryItem(name: "idleTap", value: "1")) == true
         let home = query?.contains(URLQueryItem(name: "home", value: "1")) == true
         encoderQueue.async { [self] in
-            let result = try? encodedInputFrame(connection, start: start, generation: expected,
-                                                geometry: expectedGeometry, allowIdle: allowIdle)
+            let export = Result {
+                try encodedInputFrame(connection, start: start, generation: expected,
+                                      geometry: expectedGeometry, allowIdle: allowIdle)
+            }
             queue.async { [self] in
                 selectionPending = false
-                guard let result, generation == expected,
-                    connections[ObjectIdentifier(connection)] != nil,
-                    validExport(result.proof, geometry: expectedGeometry)
-                else { send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return }
+                guard generation == expected, connections[ObjectIdentifier(connection)] != nil else {
+                    rejectInput(connection, .binding); return
+                }
+                let result: InputExport
+                do { result = try export.get() } catch {
+                    rejectInput(connection, error as? PreviewInputFailure ?? .exportFailed); return
+                }
+                guard validExport(result.proof, geometry: expectedGeometry) else {
+                    rejectInput(connection, .invalidated); return
+                }
                 if home { retainHomeGuard(result.proof, pixels: result.pixels) }
                 send(connection, type: "image/png", data: result.png, headers: "X-Preview-Guard: \(result.header)\r\n")
             }
         }
+    }
+
+    private func rejectInput(_ connection: NWConnection, _ failure: PreviewInputFailure) {
+        send(connection, code: "409 Conflict", type: "text/plain", data: Data(),
+             headers: "\(PreviewInputFailure.header): \(failure.rawValue)\r\n")
     }
 
     private func validExport(_ proof: PreviewGuardProof, geometry: String) -> Bool {
@@ -61,16 +75,17 @@ extension NativePreview {
                 && ProcessInfo.processInfo.systemUptime - checked <= 0.5
         }
         let sample = proof.sample
-        return liveInputFrame(geometry: geometry) != nil && PreviewGuardProof.fresh(
+        return (try? liveInputFrame(geometry: geometry)) != nil && PreviewGuardProof.fresh(
             first: sample.firstPacket, completed: sample.completed, now: ProcessInfo.processInfo.systemUptime)
     }
 
-    private func liveInputFrame(geometry: String) -> NativeVideoSnapshot.Frame? {
+    private func liveInputFrame(geometry: String) throws -> NativeVideoSnapshot.Frame {
         guard !closed, error == nil, !transitioning, let display, display.backlightOn, let receiver,
-            receiver.health()["healthy"] as? Bool == true, let frame = receiver.snapshots?.previewFrame(),
-            observationGeometry(frame, display: display) == geometry,
-            NativeVideoSnapshot.isFresh(frame, after: 0, now: ProcessInfo.processInfo.systemUptime)
-        else { return nil }
+            receiver.health()["healthy"] as? Bool == true else { throw PreviewInputFailure.unavailable }
+        guard let frame = receiver.snapshots?.previewFrame() else { throw PreviewInputFailure.noFreshFrame }
+        guard observationGeometry(frame, display: display) == geometry else { throw PreviewInputFailure.geometry }
+        guard NativeVideoSnapshot.isFresh(frame, after: 0, now: ProcessInfo.processInfo.systemUptime)
+        else { throw PreviewInputFailure.noFreshFrame }
         return frame
     }
 
@@ -80,27 +95,35 @@ extension NativePreview {
         let checked: Double?
     }
 
+    private func inputCandidate(start: Double, geometry: String, allowIdle: Bool) throws -> InputCandidate? {
+        guard let display else { throw PreviewInputFailure.binding }
+        let frame: NativeVideoSnapshot.Frame
+        let checked: Double?
+        do {
+            let live = try liveInputFrame(geometry: geometry)
+            guard live.firstPacketAt >= start else { return nil }
+            frame = live
+            checked = nil
+        } catch PreviewInputFailure.noFreshFrame where allowIdle {
+            guard let idle = idleTapFrame(geometry: geometry) else {
+                throw PreviewInputFailure.idleUnverified
+            }
+            frame = idle
+            checked = ProcessInfo.processInfo.systemUptime
+        }
+        let candidate = try fullCandidate(frame, display: display, rotation: display.rotation, context: display.context)
+        guard candidate.sample.observationGeometry == geometry else { throw PreviewInputFailure.geometry }
+        return InputCandidate(candidate: candidate, context: display.context, checked: checked)
+    }
+
     private func encodedInputFrame(_ connection: NWConnection, start: Double, generation expected: String,
                                    geometry: String, allowIdle: Bool) throws -> InputExport {
         while ProcessInfo.processInfo.systemUptime < start + 0.5 {
             let next: InputCandidate? = try queue.sync {
-                guard generation == expected, connections[ObjectIdentifier(connection)] != nil,
-                    let display else { throw PreviewSampleClient.unavailable }
-                let now = ProcessInfo.processInfo.systemUptime
-                let frame: NativeVideoSnapshot.Frame
-                let checked: Double?
-                if let live = liveInputFrame(geometry: geometry) {
-                    guard live.firstPacketAt >= start else { return nil }
-                    frame = live
-                    checked = nil
-                } else if allowIdle, let idle = idleTapFrame(geometry: geometry) {
-                    frame = idle
-                    checked = now
-                } else { throw PreviewSampleClient.unavailable }
-                let candidate = try fullCandidate(frame, display: display, rotation: display.rotation,
-                                                  context: display.context)
-                guard candidate.sample.observationGeometry == geometry else { throw PreviewSampleClient.unavailable }
-                return InputCandidate(candidate: candidate, context: display.context, checked: checked)
+                guard generation == expected, connections[ObjectIdentifier(connection)] != nil else {
+                    throw PreviewInputFailure.binding
+                }
+                return try inputCandidate(start: start, geometry: geometry, allowIdle: allowIdle)
             }
             if let next {
                 let candidate = next.candidate
@@ -108,13 +131,13 @@ extension NativePreview {
                 let proof = PreviewGuardProof(sample: candidate.sample, context: next.context, hash: pixels.hash,
                                               idleCheckedAt: next.checked)
                 guard let png = candidate.pin.png(), png.count <= 4 * 1024 * 1024 else {
-                    throw PreviewSampleClient.unavailable
+                    throw PreviewInputFailure.exportFailed
                 }
                 let header = try JSONEncoder().encode(proof).base64EncodedString()
                 return InputExport(proof: proof, pixels: pixels, png: png, header: header)
             }
             Thread.sleep(forTimeInterval: 0.004)
         }
-        throw PreviewSampleClient.unavailable
+        throw PreviewInputFailure.timeout
     }
 }

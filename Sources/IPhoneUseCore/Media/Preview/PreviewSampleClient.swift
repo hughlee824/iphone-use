@@ -43,13 +43,16 @@ final class PreviewSampleClient {
     private final class Reply: @unchecked Sendable {
         let ready = DispatchSemaphore(value: 0)
         var body: (Data, HTTPURLResponse)?
+        var failure: PreviewInputFailure?
     }
 
-    func fetch(budget: TimeInterval, pin: UUID? = nil, query: [URLQueryItem] = []) throws -> (Data, HTTPURLResponse) {
+    func fetch(budget: TimeInterval, pin: UUID? = nil, verifyingInput: Bool = false,
+               query: [URLQueryItem] = []) throws -> (Data, HTTPURLResponse) {
         var address = URLComponents(url: url, resolvingAgainstBaseURL: false)
         address?.queryItems?.append(contentsOf: query)
         if let pin { address?.queryItems?.append(URLQueryItem(name: "id", value: pin.uuidString)) }
         guard let url = address?.url else { throw Self.unavailable }
+        let input = url.lastPathComponent == "input-frame" || verifyingInput
         let box = Reply()
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: budget)
         let task = session.dataTask(with: request) { data, response, error in
@@ -59,15 +62,21 @@ final class PreviewSampleClient {
                 pin == nil || response.value(forHTTPHeaderField: "X-Preview-Pin") == pin?.uuidString,
                 data.count <= 4 * 1024 * 1024 {
                 box.body = (data, response)
+            } else if input {
+                if let error {
+                    box.failure = (error as? URLError)?.code == .timedOut ? .timeout : .unavailable
+                } else if let response = response as? HTTPURLResponse, response.url == url {
+                    box.failure = .rejection(response, generation: self.generation)
+                }
             }
             box.ready.signal()
         }
         task.resume()
         guard box.ready.wait(timeout: .now() + budget) == .success else {
             task.cancel()
-            throw Self.unavailable
+            throw input ? PreviewInputFailure.timeout.error : Self.unavailable
         }
-        guard let body = box.body else { throw Self.unavailable }
+        guard let body = box.body else { throw box.failure?.error ?? Self.unavailable }
         return body
     }
 

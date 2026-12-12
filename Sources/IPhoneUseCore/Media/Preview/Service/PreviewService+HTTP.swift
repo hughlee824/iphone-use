@@ -54,9 +54,11 @@ extension PreviewService {
         }
         guard let source = registry.source(device: entry.device, now: lastActivity) else {
             if resource == "state" {
+                let generation = registry.idleGeneration(device: entry.device)
                 let state: [String: Any] = ["state": "disconnected", "mediaHealthy": false, "readOnly": true,
-                                          "generation": registry.idleGeneration(device: entry.device)]
-                send(connection, type: "application/json", data: (try? jsonData(state)) ?? Data())
+                                          "generation": generation]
+                send(connection, type: "application/json", data: (try? jsonData(state)) ?? Data(),
+                     headers: ["X-Preview-Generation": generation])
             } else { send(connection, code: 503) }
             return
         }
@@ -81,9 +83,10 @@ extension PreviewService {
         guard let url = URL(string: source.url + resource + (query.map { "?" + $0 } ?? "")) else {
             send(connection, code: 503); return
         }
+        let inputResource = resource == "input-frame" || resource == "state"
         let lease: String?
         do { lease = try guardLease(url, resource: resource, device: entry.device, source: source) } catch {
-            send(connection, code: 409); return
+            rejectBinding(connection, input: inputResource); return
         }
         let epoch = registry.idleGeneration(device: entry.device)
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
@@ -99,7 +102,7 @@ extension PreviewService {
                     device: entry.device, now: ProcessInfo.processInfo.systemUptime),
                     current.owner == source.owner, current.url == source.url,
                     self.registry.idleGeneration(device: entry.device) == epoch else {
-                    self.send(connection, code: 409); return
+                    self.rejectBinding(connection, input: inputResource && lease != nil); return
                 }
                 guard error == nil, let response = response as? HTTPURLResponse, let data,
                     data.count <= 4 * 1024 * 1024 else { self.send(connection, code: 503); return }
@@ -120,6 +123,11 @@ extension PreviewService {
                           type: response.mimeType ?? "application/octet-stream", data: body, headers: headers)
             }
         }.resume()
+    }
+
+    private func rejectBinding(_ connection: NWConnection, input: Bool) {
+        let headers = [PreviewInputFailure.header: PreviewInputFailure.binding.rawValue]
+        send(connection, code: 409, headers: input ? headers : [:])
     }
 
     private func send(
