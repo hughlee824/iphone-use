@@ -22,9 +22,10 @@ final class NativePreview {
     var lastSubmittedFrameAt: Double?
     var discardedEncodes = 0
     var motionHistory: PreviewMotionHistory?
+    var homeGuard: PreviewHomeGuard?
     var pinnedFrame: PreviewPinnedFrame?
     var selectionPending = false
-    var bindingGeneration = 0 { didSet { pinnedFrame = nil } }
+    var bindingGeneration = 0 { didSet { invalidatePreviewPins() } }
     let listener: NWListener
     let token = UUID().uuidString
     private let streamID = UUID().uuidString
@@ -48,7 +49,7 @@ final class NativePreview {
         didSet {
             if oldValue?.rotation != display?.rotation {
                 observationGeometryEpoch += 1
-                pinnedFrame = nil
+                invalidatePreviewPins()
             }
         }
     }

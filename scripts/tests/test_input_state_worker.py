@@ -23,6 +23,8 @@ class InputStateWorkerTests(unittest.TestCase):
             "-framework", "Foundation", "-I" + str(src / "include"), "-I" + str(src / "Observation"),
             "-I" + str(src / "Transport"), str(src / "Transport/DeviceLockdown.m"),
             str(src / "Observation/InputStateReader.m"), str(src / "Observation/ObservationWorker.m"),
+            str(src / "AXP/AXPReader.m"), str(src / "AXP/AXPCollection.m"),
+            str(src / "AXP/AXPArchive.m"), str(src / "AXP/AXPReceiveQueue.m"),
             str(src / "Observation/AXObservationService.m"),
             str(src / "Observation/ScreenshotObservationService.m"),
             str(ROOT / "Tests/NativeTransport/InputStateWorkerTests.m"), "-o", str(cls.worker),
@@ -41,6 +43,18 @@ class InputStateWorkerTests(unittest.TestCase):
         for event, command in zip(events[1:-1], commands):
             self.assertEqual(event["id"], command["id"])
         return events[0], [e["value"] for e in events[1:-1]], events[-1], tuple(map(int, run.stderr.split()))
+
+    def test_home_ax_handshake_defers_subscription_until_capture(self):
+        ordinary = self.invoke("ax", "close")[2]["cleanup"]
+        self.assertIs(ordinary["subscriptionStopAcknowledged"], True)
+        idle = self.invoke("ax-handshake", "close")[2]["cleanup"]
+        self.assertNotIn("subscriptionStopAcknowledged", idle)
+        self.assertIs(idle["connectionClosed"], True)
+        self.assertIs(idle["tunnelClosed"], True)
+        # The stub checks subscription at the first display read, then raises.
+        reading = self.invoke("ax-handshake", "capture", success=False)[2]
+        self.assertEqual(reading["axFailure"]["stage"], "ax.display_before")
+        self.assertIs(reading["cleanup"]["subscriptionStopAcknowledged"], True)
 
     def test_failed_prewarm_reports_only_resources_that_needed_cleanup(self):
         for kind in ("ax", "screenshot"):

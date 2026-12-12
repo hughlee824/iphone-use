@@ -13,7 +13,7 @@ NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *comman
         __block BOOL first = YES;
         int fd = [provider openService:@"com.apple.accessibility.axAuditDaemon.remoteAXService"];
         cleanup[@"connectionClosed"] = @NO;
-        NSDictionary *last = ASAXReadTreeLoop(fd, ^{
+        NSDictionary *last = ASAXReadTreeLoop(fd, commands.deferAXSubscription, ^{
             NSError *displayError; NSDictionary *display = ASAXDisplayGeometry(ASReadDisplayInfo(info), &displayError);
             if (!display) ASAXFail(displayError.localizedDescription); return display;
         }, ^{ return commands.focusPoint; }, ^{ [commands awaitFocusFrame]; }, ^(void (^check)(void)){

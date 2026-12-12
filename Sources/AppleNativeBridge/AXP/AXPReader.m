@@ -109,9 +109,11 @@ static NSDictionary *TextResponder(id connection, ASAXReaderTarget *target, ASDT
     }
 }
 
-NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue * _Nullable (^_Nullable focusPoint)(void), void (^beforeFocus)(void), BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
+NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^display)(void),
+    NSValue * _Nullable (^_Nullable focusPoint)(void), void (^beforeFocus)(void),
+    BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
-    id connection; BOOL subscribed = NO;
+    id connection; __block BOOL subscribed = NO;
     dispatch_semaphore_t disconnected = dispatch_semaphore_create(0);
     ASDTXReadConnectionState *state = [ASDTXReadConnectionState new];
     ASAXReaderTarget *target = [ASAXReaderTarget new];
@@ -136,13 +138,22 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
         stage = @"ax.api_version";
         if (![Call(connection, state, @"deviceAPIVersion", @[]) isEqual:@26]) ASAXFail(@"AX API version unsupported");
         mark = ASNativeTimingMark(@"ax.api_version", mark);
-        stage = @"ax.subscribe";
-        subscribed = YES; Call(connection, state, @"clientNeedsAccessibility:", @[@YES]);
-        mark = ASNativeTimingMark(@"ax.subscribe", mark);
+        // After Home, the worker may negotiate DTX during the animation. Do
+        // not register for accessibility notifications until the first read.
+        void (^subscribe)(void) = ^{
+            stage = @"ax.subscribe";
+            NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+            subscribed = YES;
+            Call(connection, state, @"clientNeedsAccessibility:", @[@YES]);
+            ASNativeTimingMark(@"ax.subscribe", start);
+        };
+        if (!deferSubscription) subscribe();
         BOOL first = YES;
         stage = @"ax.capture";
         while (next ? next(^{ [target checkHealth]; }) : first) { @autoreleasepool {
         first = NO; result = nil;
+        if (!subscribed) subscribe();
+        stage = @"ax.capture";
         [target beginObservation];
         mark = NSProcessInfo.processInfo.systemUptime;
         NSMutableDictionary *timings = [NSMutableDictionary new];
@@ -226,4 +237,6 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
     return result;
 }
 
-NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void)) { return ASAXReadTreeLoop(fd, display, nil, nil, nil, nil); }
+NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void)) {
+    return ASAXReadTreeLoop(fd, NO, display, nil, nil, nil, nil);
+}

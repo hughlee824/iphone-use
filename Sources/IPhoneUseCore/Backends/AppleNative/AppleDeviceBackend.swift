@@ -126,6 +126,13 @@ final class AppleDeviceBackend: SessionBackend {
         let control = controlStatus()
         let recovery = recoveryFields(control)
         let media = independentMedia?.status()
+        var buttons = buttonError?.status ?? ["servicePrepared": buttonTransport != nil, "error": NSNull()]
+        let axFailure = axpReader?.homeReleaseFailure
+        if let failure = axFailure {
+            buttons["errorCode"] = failure.code
+            buttons["error"] = failure.description
+            buttons["recovery"] = NativeRecovery.reconnectAndObserve.result
+        }
         var result: [String: Any] = [
             "backend": "apple-native", "sessionGeneration": generation, "deviceID": cli?.device ?? config.device,
             "captureSourcePolicy": cli?.captureSourcePolicy ?? [:],
@@ -135,8 +142,8 @@ final class AppleDeviceBackend: SessionBackend {
                 "supported": recordingSupported,
                 "source": "owned_native_rtp", "codec": "hevc",
                 "method": "native_rtp"
-            ], "capabilities": capabilities(control: control, closing: closing),
-            "systemButtons": buttonError?.status ?? ["servicePrepared": buttonTransport != nil, "error": NSNull()],
+            ], "capabilities": capabilities(control: control, closing: closing, axBlocked: axFailure != nil),
+            "systemButtons": buttons,
             "keyboard": hid?.keyboardStatus ?? [:],
             "textInputMethods": [
                 "asciiHID": control.available && hid?.canType == true,
@@ -158,14 +165,15 @@ final class AppleDeviceBackend: SessionBackend {
         result.merge(recovery) { _, new in new }
         return result
     }
-    private func capabilities(control: NativeControlStatus, closing: Bool) -> [String: Bool] {
+    private func capabilities(control: NativeControlStatus, closing: Bool, axBlocked: Bool) -> [String: Bool] {
         [
             "terminate": !closing, "relaunch": !closing,
             "recording": recordingSupported && !closing, "screenshot": true,
             "tap": control.available, "ax": axpReader != nil && !closing,
             "swipe": control.available, "pinch": control.available,
             "doubleTap": control.available, "longPress": control.available,
-            "home": control.available && buttonError == nil, "text": control.available && hid?.canType == true,
+            "home": control.available && buttonError == nil && !axBlocked,
+            "text": control.available && hid?.canType == true,
             "press": control.available && hid?.canType == true
         ]
     }

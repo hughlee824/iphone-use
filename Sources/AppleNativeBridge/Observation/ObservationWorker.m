@@ -7,8 +7,12 @@
     NSNumber *_screenshotStartDeadline;
     BOOL _inputStateAvailable, _focusFrame;
 }
-- (instancetype)initWithGeneration:(NSString *)generation {
-    if ((self = [super init])) { _generation = [generation copy]; _lastActivity = NSProcessInfo.processInfo.systemUptime; }
+- (instancetype)initWithGeneration:(NSString *)generation deferAXSubscription:(BOOL)deferAXSubscription {
+    if ((self = [super init])) {
+        _generation = [generation copy];
+        _lastActivity = NSProcessInfo.processInfo.systemUptime;
+        _deferAXSubscription = deferAXSubscription;
+    }
     return self;
 }
 - (void)write:(NSDictionary *)value {
@@ -92,10 +96,11 @@
 }
 @end
 BOOL ASRunObservationWorker(NSString *device, NSString *kind, NSString *generation, NSError **error) {
-    ASObservationCommands *commands = [[ASObservationCommands alloc] initWithGeneration:generation];
+    BOOL handshake = [kind isEqual:@"ax-handshake"];
+    ASObservationCommands *commands = [[ASObservationCommands alloc] initWithGeneration:generation deferAXSubscription:handshake];
     @try {
         NSDictionary *facts;
-        if ([kind isEqual:@"ax"]) facts = ASRunAXObservation(device, commands);
+        if ([kind isEqual:@"ax"] || handshake) facts = ASRunAXObservation(device, commands);
         else if ([kind isEqual:@"screenshot"]) facts = ASRunScreenshotObservation(device, commands);
         else ASAXFail(@"Unknown observation service");
         [commands closed:facts failure:nil]; return YES;

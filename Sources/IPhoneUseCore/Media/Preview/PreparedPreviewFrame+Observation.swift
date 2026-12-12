@@ -56,7 +56,7 @@ extension PreparedPreviewFrame {
     }
 
     func readFullFrame(_ binding: PreviewObservationBinding, deadline: Double,
-                       allowIdle: Bool = false,
+                       allowIdle: Bool = false, home: Bool = false,
                        validate: (PreviewGuardProof) throws -> Void) throws -> CapturedObservation {
         let started = ProcessInfo.processInfo.systemUptime
         guard deadline.isFinite, deadline > started, binding.previewGeneration == state.generation else {
@@ -65,6 +65,7 @@ extension PreparedPreviewFrame {
         let device = URLQueryItem(name: "inputDevice", value: PreviewGuardProof.digest(binding.identity.device))
         var query = [device, URLQueryItem(name: "geometry", value: binding.geometry)]
         if allowIdle { query.append(URLQueryItem(name: "idleTap", value: "1")) }
+        if home { query.append(URLQueryItem(name: "home", value: "1")) }
         let (png, response) = try input.fetch(budget: min(1, deadline - started), query: query)
         guard response.value(forHTTPHeaderField: "X-Preview-Guard-Lease") == binding.lease,
             let header = response.value(forHTTPHeaderField: "X-Preview-Guard"), let data = Data(base64Encoded: header)

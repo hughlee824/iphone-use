@@ -19,6 +19,7 @@ extension AppleInputAttempt {
         let deadline = budget.requestDeadline
         let phaseStarted = ProcessInfo.processInfo.systemUptime
         let focusedFrame = try attachmentFrame(stage: stage, budget: budget)
+        var homeCaptureID: String?
         let (value, count) = try NativeInputPreflight.check(
             guard: requireVisualGuard(),
             displayID: target.context["displayID"] as? UInt64, displayRotation: rotation,
@@ -32,12 +33,14 @@ extension AppleInputAttempt {
             },
             startedAt: phaseStarted, record: { sample in
                 var sample = sample; sample["stage"] = stage
+                if let homeCaptureID { sample["captureID"] = homeCaptureID }
                 if attachment != nil { sample["sameTextResponderConfirmed"] = true }
                 preInputChecks.append(sample)
             },
             capture: {
                 try backend.checkInputAvailability(budget: budget)
                 let frame = try focusedFrame ?? captureInputFrame(budget)
+                if homeAction { homeCaptureID = frame.metadata["captureID"] as? String }
                 backend.diagnosticGuardFrame?(frame.screenshot)
                 return frame
             })

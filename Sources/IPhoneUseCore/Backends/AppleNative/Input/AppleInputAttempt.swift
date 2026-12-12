@@ -26,6 +26,7 @@ final class AppleInputAttempt {
         action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
     }
     var homeAction: Bool { action.kind == "home" }
+    private(set) var axReleaseBeforeHome: [String: Any]?
     var pressing: Bool { action.kind == "press" && action.reference.node == nil }
     var validatesTextResponder: Bool {
         action.textRegion == nil && (textInput != nil || target.textEditor != nil)
@@ -84,7 +85,7 @@ final class AppleInputAttempt {
         } else {
             inputFrames = try NativeInputFrames.prepare(
                 backend: backend, context: screenContext, source: target.context,
-                allowIdle: action.kind == "tap" && action.coordinate)
+                allowIdle: action.kind == "tap" && action.coordinate, home: homeAction)
         }
         self.rotation = rotation; self.swipe = swipe; self.pinch = pinch
     }
@@ -92,8 +93,14 @@ final class AppleInputAttempt {
     func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
         try prepareControls()
+        // Release AX before the system suspends this app and before the last screen check,
+        // so cleanup time cannot age an already validated guard.
+        if homeAction, let released = try backend.axpReader?.releaseBeforeHome(), !released.isEmpty {
+            axReleaseBeforeHome = released
+        }
         let check = try checkBeforeInput()
         var result = try dispatch(onInputStarted: onInputStarted)
+        if let axReleaseBeforeHome { result["axReleaseBeforeHome"] = axReleaseBeforeHome }
         result["sourceObservationID"] = action.reference.observation
         result["inputTiming"] = timing.result
         result["displayRotation"] = rotation
@@ -127,6 +134,7 @@ final class AppleInputAttempt {
             try prepareKeyboardForInput()
         }
         if homeAction {
+            if let failure = backend.axpReader?.homeReleaseFailure { throw failure }
             let screenGuard = try requireVisualGuard()
             try screenGuard.validate()
             guard screenGuard.regions.map(\.rect) == [screenGuard.context.screen] else {

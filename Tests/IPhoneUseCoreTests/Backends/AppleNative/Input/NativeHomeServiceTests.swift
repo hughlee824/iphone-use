@@ -2,18 +2,20 @@ import XCTest
 import AppleNativeBridge
 @testable import IPhoneUseCore
 
-final class NativeHomeServiceTests: XCTestCase {
-    private func makeHost(open: @escaping () throws -> NativeTransport) throws -> SessionHost {
+final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
+    private func makeHost(
+        reader: AXPReader? = nil, open: @escaping () throws -> NativeTransport
+    ) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try SessionPaths.secureDirectory(root)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let paths = SessionPaths(directory: root.appendingPathComponent("session"))
         try SessionPaths.secureDirectory(paths.directory)
         let config = HostConfiguration(
-            session: "s" + String(repeating: "b", count: 32), device: "fixture", xctestrun: "unused",
+            session: "s" + String(repeating: "b", count: 32), device: "test", xctestrun: "unused",
             idleTimeoutSeconds: 180, backend: "apple-native")
         let backend = AppleDeviceBackend(
-            config: config, paths: paths, axpReader: nil, makeButtonTransport: { _ in try open() })
+            config: config, paths: paths, axpReader: reader, makeButtonTransport: { _ in try open() })
         let cli = AppleDeviceCLI(device: config.device, cancellation: backend.cancellation) { _ in
             throw IPhoneUseError("fixture", "Unexpected CoreDevice request")
         }
@@ -35,7 +37,7 @@ final class NativeHomeServiceTests: XCTestCase {
         return SessionHost(config: config, paths: paths, backend: backend)
     }
 
-    private func home(_ host: SessionHost) throws -> [String: Any] {
+    private func homeRequest(_ host: SessionHost) throws -> HostRequestExecution {
         let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
         let reference = try XCTUnwrap(host.observations.store(backend.capture())["observation"] as? String)
         let request = HostRequest([
@@ -43,7 +45,82 @@ final class NativeHomeServiceTests: XCTestCase {
             "reference": reference
         ], config: host.config, reply: { _, _ in XCTFail("Unexpected request rejection") })
         XCTAssertTrue(request.validate())
-        let execution = HostRequestExecution(host: host, admission: request)
+        return HostRequestExecution(host: host, admission: request)
+    }
+
+    func testUnconfirmedAXReleaseRequiresReconnectWithoutAutomaticObservation() throws {
+        let worker = try worker(closeBehavior: "if first: sys.exit(1)")
+        try worker.prewarm()
+        let button = ScriptedTransport()
+        let host = try makeHost(reader: AXPReader(persistent: worker)) { button }
+        let response = try home(host)
+        XCTAssertEqual((response["error"] as? [String: Any])?["code"] as? String, "ax_release_uncertain")
+        XCTAssertEqual(response["outcome"] as? String, "not_dispatched")
+        XCTAssertEqual(response["requiresObservation"] as? Bool, false)
+        XCTAssertNil(response["observation"])
+        let cleanup = try XCTUnwrap(response["diagnostics"] as? [String: [String: Bool]])
+        XCTAssertEqual(cleanup["axCleanup"]?["connectionClosed"], false)
+        try checkRecovery(XCTUnwrap(response["result"] as? [String: Any]), step: "reconnect_and_observe")
+        _ = SessionClient.observing(session: host.config.session, action: response) {
+            XCTFail("Do not automatically reopen AX on the rejected connection")
+            return [:]
+        }
+        try checkBlockedHome(host)
+        let first = try worker.read(cancelled: { false })
+        try checkBlockedHome(host)
+        let blocked = try home(host)
+        XCTAssertEqual(blocked["outcome"] as? String, "not_dispatched")
+        XCTAssertEqual((blocked["error"] as? [String: Any])?["code"] as? String, "ax_release_uncertain")
+        XCTAssertTrue(button.sends.isEmpty)
+        let next = try worker.read(cancelled: { false })
+        XCTAssertEqual(try generation(next), try generation(first))
+        XCTAssertEqual(next["count"] as? Int, 2)
+    }
+
+    private func checkBlockedHome(_ host: SessionHost) throws {
+        let status = try host.backend.status()
+        let capabilities = try XCTUnwrap(status["capabilities"] as? [String: Bool])
+        XCTAssertEqual(capabilities["home"], false)
+        XCTAssertEqual(capabilities["tap"], true)
+        XCTAssertEqual(capabilities["ax"], true)
+        let buttons = try XCTUnwrap(status["systemButtons"] as? [String: Any])
+        XCTAssertEqual(buttons["servicePrepared"] as? Bool, true)
+        XCTAssertEqual(buttons["errorCode"] as? String, "ax_release_uncertain")
+        try checkRecovery(buttons, step: "reconnect_and_observe")
+        XCTAssertEqual((status["recovery"] as? [String: Any])?["nextAction"] as? String, "none")
+    }
+
+    private func generation(_ result: [String: Any]) throws -> String {
+        try XCTUnwrap((result["connectionLease"] as? [String: String])?["generation"])
+    }
+
+    private func checkRetiredAX(_ facts: [String: Any], generation: String) throws {
+        let released = try XCTUnwrap(facts["axReleaseBeforeHome"] as? [String: Any])
+        XCTAssertEqual(released["previousGeneration"] as? String, generation)
+        let cleanup = try XCTUnwrap(released["cleanup"] as? [String: Bool])
+        XCTAssertEqual(cleanup["connectionClosed"], true)
+        XCTAssertEqual(cleanup["tunnelClosed"], true)
+        XCTAssertEqual(cleanup["processExited"], true)
+    }
+
+    func testRejectedGuardRetainsSuccessfulAXRelease() throws {
+        let worker = try worker()
+        let old = try generation(worker.read(cancelled: { false }))
+        let button = ScriptedTransport()
+        let host = try makeHost(reader: AXPReader(persistent: worker)) { button }
+        let request = try homeRequest(host)
+        let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
+        backend.cli?.nativeScreenshot = NativeScreenshotReader(device: host.config.device, read: { _ in
+            throw IPhoneUseError("capture_failed", "Simulated guard failure")
+        })
+        request.run()
+        XCTAssertEqual(request.response["outcome"] as? String, "not_dispatched")
+        XCTAssertTrue(button.sends.isEmpty)
+        try checkRetiredAX(XCTUnwrap(request.response["result"] as? [String: Any]), generation: old)
+    }
+
+    private func home(_ host: SessionHost) throws -> [String: Any] {
+        let execution = try homeRequest(host)
         execution.run()
         return execution.response
     }
@@ -141,10 +218,12 @@ final class NativeHomeServiceTests: XCTestCase {
     }
 
     func testUncertainSendPreservesExecutionFactsAndNeverReopensService() throws {
+        let worker = try worker()
+        let old = try generation(worker.read(cancelled: { false }))
         var opens = 0
         let button = ScriptedTransport()
         button.onSend = { _ in throw IPhoneUseError("native_connection_lost", "Lost send completion") }
-        let host = try makeHost {
+        let host = try makeHost(reader: AXPReader(persistent: worker)) {
             opens += 1
             return button
         }
@@ -155,6 +234,7 @@ final class NativeHomeServiceTests: XCTestCase {
         let result = try XCTUnwrap(response["result"] as? [String: Any])
         XCTAssertNil(result["homeServiceErrorCode"])
         XCTAssertEqual(result["transportStatus"] as? String, "uncertain")
+        try checkRetiredAX(result, generation: old)
         try checkRecovery(result, step: "reconnect_and_observe")
         XCTAssertEqual(opens, 1)
         XCTAssertEqual(button.sends.map { (($0["payload"] as? [String: Any])?["state"] as? ASNativeUnsigned)?.value },

@@ -65,7 +65,7 @@ enum NativeRecovery: String {
         let step: [String: Any]
         if code == "session_unavailable" {
             step = NativeRecovery.checkSession.result
-        } else if code == "session_closed" {
+        } else if code == "session_closed" || code == "ax_release_uncertain" {
             step = NativeRecovery.reconnectAndObserve.result
         } else if let recovery = effectiveControl?["recovery"] as? [String: Any],
             effectiveControl?["controlAvailable"] as? Bool == false {

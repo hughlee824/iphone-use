@@ -4,7 +4,7 @@ import IPhoneUseRunnerSupport
 extension PreparedPreviewFrame {
     // Only a previous observation from this same live preview may authorize a guard read.
     func guardFrame(context: ScreenContext, source: [String: Any], identity: (device: String, generation: String),
-                    deadline: Double, allowIdle: Bool = false) throws -> CapturedObservation {
+                    deadline: Double, allowIdle: Bool = false, home: Bool = false) throws -> CapturedObservation {
         let started = ProcessInfo.processInfo.systemUptime
         guard deadline.isFinite, deadline > started, context.valid,
             source["captureSource"] as? String == "preview_decoded_frame",
@@ -18,7 +18,7 @@ extension PreparedPreviewFrame {
         else { throw PreviewSampleClient.unavailable }
         let binding = PreviewObservationBinding(identity: identity, previewGeneration: state.generation,
                                                 geometry: geometry, lease: lease)
-        return try readFullFrame(binding, deadline: deadline, allowIdle: allowIdle) { proof in
+        return try readFullFrame(binding, deadline: deadline, allowIdle: allowIdle, home: home) { proof in
             let sample = proof.sample
             let same = proof.idleCheckedAt != nil && sample.sequence == sequence && sample.completed == completed
                 && proof.hash == source["frameHash"] as? String

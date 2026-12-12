@@ -7,13 +7,20 @@ extension HostRequestExecution {
         if config.backend == "apple-native" || action?.touchPaste == true,
             appAction || action != nil || operation == "text-finish" || operation == "text-prepare",
             response["outcome"] as? String != "not_dispatched" {
+            let facts = response["result"] as? [String: Any]
+            // Negotiate AX while the screen settles. Subscribe only when the first read begins.
+            var warmup: AXPParallelRead?
+            if action?.kind == "home", PreviewTapRequest.homeReleased(facts),
+                let native = backend as? AppleDeviceBackend {
+                warmup = native.axpReader?.prewarmAfterHome(cancellation: native.cancellation)
+            }
+            defer { warmup?.cancel(); _ = warmup?.join() }
             observations.invalidate("post_action_capture")
             do {
                 let capture: CapturedObservation
                 let sentText = config.backend == "apple-native" && action?.isKeyboardTextEdit == true
-                    && (response["result"] as? [String: Any])?["transportStatus"] as? String == "sent"
+                    && facts?["transportStatus"] as? String == "sent"
                 if let prepared = automaticPreview, let native = backend as? AppleDeviceBackend {
-                    let facts = response["result"] as? [String: Any]
                     capture = try native.observePreviewAction(prepared, actionResult: facts,
                         context: postActionSourceContext, ignoring: action?.ignoredScreenRect)
                 } else if sentText {

@@ -1,4 +1,4 @@
-// Real worker protocol, screenshot loop and Lockdown cleanup. No device or system service.
+// Real worker protocol, AX subscription, screenshot loop and Lockdown cleanup. No device or system service.
 #import "ObservationWorker.h"
 #import "DTXReadOnlyRequest.h"
 #import "CoreDeviceProxy/CoreDeviceTunnel.h"
@@ -8,6 +8,7 @@
 
 static NSString *mode;
 static int reads, stops, disconnects;
+static BOOL negotiated, subscribed;
 static BOOL has(NSString *flag) { return [mode containsString:flag]; }
 void ASAXFail(NSString *reason) { @throw [NSException exceptionWithName:@"AXFailure" reason:reason userInfo:nil]; }
 void ASDeviceTransportFail(NSString *reason) {
@@ -56,6 +57,10 @@ void *TestDlsym(void *handle, const char *symbol) {
     abort();
 }
 NSDictionary *ASReadDisplayInfo(ASNativeChannel *channel) {
+    if (has(@"ax")) {
+        assert(subscribed);
+        ASAXFail(@"Stopped at first display read");
+    }
     if (has(@"read-throws")) ASNativeConnectionFail(@"Original display failure");
     return @{@"fixture":@YES};
 }
@@ -64,11 +69,18 @@ id ASDTXReadOnlyRequest(id c, NSString *s, NSTimeInterval timeout, ASDTXReadConn
     return [NSData dataWithBytes:"\x89PNG\r\n\x1a\n" length:8];
 }
 NSDictionary *ASAXDisplayGeometry(NSDictionary *info, NSError **error) { return info; }
-NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *(^focus)(void),
-                               void (^beforeFocus)(void), BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
-    close(fd);
-    while (next(^{})) consume(@{});
-    return @{@"cleanup":@{@"connectionClosed":@YES}};
+id ASDTXReadOnlyRequestWithObjects(id c, NSString *s, NSArray *arguments, NSTimeInterval timeout,
+                                    ASDTXReadConnectionState *state, NSString *context) {
+    if ([s isEqual:@"deviceAPIVersion"]) {
+        assert(!negotiated);
+        negotiated = YES;
+        return @26;
+    }
+    assert(negotiated && [s isEqual:@"clientNeedsAccessibility:"]);
+    BOOL enabled = [arguments.firstObject boolValue];
+    assert(subscribed != enabled);
+    subscribed = enabled;
+    return nil;
 }
 
 // Supply only the transport entry points used by ScreenshotObservationService.
@@ -126,6 +138,7 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
     return self;
 }
 - (void)resume {}
+- (void)setDispatchTarget:(id)target {}
 - (NSDictionary *)remoteCapabilityVersions { return @{@"ready":@YES}; }
 - (id)makeChannelWithIdentifier:(NSString *)name { return self; }
 - (void)cancel {
@@ -137,7 +150,9 @@ NSDictionary *ASAXReadTreeLoop(int fd, NSDictionary *(^display)(void), NSValue *
 int main(int argc, char **argv) { @autoreleasepool {
     assert(argc == 3);
     mode = @(argv[1]);
-    BOOL ok = ASRunObservationWorker(@"device", has(@"ax") ? @"ax" : @"screenshot", @(argv[2]), NULL);
+    NSString *kind = has(@"ax-handshake") ? @"ax-handshake" : (has(@"ax") ? @"ax" : @"screenshot");
+    BOOL ok = ASRunObservationWorker(@"device", kind, @(argv[2]), NULL);
+    if (has(@"ax") && ok) assert(negotiated && !subscribed);
     fprintf(stderr, "%d %d %d\n", reads, stops, disconnects);
     return ok ? 0 : 1;
 } }
