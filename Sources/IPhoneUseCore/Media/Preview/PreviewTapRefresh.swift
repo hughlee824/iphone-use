@@ -6,6 +6,13 @@ struct PreviewTapReference {
     let request: PreviewTapRequest
     let sample: PreviewFrameDescriptor
     let pixels: FrameFingerprint
+    var homeGuard: PreviewHomeGuard?
+
+    func validateRefresh(_ current: FrameFingerprint) throws {
+        guard request.kind == .home else { return }
+        guard let homeGuard, try current.hash == pixels.hash || homeGuard.changed(to: current)
+        else { throw PreviewSampleClient.unavailable }
+    }
 }
 
 extension PreviewFrameDescriptor {
@@ -46,6 +53,7 @@ extension NativePreview {
                 guard next.sample.succeeds(reference.sample) else { throw PreviewSampleClient.unavailable }
                 let context = try jsonObject(JSONEncoder().encode(reference.request.context))
                 let current = try decodedTapPixels(next, generation: generation, context: context).fingerprint()
+                try reference.validateRefresh(current)
                 let comparison = FrameComparison(reference: reference.pixels, current: current)
                 let change = AXPScreenComparison.change(comparison, current: current, screen: context["screen"])
                 return (next.pin, try jsonData(["selected": jsonObject(JSONEncoder().encode(next.sample)),

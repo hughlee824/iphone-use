@@ -21,6 +21,7 @@ struct PreviewGuardProof: Codable {
 extension NativePreview {
     private struct InputExport {
         let proof: PreviewGuardProof
+        let pixels: FrameFingerprint
         let png: Data
         let header: String
     }
@@ -38,6 +39,7 @@ extension NativePreview {
         selectionPending = true
         let expected = generation
         let allowIdle = query?.contains(URLQueryItem(name: "idleTap", value: "1")) == true
+        let home = query?.contains(URLQueryItem(name: "home", value: "1")) == true
         encoderQueue.async { [self] in
             let result = try? encodedInputFrame(connection, start: start, generation: expected,
                                                 geometry: expectedGeometry, allowIdle: allowIdle)
@@ -47,6 +49,7 @@ extension NativePreview {
                     connections[ObjectIdentifier(connection)] != nil,
                     validExport(result.proof, geometry: expectedGeometry)
                 else { send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return }
+                if home { retainHomeGuard(result.proof, pixels: result.pixels) }
                 send(connection, type: "image/png", data: result.png, headers: "X-Preview-Guard: \(result.header)\r\n")
             }
         }
@@ -101,14 +104,14 @@ extension NativePreview {
             }
             if let next {
                 let candidate = next.candidate
-                let hash = try decodedTapPixels(candidate, generation: expected, context: [:]).fingerprint().hash
-                let proof = PreviewGuardProof(sample: candidate.sample, context: next.context, hash: hash,
+                let pixels = try decodedTapPixels(candidate, generation: expected, context: [:]).fingerprint()
+                let proof = PreviewGuardProof(sample: candidate.sample, context: next.context, hash: pixels.hash,
                                               idleCheckedAt: next.checked)
                 guard let png = candidate.pin.png(), png.count <= 4 * 1024 * 1024 else {
                     throw PreviewSampleClient.unavailable
                 }
                 let header = try JSONEncoder().encode(proof).base64EncodedString()
-                return InputExport(proof: proof, png: png, header: header)
+                return InputExport(proof: proof, pixels: pixels, png: png, header: header)
             }
             Thread.sleep(forTimeInterval: 0.004)
         }

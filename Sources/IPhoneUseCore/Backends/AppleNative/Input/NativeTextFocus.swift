@@ -5,12 +5,14 @@ extension AppleInputAttempt {
     func run(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         do { return try perform(onInputStarted: onInputStarted) } catch {
             let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
-            guard focusTapQueued || (failure != nil && inputFrames.reads.attempts > 0) else {
+            guard focusTapQueued || axReleaseBeforeHome != nil || (failure != nil && inputFrames.reads.attempts > 0)
+            else {
                 throw failure ?? error
             }
             var facts = failure?.result ?? [:]
             inputFrames.reads.record(in: &facts)
             if focusTapQueued { facts["focusTapQueued"] = true }
+            if let axReleaseBeforeHome { facts["axReleaseBeforeHome"] = axReleaseBeforeHome }
             throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
                                 description: String(describing: error),
                                 possiblyExecuted: focusTapQueued || failure?.possiblyExecuted == true,

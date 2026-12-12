@@ -10,14 +10,31 @@ final class AXPReader {
         persistent = worker
         try worker.prewarm(cancelled: cancelled)
     }
+
+    var homeReleaseFailure: IPhoneUseError? { persistent?.homeReleaseFailure }
+
+    func releaseBeforeHome() throws -> [String: Any] {
+        try persistent?.releaseBeforeHome() ?? [:]
+    }
+
+    func prewarmAfterHome(cancellation: NativeCancellation) -> AXPParallelRead? {
+        guard let worker = persistent else { return nil }
+        return AXPParallelRead { stop in
+            try worker.prewarm(afterHome: true) { stop() || cancellation.isCancelled }
+            return [:]
+        }
+    }
+
     func close() -> [String: Any] { persistent?.close() ?? [:] }
 
     let executable: URL
     let arguments: [String]
 
-    init(executable: URL = Bundle.main.executableURL!, arguments: [String] = ["_axp-observe"]) {
+    init(executable: URL = Bundle.main.executableURL!, arguments: [String] = ["_axp-observe"],
+         persistent: NativeObservationWorker? = nil) {
         self.executable = executable
         self.arguments = arguments
+        self.persistent = persistent
     }
 
     func readFocus(device: String, point: CGPoint?, frame: @escaping () throws -> Void,

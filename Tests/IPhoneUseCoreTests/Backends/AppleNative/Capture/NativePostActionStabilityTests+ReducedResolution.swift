@@ -6,12 +6,13 @@ extension NativePostActionStabilityTests {
     // nil represents a decoded picture that is unsuitable for comparison. The comparable
     // samples deliberately have adjacent sequence numbers so that the event itself must reset the window.
     private func replayResolutionChanges(_ pictures: [CapturedObservation?], region: ScreenRect? = nil,
-                                         floor: Double? = nil) throws -> CapturedObservation {
+                                         floor: Double? = nil, homeChanged: ((FrameFingerprint) throws -> Bool)? = nil)
+        throws -> CapturedObservation {
         var clock = 0.0, index = 0, sequence = 0
         return try NativePostActionStability.capture(
             policy: .previewWindow, previewGeneration: "stream", earliestFirstPacket: floor,
             sourceContext: region == nil ? nil : screenTestContext(), persistentRegion: region,
-            now: { clock }, pause: { clock += $0 }, checkCancellation: {},
+            homeChanged: homeChanged, now: { clock }, pause: { clock += $0 }, checkCancellation: {},
             sample: { deadline in
                 XCTAssertEqual(deadline, 1.5, accuracy: 0.000_001)
                 guard index < pictures.count else {
@@ -54,6 +55,43 @@ extension NativePostActionStabilityTests {
         let original = try replayResolutionChanges([src, src])
         XCTAssertEqual(original.metadata["previewFrameSequence"] as? Int, 2)
         XCTAssertEqual(facts(original)["stable"] as? Bool, false)
+    }
+
+    func testHomeIgnoresTransientChangeThatReturnsToOriginalBeforeSelection() throws {
+        let first = try frame(0), original = try frame(), final = try frame(200)
+        let hash = try original.fingerprint().hash
+        let changed: (FrameFingerprint) -> Bool = { $0.hash != hash }
+        let transient: [CapturedObservation?] = [first] + Array(repeating: original, count: 14)
+        let selected = try replayResolutionChanges(transient + Array(repeating: final, count: 4),
+                                                   floor: 0.4, homeChanged: changed)
+        XCTAssertEqual(selected.metadata["previewFrameSequence"] as? Int, 19)
+        XCTAssertEqual(selected.screenshot, final.screenshot)
+        XCTAssertEqual(facts(selected)["stable"] as? Bool, true)
+        XCTAssertThrowsError(try replayResolutionChanges(transient, floor: 0.4, homeChanged: changed))
+        // The last eligible frame also needs proof when it never became stable.
+        let last: [CapturedObservation?] = Array(repeating: first, count: 11) + [original]
+        XCTAssertThrowsError(try replayResolutionChanges(last, floor: 0.4, homeChanged: changed))
+    }
+
+    func testHomeAtOriginalDeadlineCanRefreshFromRecoveredMotionWithoutClaimingStability() throws {
+        let light = try frame(200), dark = try frame(0)
+        let motion: [CapturedObservation?] = [dark, light, dark, light]
+        let recovered = Array(repeating: nil, count: 38) + motion
+        XCTAssertThrowsError(try replayResolutionChanges(recovered))
+        let selected = try replayResolutionChanges(recovered, floor: 0.4, homeChanged: { _ in true })
+        XCTAssertEqual(selected.metadata["previewFrameSequence"] as? Int, 4)
+        XCTAssertEqual(selected.screenshot, light.screenshot)
+        let status = facts(selected)
+        XCTAssertEqual(status["stable"] as? Bool, false)
+        XCTAssertNil(status["stableOutsideRegion"])
+        XCTAssertEqual(status["automaticReplayAllowed"] as? Bool, false)
+        XCTAssertEqual(status["timeoutMs"] as? Double, 1_500)
+        XCTAssertEqual(status["elapsedMs"] as? Double, 1_500)
+        // Reject stale, partial, and pre-floor samples, even for Home.
+        XCTAssertThrowsError(try replayResolutionChanges([nil] + motion, homeChanged: { _ in true }))
+        XCTAssertThrowsError(try replayResolutionChanges(Array(recovered.prefix(39)) + [nil, dark, dark],
+                                                        homeChanged: { _ in true }))
+        XCTAssertThrowsError(try replayResolutionChanges(recovered, floor: 1.49, homeChanged: { _ in true }))
     }
 
     func testReducedResolutionCannotJoinExteriorEvidenceAcrossTheGap() throws {

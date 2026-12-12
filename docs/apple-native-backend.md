@@ -16,7 +16,7 @@ Standalone standard `observe` requests a full-resolution decoded frame from a re
 
 Visual input preflight keeps the image source of the original observation. A preview-backed visual check requires a full-resolution frame from the same device, session, preview generation and display geometry. Only a coordinate `tap` can reuse the latest frame when video packets stop arriving. The [screen guard](screen-guard.md#标准模式的动作前截图来源) rechecks bidirectional heartbeat activity, decoder readiness and frame identity before dispatch. Other visual checks require a new frame. The host reads the active display and lock state before fetching pixels and again before dispatch. If the screenshot worker supports live state queries at action admission, both checks use its DeviceInfo channel and paired USB Lockdown session. They require distinct requests on the same worker generation and an increasing read sequence on the same Lockdown session. Otherwise both checks use independent `devicectl` queries. The host never changes query paths during an action. Only a JSON boolean `false` for `passcodeRequired` confirms unlock. A missing, invalid or stale reply, a locked device, a dark backlight or a display mismatch blocks dispatch. Obtain a new observation and choose the target again. The guard cannot switch to a native screenshot and continue the same input.
 
-For preview-backed `tap`, `swipe`, `text-prepare` and non-editing key presses, the capture process compares decoded frames over a continuous 100 ms window. Only a tap requires the selected frame’s first packet to arrive at least 400 ms after host-side release. The two intervals overlap. See [post-action observation](actions.md#动作后观察) for the parallel AX read, refreshed PNG and recovery behavior. Coordinates use the observation’s screen-point rectangle and actual image dimensions.
+For preview-backed `tap`, `swipe`, `home`, `text-prepare` and non-editing key presses, the capture process compares decoded frames over a continuous 100 ms window. Both `tap` and `home` require the selected frame’s first packet to arrive at least 400 ms after host-side release. The two intervals overlap. See [post-action observation](actions.md#动作后观察) for the parallel AX read, refreshed PNG and recovery behavior. Coordinates use the observation’s screen-point rectangle and actual image dimensions.
 
 Native `open` acknowledges launch separately from foreground readiness. `connect` can establish an observation-only session: require `result.controlAvailable=true` before input and inspect capabilities and recovery. [AXP observations](standard-ax.md) add read-only AX data through an isolated USB helper; ordinary observe requests AX and its selected image source concurrently, records both request intervals and publishes them as non-atomic evidence under one ID. AX failure leaves screenshot observations. There is no OCR, focus traversal or built-in planning model.
 
@@ -75,6 +75,11 @@ Read `controlErrorCode`, `controlError`, `hidState`, `sessionClosing` and `recov
 Recovery includes `automaticReplayAllowed=false`. Local IPC response loss does not establish host exit or non-dispatch; check the original session. Error summaries retain sanitized underlying Apple reasons rather than replacing them with guessed authorization failures.
 
 ### Home service setup
+
+Standard Home retires the old AX connection before the final input check. If closure cannot
+be confirmed, Home stays unavailable for this session, even after a successful observation
+on a new AX connection. A rejected Home leaves that new connection intact. Once retirement
+has run, `result.axReleaseBeforeHome` records the outcome even if input later fails.
 
 If the separate Home service fails to open, the request returns `not_dispatched` with
 `result.phase=home_service_setup` and `result.inputReportsSent=0`. Check

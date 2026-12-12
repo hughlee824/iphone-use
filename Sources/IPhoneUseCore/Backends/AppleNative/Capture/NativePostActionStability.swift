@@ -23,8 +23,8 @@ enum NativePostActionStability {
     private static let lateFrameFailures: Set<String> = [
         "observation_worker_timeout", "observation_service_failed", "observation_connection_failed",
         "observation_worker_closed", "observation_worker_unavailable", "observation_worker_pipe",
-        "observation_worker_invalid",
-        "native_screenshot_invalid", "capture_failed", "capture_unavailable", "coredevice_failed"
+        "observation_worker_invalid", "native_screenshot_invalid", "capture_failed", "capture_unavailable",
+        "coredevice_failed"
     ]
 
     private static let captureTimeouts: Set<String> = [
@@ -38,7 +38,8 @@ enum NativePostActionStability {
     static func capture(
         policy: Policy = .conventional, previewGeneration: String? = nil,
         earliestFirstPacket: TimeInterval? = nil, ignoring: ScreenRect? = nil, sourceContext: ScreenContext? = nil,
-        persistentRegion: ScreenRect? = nil, now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        persistentRegion: ScreenRect? = nil, homeChanged: ((FrameFingerprint) throws -> Bool)? = nil,
+        now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }, checkCancellation: () throws -> Void,
         sample: (TimeInterval) throws -> CapturedObservation
     ) throws -> CapturedObservation {
@@ -85,13 +86,15 @@ enum NativePostActionStability {
             ])
             try state.record(frame, ignoring: ignoring, previewGeneration: previewGeneration,
                              earliestFirstPacket: earliestFirstPacket, now: now)
+            if state.stable { try state.recheckHome(homeChanged) }
             let conventionalLimit = state.geometrySamples >= requiredFrames
                 && state.lastSampleAt - started >= minimumDuration
             if state.stable || state.scopedReady || (policy == .conventional && conventionalLimit) { break }
             if policy == .conventional { pause(min(max(0, 0.2 - (now() - began)), max(0, deadline - now()))) }
         }
         try checkCancellation()
-        return try state.result(now: now)
+        if !state.stable { try state.recheckHome(homeChanged) }
+        return try state.result(now: now, home: homeChanged != nil)
     }
 
 }
@@ -134,9 +137,19 @@ extension NativePostActionStability {
             exclusionInvalidated = true
         }
 
+        // A transient change can leave the old app quiet again before Home actually animates.
+        // Recheck only candidates for delivery, including an unsettled frame at the deadline.
+        mutating func recheckHome(_ changed: ((FrameFingerprint) throws -> Bool)?) throws {
+            if let changed, let latest, try !changed(latest.fingerprint()) { discardSelection() }
+        }
+
         mutating func interruptForReducedResolution() {
             sawReducedResolution = true
             captureSamples.append(["attempt": attempts, "errorCode": "preview_reduced_resolution"])
+            discardSelection()
+        }
+
+        private mutating func discardSelection() {
             resetWindow()
             latestHash = nil
             scopedReady = false
@@ -285,8 +298,11 @@ extension NativePostActionStability {
             return consecutive < policy.frames ? "insufficient_stable_samples" : "observation_deadline_exceeded"
         }
 
-        func result(now: () -> TimeInterval) throws -> CapturedObservation {
-            guard let latest, !sawReducedResolution || stable || scopedReady else {
+        func result(now: () -> TimeInterval, home: Bool) throws -> CapturedObservation {
+            // A recovered Home frame can seed the mandatory refresh without granting readiness.
+            let recovered = home && policy == .previewWindow
+                && decodedClock.hasCoverage(at: now(), span: policy.span, continuous: false)
+            guard let latest, !sawReducedResolution || stable || scopedReady || recovered else {
                 throw IPhoneUseError(
                     "post_action_capture_timeout",
                     "Input was not replayed; no eligible post-action screenshot was available before the deadline",
@@ -322,7 +338,7 @@ extension NativePostActionStability {
             }
             metadata["postActionStability"] = status
             return CapturedObservation(nodes: latest.nodes, metadata: metadata, screenshot: latest.screenshot,
-            validatedPixels: latest.validatedPixels)
+                                       validatedPixels: latest.validatedPixels)
         }
     }
 }
@@ -345,50 +361,5 @@ extension NativePostActionStability {
             bounds.width * bounds.height <= maximumLocalArea
         else { return nil }
         return bounds
-    }
-
-    enum Policy {
-        case conventional, adjacentTap, previewWindow
-
-        var budget: TimeInterval { self != .conventional ? 1.5 : timeout }
-        var frames: Int { self != .conventional ? 2 : requiredFrames }
-        var minimum: TimeInterval { self != .conventional ? 0 : minimumDuration }
-        var span: TimeInterval {
-            switch self {
-            case .conventional: stableDuration
-            case .adjacentTap: 0
-            case .previewWindow: 0.1
-            }
-        }
-        var algorithm: String {
-            switch self {
-            case .conventional: "apple-png-yiq-local-readiness-v2"
-            case .adjacentTap: "apple-png-adjacent-pair-v1"
-            case .previewWindow: "apple-preview-continuous-100ms-v2"
-            }
-        }
-    }
-}
-
-private struct DecodedFrameClock {
-    var lastSequence: Int?
-    var lastTime: Double?
-    var continuousSince: Double?
-
-    func hasCoverage(at now: Double, span: Double) -> Bool {
-        guard let lastTime, let continuousSince else { return false }
-        return lastTime - continuousSince >= span && now - lastTime < span
-    }
-
-    mutating func advance(_ frame: CapturedObservation, now: Double, span: Double) throws
-        -> (time: Double, continuous: Bool) {
-        guard let time = frame.metadata["previewFrameCompletedUptime"] as? Double, time.isFinite, time <= now,
-            let sequence = frame.metadata["previewFrameSequence"] as? Int, sequence > 0
-        else { throw IPhoneUseError("invalid_action_frame", "Missing decoded frame timing or sequence") }
-        let continuous = lastSequence == sequence - 1 && lastTime.map { time > $0 && time - $0 < span } == true
-        if !continuous { continuousSince = time }
-        lastSequence = sequence
-        lastTime = time
-        return (time, continuous)
     }
 }

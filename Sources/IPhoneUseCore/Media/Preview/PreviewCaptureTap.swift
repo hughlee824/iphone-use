@@ -64,6 +64,12 @@ extension NativePreview {
                     send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return
                 }
                 pinnedFrame = result.pin
+                if result.pin.tapReference?.homeGuard != nil {
+                    let id = result.pin.id
+                    queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+                        if self?.pinnedFrame?.id == id { self?.pinnedFrame = nil }
+                    }
+                }
                 send(connection, type: "application/json", data: result.receipt)
             }
         }
@@ -78,15 +84,23 @@ extension NativePreview {
             request.regionForObservation { self.persistentRegion(before: $0, rotation: request.rotation,
                                                                  context: request.context) }
         }
+        let baseline = try queue.sync { try self.takeHomeGuard(request, generation: generation) }
+        var awaitingChange = baseline
         let frame = try NativePostActionStability.capture(policy: .previewWindow, previewGeneration: generation,
             earliestFirstPacket: request.earliestFirstPacket, ignoring: request.ignoring,
-            sourceContext: request.context, persistentRegion: region, checkCancellation: {}, sample: { cutoff in
+            sourceContext: request.context, persistentRegion: region, homeChanged: baseline?.changed,
+            checkCancellation: {}, sample: { cutoff in
                 while ProcessInfo.processInfo.systemUptime < cutoff {
                     if let candidate = try self.queue.sync(execute: {
                         try self.tapCandidate(request, generation: generation, after: &lastRead,
                                               connection: connection)
                     }) {
+                        try baseline?.verifyOrientation(of: candidate.sample)
                         let pixels = try self.decodedTapPixels(candidate, generation: generation, context: context)
+                        if let baseline = awaitingChange {
+                            guard try baseline.changed(to: pixels.fingerprint()) else { continue }
+                            awaitingChange = nil
+                        }
                         completed.append(candidate.sample.completed)
                         latest = candidate
                         return pixels
@@ -99,7 +113,8 @@ extension NativePreview {
         guard let latest, frame.metadata["captureID"] as? String == latest.pin.id.uuidString,
             let stability = frame.metadata["postActionStability"] else { throw PreviewSampleClient.unavailable }
         var pin = latest.pin
-        pin.tapReference = try PreviewTapReference(request: request, sample: latest.sample, pixels: frame.fingerprint())
+        pin.tapReference = try PreviewTapReference(request: request, sample: latest.sample,
+                                                   pixels: frame.fingerprint(), homeGuard: baseline)
         return (pin, try jsonData(["selected": jsonObject(JSONEncoder().encode(latest.sample)),
                                      "completed": completed, "stability": stability, "decision": decision]))
     }
@@ -157,7 +172,8 @@ extension NativePreview {
             displayID: display.id, nativeWidth: Int(extent.width.rounded()), nativeHeight: Int(extent.height.rounded()),
             rotation: oriented.rotation,
             scale: display.scale, uniqueID: display.uniqueID, nativeRotation: display.nativeRotation,
-            pin: pin.id, sequence: frame.sequence, observationGeometry: geometry)
+            pin: pin.id, sequence: frame.sequence, observationGeometry: geometry,
+            decoderOrientationEpoch: frame.decoderOrientationEpoch)
         return (pin, sample)
     }
 

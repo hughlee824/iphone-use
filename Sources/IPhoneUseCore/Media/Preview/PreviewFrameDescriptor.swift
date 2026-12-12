@@ -16,6 +16,7 @@ struct PreviewFrameDescriptor: Codable {
     let pin: UUID
     let sequence: Int
     var observationGeometry: String?
+    var decoderOrientationEpoch: Int?
 }
 
 extension NativePreview {

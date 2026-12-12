@@ -139,7 +139,7 @@ final class NativeInputFrames {
     }
 
     static func prepare(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any],
-                        allowIdle: Bool = false) throws -> Self {
+                        allowIdle: Bool = false, home: Bool = false) throws -> Self {
         try Self(source: source["captureSource"] as? String) {
             guard let cli = backend.cli, let prepared = backend.tapWarmup?.frameForTap(),
                 source["previewGeneration"] as? String == prepared.state.generation else { return nil }
@@ -153,7 +153,7 @@ final class NativeInputFrames {
             return Preview(read: { deadline in
                 try current()
                 return try prepared.guardFrame(context: context, source: source, identity: identity,
-                                               deadline: deadline, allowIdle: allowIdle)
+                                               deadline: deadline, allowIdle: allowIdle, home: home)
             }, verify: { frame, deadline in
                 try current()
                 try prepared.verifyGuardFrame(frame, deadline: deadline)

@@ -9,6 +9,74 @@ final class NativePostActionDiagnosticsTests: XCTestCase {
         ]))
     }
 
+    func testHomePreviewExportsOnlyRefreshedPNGWithOriginalStabilityAndAcquisition() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let trace = NativePostActionDiagnostics(root: root)
+        let acquisition = ObservationAcquisition.host(strategy: "selected_frame_parallel_export_ax",
+            screenshot: (1, 1.1), accessibility: (1.05, 1.4))
+        let original: [String: Any] = ["stable": true, "frameHash": "selected", "samples": 5]
+        let frame = CapturedObservation(nodes: [], metadata: [
+            "previewGuardLease": "authorized", "observationAcquisition": acquisition,
+            "postActionStability": ["stable": false, "reason": "changed_during_ax_capture"],
+            "captureSource": "preview_decoded_frame", "previewFrameSequence": 12
+        ], screenshot: try screenPNG(width: 12, height: 18))
+        trace.stability = original
+        let started = ProcessInfo.processInfo.systemUptime
+        let result = try AppleDeviceBackend.finishHomePreview(frame, guardLease: "authorized",
+            diagnostics: trace, started: started, checkCancellation: {})
+        XCTAssertEqual((result.metadata["postActionStability"] as? [String: Any])?["stable"] as? Bool, false)
+        let facts = try XCTUnwrap(result.metadata["postActionDiagnostics"] as? [String: Any])
+        XCTAssertEqual(facts["exported"] as? Bool, true)
+        XCTAssertEqual(facts["retainedFrames"] as? Int, 1)
+        let manifest = try jsonObject(Data(contentsOf: trace.directory.appendingPathComponent("manifest.json")))
+        let stability = try XCTUnwrap(manifest["stabilityBeforeAX"] as? [String: Any])
+        let intervals = try XCTUnwrap(manifest["finalAcquisition"] as? [String: Any])
+        XCTAssertEqual(try jsonData(stability), try jsonData(original))
+        XCTAssertEqual(try jsonData(intervals), try jsonData(acquisition))
+        let samples = try XCTUnwrap(manifest["samples"] as? [[String: Any]])
+        XCTAssertEqual(samples.count, 1)
+        let sample = try XCTUnwrap(samples.first)
+        XCTAssertEqual(sample["phase"] as? String, "finalObservation")
+        XCTAssertEqual(try XCTUnwrap(sample["startedUptime"] as? Double), started, accuracy: 0.000_001)
+        XCTAssertEqual((sample["metadata"] as? [String: Any])?["previewFrameSequence"] as? Int, 12)
+        let file = try XCTUnwrap(sample["screenshot"] as? String)
+        XCTAssertEqual(try Data(contentsOf: trace.directory.appendingPathComponent(file)), frame.screenshot)
+    }
+
+    func testHomePreviewRejectsUnverifiedLeaseBeforeDiagnosticExport() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let trace = NativePostActionDiagnostics(root: root)
+        let frame = CapturedObservation(nodes: [], metadata: ["previewGuardLease": "current"],
+                                        screenshot: try screenPNG(width: 12, height: 18))
+        for lease in [nil, "", "revoked"] {
+            XCTAssertThrowsError(try AppleDeviceBackend.finishHomePreview(frame, guardLease: lease,
+                diagnostics: trace, started: trace.started, checkCancellation: {}))
+        }
+        let result = try AppleDeviceBackend.finishHomePreview(frame, guardLease: "current",
+            diagnostics: nil, started: trace.started, checkCancellation: {})
+        XCTAssertNil(result.metadata["postActionDiagnostics"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    func testHomePreviewCancellationDuringExportPreventsPublication() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let trace = NativePostActionDiagnostics(root: root)
+        let frame = CapturedObservation(nodes: [], metadata: ["previewGuardLease": "current"],
+                                        screenshot: try screenPNG(width: 12, height: 18))
+        let cancellation = NativeCancellation()
+        let manifest = trace.directory.appendingPathComponent("manifest.json")
+        XCTAssertThrowsError(try AppleDeviceBackend.finishHomePreview(frame, guardLease: "current",
+            diagnostics: trace, started: trace.started, checkCancellation: {
+                if FileManager.default.fileExists(atPath: manifest.path) { cancellation.cancel() }
+                try cancellation.check()
+            })) { error in
+            XCTAssertEqual((error as? IPhoneUseError)?.code, "native_cancelled")
+        }
+    }
+
     func testExportsExactFramesAfterSamplingWithoutChangingReadiness() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

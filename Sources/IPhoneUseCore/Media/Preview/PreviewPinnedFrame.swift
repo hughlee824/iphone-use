@@ -23,6 +23,11 @@ struct PreviewPinnedFrame {
 }
 
 extension NativePreview {
+    func invalidatePreviewPins() {
+        pinnedFrame = nil
+        homeGuard = nil
+    }
+
     func sendPinnedFrame(_ connection: NWConnection, target: String) {
         let query = URLComponents(string: "http://localhost" + target)?.queryItems
         let id = query?.first(where: { $0.name == "id" })?.value.flatMap(UUID.init(uuidString:))

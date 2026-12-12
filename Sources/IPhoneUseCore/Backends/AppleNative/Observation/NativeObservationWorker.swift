@@ -31,11 +31,17 @@ final class NativeObservationWorker {
         self.device = device; self.kind = kind; self.executable = executable; self.arguments = arguments
         self.requestTimeout = requestTimeout
     }
-    func prewarm(cancelled: () -> Bool = { false }) throws {
+    func prewarm(afterHome: Bool = false, cancelled: () -> Bool = { false }) throws {
         transaction.lock(); defer { transaction.unlock() }
+        // A capture may win the race with the background handshake. Leave its
+        // generation intact even if the late prewarm has already been cancelled.
+        if afterHome {
+            guard kind == "ax", !revoked.isCancelled, !cancelled() else { throw NativeInputFrames.stale }
+            if connection != nil { return }
+        }
         let started = uptime
         pendingAXPrewarmFailure = nil
-        do { _ = try open(deadline: started + 12, cancelled: cancelled) } catch {
+        do { _ = try open(deadline: started + 12, afterHome: afterHome, cancelled: cancelled) } catch {
             if kind == "ax" {
                 pendingAXPrewarmFailure = AXReadDiagnostics.failure(error, stage: "ax.service_open", started: started)
             }
@@ -43,6 +49,30 @@ final class NativeObservationWorker {
             throw error
         }
     }
+
+    var homeReleaseFailure: IPhoneUseError? {
+        transaction.lock(); defer { transaction.unlock() }
+        return unresolvedRelease
+    }
+
+    // Keep the first failed generation's evidence even after read-only recovery.
+    private var unresolvedRelease: IPhoneUseError?
+
+    // Returning Home can suspend the foreground app with a live accessibility
+    // subscription. Retire only this generation, keeping the worker reusable.
+    func releaseBeforeHome() throws -> [String: Any] {
+        transaction.lock(); defer { transaction.unlock() }
+        guard kind == "ax", !revoked.isCancelled else { throw NativeInputFrames.stale }
+        // Never retire a replacement used by other controls for an already blocked Home.
+        if let unresolvedRelease { throw unresolvedRelease }
+        let previous = connection
+        retire()
+        if let unresolvedRelease { throw unresolvedRelease }
+        guard !revoked.isCancelled else { throw NativeInputFrames.stale }
+        guard let previous else { return [:] }
+        return ["previousGeneration": previous.generation, "cleanup": previous.cleanup ?? [:]]
+    }
+
     func read(startBefore: TimeInterval? = nil, focusPoint: CGPoint? = nil,
               cancelled: () -> Bool) throws -> [String: Any] {
         transaction.lock(); defer { transaction.unlock() }
@@ -154,7 +184,7 @@ final class NativeObservationWorker {
 
 // Process lifetime and generation-bound worker messages.
 extension NativeObservationWorker {
-    private func open(deadline: TimeInterval, cancelled: () -> Bool) throws -> Connection {
+    private func open(deadline: TimeInterval, afterHome: Bool = false, cancelled: () -> Bool) throws -> Connection {
         guard !revoked.isCancelled, !cancelled(), uptime < deadline else {
             throw IPhoneUseError("native_cancelled", "Observation session closed or expired")
         }
@@ -163,7 +193,7 @@ extension NativeObservationWorker {
         let current = Connection()
         current.process.executableURL = executable
         current.process.arguments = arguments + [
-            "--device", device, "--kind", kind, "--generation", current.generation
+            "--device", device, "--kind", afterHome ? "ax-handshake" : kind, "--generation", current.generation
         ]
         current.process.standardInput = current.input
         current.process.standardOutput = current.output
@@ -251,8 +281,28 @@ extension NativeObservationWorker {
             facts["connectionClosed"] = false
             facts["tunnelClosed"] = false
         }
+        recordCleanup(facts, for: current)
+    }
+
+    private func recordCleanup(_ reply: [String: Any], for current: Connection) {
+        var facts = reply
+        if kind == "ax" {
+            // Only a JSON boolean can confirm closure. Preserve this generation's
+            // own acknowledgement separately from the cumulative summary.
+            let keys = ["connectionClosed", "tunnelClosed", "processExited", "subscriptionStopAcknowledged"]
+            facts = reply.filter { key, value in
+                guard keys.contains(key), let flag = value as? NSNumber else { return false }
+                return CFGetTypeID(flag) == CFBooleanGetTypeID()
+            }
+            current.cleanup = facts
+        }
         mergeCleanup(&facts, expectsLockdown: current.inputStateAvailable)
         cleanup = facts
+        if kind == "ax", unresolvedRelease == nil,
+            ["connectionClosed", "tunnelClosed", "processExited"].contains(where: { facts[$0] as? Bool != true }) {
+            unresolvedRelease = IPhoneUseError("ax_release_uncertain", "Could not confirm AX release before Home",
+                                              diagnostics: ["axCleanup": facts])
+        }
     }
 
     // A replacement can only acknowledge its own resources. Keep one bounded summary

@@ -36,6 +36,7 @@ final class NativeVideoSnapshot {
         var displayRotation: String?
         var sequence = 0
         var observationGeometryEpoch = 0
+        var decoderOrientationEpoch = 0
         var lastReducedCompletedAt: Double?
     }
     // This feeds interactive preview and observations. It must not sit below
@@ -50,6 +51,7 @@ final class NativeVideoSnapshot {
     private var previewDecodedFrames = 0
     private var previewSequence = 0
     private var observationGeometryEpoch = 0
+    private var decoderOrientationEpoch = 0
     private var lastReducedCompletedAt: Double?
     private var reducedResolutionFrames = 0
     private var resolutionChanges: [[String: Double]] = []
@@ -229,8 +231,12 @@ final class NativeVideoSnapshot {
             // A sampler may miss every reduced frame, even across a decoder cache reset.
             if image.isReducedResolution { lastReducedCompletedAt = frame.completedAt }
             frame.lastReducedCompletedAt = lastReducedCompletedAt
-            if latestPreview == nil || latestPreview?.displayRotation != frame.displayRotation
-                || (image.isReducedResolution && latestPreview?.image.isReducedResolution == false) {
+            // Home can recover from a resolution dip, but a rotation or a decoder reset
+            // breaks the link to its pre-input frame even if the next sample looks upright.
+            let rotated = latestPreview == nil || latestPreview?.displayRotation != frame.displayRotation
+            if rotated { decoderOrientationEpoch += 1 }
+            frame.decoderOrientationEpoch = decoderOrientationEpoch
+            if rotated || (image.isReducedResolution && latestPreview?.image.isReducedResolution == false) {
                 observationGeometryEpoch += 1
             }
             frame.observationGeometryEpoch = observationGeometryEpoch

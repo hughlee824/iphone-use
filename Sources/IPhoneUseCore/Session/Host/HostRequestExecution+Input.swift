@@ -109,11 +109,18 @@ extension HostRequestExecution {
     }
 
     private func prepareActionPreview(_ target: ObservedTarget) {
-        guard let kind = PreviewActionKind(rawValue: operation), let gesture = target.gesture,
+        guard let kind = PreviewActionKind(rawValue: operation),
+            let screenGuard = kind == .home ? target.textGuard : target.gesture?.screenGuard,
             let warmup = (backend as? AppleDeviceBackend)?.tapWarmup else { return }
+        let lease = target.context["previewGuardLease"] as? String
+        if kind == .home {
+            guard target.context["captureSource"] as? String == "preview_decoded_frame",
+                let lease, !lease.isEmpty else { return }
+        }
         if let frame = warmup.frameForTap(), let rotation = target.context["displayRotation"] as? String {
             automaticPreview = PreparedActionPreview(frame: frame, rotation: rotation, kind: kind,
-                                                      protectedBounds: gesture.screenGuard.regions.map(\.rect))
+                                                      protectedBounds: screenGuard.regions.map(\.rect),
+                                                      homeGuardLease: kind == .home ? lease : nil)
         }
         response["tapPreviewWarmup"] = warmup.reportedStatus
     }

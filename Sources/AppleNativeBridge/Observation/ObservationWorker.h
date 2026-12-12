@@ -2,7 +2,8 @@
 #import "../Transport/NativeServiceFailure.h"
 #import "../Transport/CoreDeviceProxy/DeviceServiceTransport.h"
 @interface ASObservationCommands : NSObject
-- (instancetype)initWithGeneration:(NSString *)generation;
+- (instancetype)initWithGeneration:(NSString *)generation deferAXSubscription:(BOOL)deferAXSubscription;
+@property(nonatomic, readonly) BOOL deferAXSubscription;
 - (BOOL)canStartScreenshotAt:(NSTimeInterval)uptime;
 @property(nonatomic, readonly) NSValue *focusPoint;
 @property(nonatomic, readonly) BOOL inputState;

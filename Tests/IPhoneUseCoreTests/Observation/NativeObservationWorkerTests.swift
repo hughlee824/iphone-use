@@ -2,7 +2,9 @@ import Foundation
 import XCTest
 @testable import IPhoneUseCore
 
-final class NativeObservationWorkerTests: XCTestCase {
+protocol ObservationWorkerFixture where Self: XCTestCase {}
+
+extension ObservationWorkerFixture {
     func worker(kind: String = "ax", startup: String = "", behavior: String = "", closeBehavior: String = "",
                 requestTimeout: TimeInterval = 16) throws -> NativeObservationWorker {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("native-worker-\(UUID())")
@@ -44,6 +46,9 @@ final class NativeObservationWorkerTests: XCTestCase {
         addTeardownBlock { _ = worker.close() }
         return worker
     }
+}
+
+final class NativeObservationWorkerTests: XCTestCase, ObservationWorkerFixture {
     func testPrewarmAndReuseKeepConnectionButUseNewRequestIdentity() throws {
         let worker = try worker()
         try worker.prewarm()

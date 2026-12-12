@@ -10,9 +10,15 @@ extension AppleDeviceBackend {
                                             context: context, ignoring: ignoring,
                                             kind: prepared.kind, protectedBounds: prepared.protectedBounds) {
             do {
+                let diagnostics = prepared.kind == .home ? NativePostActionDiagnostics.fromEnvironment() : nil
                 let selected = try prepared.frame.selectTap(request)
-                return try parallelPreviewObservation(selected, prepared: prepared.frame, context: context,
-                                                      device: device)
+                diagnostics?.stability = selected.stability
+                let started = ProcessInfo.processInfo.systemUptime
+                let frame = try parallelPreviewObservation(selected, prepared: prepared.frame, context: context,
+                                                           device: device)
+                guard prepared.kind == .home else { return frame }
+                return try Self.finishHomePreview(frame, guardLease: prepared.homeGuardLease,
+                    diagnostics: diagnostics, started: started, checkCancellation: cancellation.check)
             } catch {
                 try cancellation.check()
                 failure = (error as? IPhoneUseError)?.code ?? "preview_sample_failed"
@@ -22,6 +28,20 @@ extension AppleDeviceBackend {
         let native = try observeAfterAction(actionKind: prepared.kind.rawValue, textOptions: nil, ignoring: ignoring,
                                            sourceContext: context)
         return defaultPreviewResult(native, samples: [], failure: failure)
+    }
+
+    // A rejected preview leaves no trace. Native fallback owns its own diagnostics.
+    static func finishHomePreview(_ frame: CapturedObservation, guardLease: String?,
+                                  diagnostics: NativePostActionDiagnostics?, started: TimeInterval,
+                                  checkCancellation: () throws -> Void) throws -> CapturedObservation {
+        guard let guardLease, !guardLease.isEmpty, frame.metadata["previewGuardLease"] as? String == guardLease
+        else { throw PreviewSampleClient.unavailable }
+        guard let diagnostics else { return frame }
+        diagnostics.record(frame, phase: "finalObservation", started: started)
+        let result = diagnostics.complete(frame)
+        // The session can close while the optional PNG and manifest are being written.
+        try checkCancellation()
+        return result
     }
 
     func parallelPreviewObservation(_ selection: PreviewTapSelection, prepared: PreparedPreviewFrame,
