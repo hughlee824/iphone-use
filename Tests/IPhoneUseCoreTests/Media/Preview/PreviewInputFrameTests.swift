@@ -58,12 +58,13 @@ extension NativePreviewTests {
             XCTAssertEqual(box.done.wait(timeout: .now() + 2), .success)
             let guarded = try XCTUnwrap(box.result).get()
             try checkGuard(guarded, newer: newer, preview: preview, prepared: prepared, started: started)
+            service.queue.sync { service.registry.detach(device: device, owner: owner) }
+            assertBindingChanged(prepared, frame: guarded, deadline: started + 1.5)
             try service.queue.sync {
-                service.registry.detach(device: device, owner: owner)
                 _ = try service.registry.attach(device: device, owner: owner, url: preview.url,
                                                 now: ProcessInfo.processInfo.systemUptime)
             }
-            XCTAssertThrowsError(try prepared.verifyGuardFrame(guarded, deadline: started + 1.5))
+            assertBindingChanged(prepared, frame: guarded, deadline: started + 1.5)
             XCTAssertThrowsError(try prepared.verifyPublication(of: baseline, sample: selected.sample))
             let wrong = URL(string: address + "input-frame?inputDevice=" + PreviewGuardProof.digest("other"))
             XCTAssertEqual(try get(XCTUnwrap(wrong)).0, 409)

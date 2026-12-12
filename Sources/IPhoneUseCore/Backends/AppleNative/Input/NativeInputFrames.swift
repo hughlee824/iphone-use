@@ -19,11 +19,13 @@ final class NativeInputFrames {
     struct PreviewReads {
         var attempts = 0
         var failures = 0
+        var idleReads = 0
 
         func record(in facts: inout [String: Any], since start: Self = .init()) {
             guard attempts > start.attempts else { return }
             facts["previewFrameReads"] = attempts - start.attempts
             facts["previewFrameReadFailures"] = failures - start.failures
+            if idleReads > start.idleReads { facts["idlePreviewReused"] = true }
         }
     }
 
@@ -63,12 +65,13 @@ final class NativeInputFrames {
             throw unavailable(error)
         }
         try budget.check()
+        if frame.metadata["idleTapCheckedAt"] != nil { reads.idleReads += 1 }
         last = (frame, budget)
         return frame
     }
 
     // The AX worker pauses after collecting the tree and before rechecking the target.
-    // It cannot finish the responder query until this request has a fresh guard frame.
+    // The responder check must follow this request's frame acquisition or idle proof.
     func keyboardFocus(budget: NativeCaptureBudget, identity: (String, String),
                        read: (@escaping () throws -> Void) throws -> [String: Any],
                        checkCancellation: @escaping () throws -> Void) throws -> CapturedObservation {
@@ -84,11 +87,10 @@ final class NativeInputFrames {
             }
         }, checkCancellation: checkCancellation)
         try checkCancellation()
-        guard let image, let completed = image.metadata["previewFrameCompletedUptime"] as? Double,
-            let cutoff = payload["focusCheckUptime"] as? Double, cutoff.isFinite,
-            completed > 0, completed <= cutoff, cutoff <= ProcessInfo.processInfo.systemUptime
+        guard let image, let cutoff = payload["focusCheckUptime"] as? Double, cutoff.isFinite,
+            cutoff <= ProcessInfo.processInfo.systemUptime
         else { throw Self.stale }
-        try checkLifetime(budget: budget)
+        try checkLifetime(budget: budget, focusCutoff: cutoff)
         let reply = AXPParallelRead.Reply(startedAt: started, finishedAt: Date().timeIntervalSince1970,
                                           payload: .success(payload))
         return try AXPObservation.finishSelected(image, reply: reply, identity: identity,
@@ -110,12 +112,31 @@ final class NativeInputFrames {
     }
 
     func checkLifetime(budget: NativeCaptureBudget) throws {
+        try checkLifetime(budget: budget, focusCutoff: nil)
+    }
+
+    func checkLifetime(budget: NativeCaptureBudget, focusCutoff: Double?) throws {
         guard preview != nil else { return }
         try budget.check()
         guard let metadata = last?.frame.metadata, let first = metadata["captureStartedUptime"] as? Double,
             let completed = metadata["previewFrameCompletedUptime"] as? Double,
-            PreviewGuardProof.fresh(first: first, completed: completed, now: ProcessInfo.processInfo.systemUptime)
+            first > 0, first <= completed
         else { throw Self.stale }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let checked = metadata["idleTapCheckedAt"] as? Double {
+            // Only an AX-bound focus tap can use an idle proof here. Never renew a
+            // clipboard guard's age or move the original frame's acquisition time.
+            guard let focusCutoff, let start = budget.validationStartedAt,
+                completed <= checked, start <= checked, checked <= focusCutoff, checked <= now
+            else { throw Self.stale }
+            guard PreviewGuardProof.fresh(first: checked, completed: checked, now: now) else {
+                throw unavailable(PreviewInputFailure.invalidated.error)
+            }
+        } else {
+            guard completed <= (focusCutoff ?? now),
+                PreviewGuardProof.fresh(first: first, completed: completed, now: now)
+            else { throw Self.stale }
+        }
     }
 
     // A rejected frame can itself become the next observation. Never publish stale ownership on this path either.
@@ -133,9 +154,11 @@ final class NativeInputFrames {
     private func unavailable(_ error: Error) -> Error {
         if let failure = error as? ActionFailure { return failure }
         if let failure = error as? IPhoneUseError, failure.code == "native_cancelled" { return failure }
+        let reason = PreviewInputFailure.reason(for: error)
         return ActionFailure(code: "stale_observation",
                              description: "Preview input frame could not be verified: \(error)",
-                             possiblyExecuted: false, requiresObservation: true)
+                             possiblyExecuted: false, requiresObservation: true,
+                             result: reason.map { ["previewFrameFailureReason": $0] })
     }
 
     static func prepare(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any],

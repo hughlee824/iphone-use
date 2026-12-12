@@ -1,5 +1,18 @@
 import IPhoneUseRunnerSupport
 
+extension DeviceAction {
+    var isNativeCoordinateGesture: Bool {
+        coordinate && ["tap", "double-tap", "long-press", "pinch", "swipe"].contains(kind)
+    }
+
+    // A targeted type can tap an editor before typing. Field/caret and clipboard guards
+    // still require fresh frames. An already focused editor bypasses pixel acquisition.
+    var allowsIdlePreviewGuard: Bool {
+        isNativeCoordinateGesture || kind == "home"
+            || (kind == "type" && reference.node != nil && textRegion == nil)
+    }
+}
+
 // Selected only by the native coordinate-input caller, after validating the complete gesture.
 // Preserve actual pixel measurements; change which measurements can reject this action.
 struct NativeGestureValidation {
@@ -7,8 +20,7 @@ struct NativeGestureValidation {
     private let diagnosticRegions: [Int]
 
     init(action: DeviceAction, gesture: CoordinateGesture) throws {
-        guard action.coordinate,
-              ["tap", "double-tap", "long-press", "pinch", "swipe"].contains(action.kind) else {
+        guard action.isNativeCoordinateGesture else {
             throw ScreenGuard.Failure.invalidGuard
         }
         try gesture.validate(kind: action.kind)

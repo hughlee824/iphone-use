@@ -86,6 +86,36 @@ extension NativePreviewTests {
         }
     }
 
+    func testHomeReusesIdlePixelsButNeedsItsOwnGuardCheckedBeforeRelease() throws {
+        try withStandalonePreview { preview, prepared, receiver, send, _ in
+            let identity = ("fixture", "session"), deadline = ProcessInfo.processInfo.systemUptime + 5
+            let binding = try prepared.observationBinding(identity: identity, deadline: deadline)
+            let source = try standaloneRead(preview) {
+                try prepared.observationFrame(binding, deadline: deadline)
+            } sendNext: { _ = try self.guardTestFrame(receiver, send: send, sequence: 2) }
+            let context = try XCTUnwrap(binding.context)
+            Thread.sleep(forTimeInterval: 0.55)
+            report(2, to: receiver)
+            let guardFrame = try prepared.guardFrame(context: context, source: source.metadata, identity: identity,
+                                                       deadline: deadline, allowIdle: true, home: true)
+            try prepared.verifyGuardFrame(guardFrame, deadline: deadline)
+            let checked = try XCTUnwrap(guardFrame.metadata["idleTapCheckedAt"] as? Double)
+            let id = try XCTUnwrap(guardFrame.metadata["captureID"] as? String)
+            XCTAssertNotEqual(id, source.metadata["captureID"] as? String)
+            XCTAssertEqual(guardFrame.metadata["previewFrameSequence"] as? Int,
+                           source.metadata["previewFrameSequence"] as? Int)
+            func request(_ release: Double) throws -> PreviewTapRequest {
+                try XCTUnwrap(PreviewTapRequest(actionResult: homeFacts(id, release: release), rotation: "rot0",
+                                                context: context, ignoring: nil, kind: .home))
+            }
+            let early = try request(checked - 0.1)
+            try preview.queue.sync {
+                XCTAssertThrowsError(try preview.takeHomeGuard(early, generation: preview.generation))
+            }
+            try checkHomeGuard(preview, request: request(ProcessInfo.processInfo.systemUptime), checked: guardFrame)
+        }
+    }
+
     private func checkHomeGuard(_ preview: NativePreview, request: PreviewTapRequest,
                                 checked: CapturedObservation) throws {
         let wrong = homeFacts(UUID().uuidString, release: request.release)

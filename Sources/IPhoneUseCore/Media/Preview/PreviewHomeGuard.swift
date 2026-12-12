@@ -39,6 +39,7 @@ extension NativePreview {
             let current = receiver?.snapshots?.previewFrame(includeReducedResolution: true),
             baseline.proof.sample.decoderOrientationEpoch == current.decoderOrientationEpoch,
             baseline.proof.sample.completed <= request.release,
+            (baseline.proof.idleCheckedAt ?? 0) <= request.release,
             baseline.proof.context.matches(request.context) else { throw PreviewSampleClient.unavailable }
         homeGuard = nil
         return baseline

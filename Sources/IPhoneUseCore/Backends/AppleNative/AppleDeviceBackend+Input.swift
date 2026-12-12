@@ -10,11 +10,7 @@ extension AppleDeviceBackend {
         let pressing = action.kind == "press" && action.reference.node == nil
         let keyboardAction = typing || pressing
         let homeAction = action.kind == "home"
-        guard
-            keyboardAction || homeAction
-                || (["tap", "double-tap", "long-press", "pinch", "swipe"].contains(action.kind)
-                    && action.coordinate)
-        else {
+        guard keyboardAction || homeAction || action.isNativeCoordinateGesture else {
             throw IPhoneUseError(
                 "native_action_unsupported",
                 """
