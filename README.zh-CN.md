@@ -68,7 +68,7 @@ iphone-use --version
 
 也可以用 Homebrew 安装，或下载并校验[最新稳定版 CLI 安装包](https://github.com/hughlee824/iphone-use/releases/latest)。源码开发者可运行 `swift build` 并使用 `.build/debug/iphone-use`。使用本地候选包时，保留完整目录并将 `bin` 加入 PATH。详见[安装与升级说明](docs/install.md)。
 
-**2. 配置 Agent。** 只用命令行时可以跳过这一步。插件和通用技能共用版本号，独立于 CLI 更新。两者的 **0.5.0** 版本都要求稳定版 **CLI 0.4.0 或更高版本**。请按[客户端接入说明](#agent-接入约定)安装，核对[兼容性要求](docs/plugins.md#先检查环境)，更新后新开会话。
+**2. 配置 Agent。** 只用命令行时可以跳过这一步。插件和通用技能共用版本号，独立于 CLI 更新。请按[客户端接入说明](#agent-接入约定)安装，核对 [CLI 兼容性](docs/plugins.md#先检查环境)，更新后新开会话。
 
 ### 安装后首次使用
 
@@ -156,7 +156,7 @@ Standard 和 Runner 均支持 Mac 只读窗口和浏览器预览，共用原生�
 
 预览按 `productType` 精确匹配外观：保留 iPhone 11–16 系列 23 个机型的官方素材；已覆盖的 17 / Air、18 Pro / Pro Max 等机型使用独立绘制的参数化外框。缺失素材和未知机型使用自绘外框，已删除纯画面切换；保留横竖屏，已删除全屏按钮。Debug 构建在有官方素材时提供外观对比按钮，Release 构建隐藏该按钮；页面跟随系统明暗模式，切换外观时保持视频尺寸与中心不变。已支持的 33 个精确标识均有自绘开孔参数，按对应官方 PNG 或公开尺寸图校准，详见[逐机型校准清单](docs/preview-hardware-calibration.md)。Duo 使用独立绘制的内外屏外框及中轴开合过渡。新版受限 Apple 素材不随包分发。素材来源与独立许可见 [Product Bezels](assets/preview/README.md)。
 
-从 CLI 0.11.0 起，新建的 Standard 或 Runner 会话在自行预热预览时会自动打开 Mac 只读窗口。这适用于通过插件 0.5.0 或本机交互式终端启动的会话。关闭窗口后仍会继续采集。用 `connect --no-viewer` 跳过窗口，或用 `connect --no-prewarm-preview` 同时跳过预热和窗口。详见[原生窗口控制](docs/local-preview.md#会话原生窗口)。
+在 Mac 本机桌面上，新建的 Standard 或 Runner 会话启动自己的后台预览时，默认打开只读窗口。这需要 CLI 支持自动开窗，并通过配套插件或交互式终端连接。关闭窗口后仍会继续采集。用 `connect --no-viewer` 跳过窗口，或用 `connect --no-prewarm-preview` 同时跳过预热和窗口。详见[原生窗口控制](docs/local-preview.md#会话原生窗口)。
 
 显式执行 `preview` 会使预览独立于会话，原会话的自动窗口随之退出。独立 `iphone-use preview --device "$IOS_UDID" --no-open` 无需 Runner 或自动化会话。使用 `preview --device "$IOS_UDID" --stop` 显式停止。断开控制仅释放会话自己预热的预览。
 

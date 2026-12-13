@@ -26,7 +26,7 @@ iPhone-use 的 CLI、客户端插件和通用 skill 安装器使用以下名称�
 
 从[最新稳定版](https://github.com/hughlee824/iphone-use/releases/latest)下载 CLI 时，Runner 已包含在安装包中。插件 ZIP 是单独的附件，文件名中的版本号对应插件。插件和通用 skill 共用版本号，独立于 CLI 更新。
 
-插件和通用 skill **0.5.0** 要求稳定版 **CLI 0.4.0 或更高版本**。两种模式的自动预览窗口从 CLI 0.11.0 起提供。安装和升级步骤见[安装指南](install.md)。
+所需的最低 CLI 稳定版本见插件或通用 skill 附带的 `SKILL.md`。安装和升级步骤见[安装指南](install.md)。
 
 ```sh
 brew install hughlee824/tap/iphone-use
@@ -34,7 +34,9 @@ command -v iphone-use
 iphone-use --version
 ```
 
-正式版及开发工作流的环境以 [first-task](first-task.md) 为准：标准模式已验收 Apple Silicon / macOS 27、Xcode 27、iOS 27；需要设备信任、Developer Mode 和解锁。**只有 Runner 模式需要开发签名与 setup**。包内只读 `scripts/preflight.sh` 检查一次 CLI、Xcode 和输出能力，随后复用检测结果。
+正式版及开发工作流的环境以 [first-task](first-task.md) 为准。标准模式已验收 Apple Silicon / macOS 27、Xcode 27、iOS 27。需要设备信任、Developer Mode 和解锁。**只有 Runner 模式需要开发签名与 setup**。
+
+在已安装的 `iphone-use` 技能目录下运行 `sh scripts/preflight.sh`。这项只读检查会核对 CLI 版本、Xcode 和输出能力。若显示 `Managed modes: standard and runner`，两种模式都支持[自动打开预览窗口](#默认实时预览)。同一会话内可复用检查结果。
 
 本地候选包不在 PATH 时，通过 `IPHONE_USE_CLI=/absolute/path/to/bin/iphone-use sh /absolute/path/to/skill/scripts/preflight.sh --candidate` 检查；源码 `development` 版本使用 `--source`。设备调用继续使用同一个可执行文件。不要为了通过版本检查切到另一个已安装版本。这些开发选项不会改变正式分发的最低版本要求；实际能力仍以所用 CLI 的帮助和会话返回值为准。
 
@@ -74,7 +76,7 @@ claude plugin list --json
 
 使用官方 [bundle 打包与安装机制](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.md)：`package.json` 声明 `dsh.bundle.patch`，`cordis.patch.yml` 插入 skill 插件，插件通过 `ctx.skills.register` 注册共用的 `iphone-use`。包内 JavaScript 可直接运行，无 npm 依赖、构建步骤或安装脚本。官方 [skill 接口](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md)提供资源根路径和卸载生命周期。
 
-当前适配目标为 **DeepSeek Harness 0.2.1-rc.1**，清单声明 `>=0.2.1-rc.1 <0.3.0`；其他版本仍需验证。先安装 CLI，并确认 Harness 的 shell 与图片读取工具都运行在连接 iPhone 的 Mac 上。
+DeepSeek Harness 的兼容范围见[插件清单](../package.json)中的 `engines.dsh`，范围内的版本并非都已实测。先安装 CLI，并确认 Harness 的 shell 与图片读取工具都运行在连接 iPhone 的 Mac 上。
 
 在 **Add plugin** 输入框填写以下任意一项，两种来源安装的是同名插件，选一种即可：
 
@@ -188,7 +190,7 @@ claude plugin marketplace update iphone-use
 claude plugin update iphone-use@iphone-use
 ```
 
-以上命令更新 Git 来源当前跟踪的分支或标签。如果曾固定旧标签（例如 `v0.10.0`）并希望跟随默认分支，先按客户端切换来源，再执行上面的更新命令。
+以上命令更新 Git 来源当前跟踪的分支或标签。如果曾固定旧标签并希望跟随默认分支，先按客户端切换来源，再执行上面的更新命令。
 
 - **Codex CLI**：先执行 `codex plugin marketplace remove iphone-use`，再执行 `codex plugin marketplace add hughlee824/iphone-use`。移除 marketplace 会保留已安装的插件。
 - **Claude Code**：直接重新添加可能因 `extraKnownMarketplaces` 中的固定来源而失败。备份声明该来源的设置文件（用户级默认为 `~/.claude/settings.json`），仅移除 `extraKnownMarketplaces.iphone-use.source` 下固定旧标签的 `ref` 字段，保留其余设置，再执行 `claude plugin marketplace add hughlee824/iphone-use`。如果来源由组织管理，请联系管理员。
