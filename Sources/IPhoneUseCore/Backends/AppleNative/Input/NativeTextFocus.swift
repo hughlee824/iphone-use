@@ -2,15 +2,20 @@ import Foundation
 import IPhoneUseRunnerSupport
 
 extension AppleInputAttempt {
+    private static let focusTapStage = "before_focus_tap"
+
     func run(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         do { return try perform(onInputStarted: onInputStarted) } catch {
             let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
-            guard focusTapQueued || axReleaseBeforeHome != nil || (failure != nil && inputFrames.reads.attempts > 0)
+            let checkedFocusTap = preInputChecks.first?["stage"] as? String == Self.focusTapStage
+            guard focusTapQueued || axReleaseBeforeHome != nil
+                || (failure != nil && (inputFrames.reads.attempts > 0 || checkedFocusTap))
             else {
                 throw failure ?? error
             }
             var facts = failure?.result ?? [:]
             inputFrames.reads.record(in: &facts)
+            if checkedFocusTap { facts["preInputChecks"] = preInputChecks }
             if focusTapQueued { facts["focusTapQueued"] = true }
             if let axReleaseBeforeHome { facts["axReleaseBeforeHome"] = axReleaseBeforeHome }
             throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
@@ -36,25 +41,46 @@ extension AppleInputAttempt {
             screenContext.screen.cgRect.contains(rect) else {
             throw focusFailure("Observe a visible editor before requesting focus")
         }
-        let point = CGPoint(x: rect.midX, y: rect.midY)
+        let point = editor.focusPoint
         let budget = NativeCaptureBudget(requestDeadline: timing.dispatchDeadline)
         try hid.prepare(displayUniqueID: target.context["displayUniqueID"] as? String)
         let frame = try textFocusFrame(budget: budget, hit: point)
-        if editor.hasVisibleFocus(in: frame, on: screenContext.screen) { return }
-        guard editor == NativeTextResponder(frame, selecting: selected),
-            let collection = frame.metadata["axCollection"] as? [String: Any],
-            let hit = collection["focusHit"] as? [String: Any],
-            hit["pid"] as? Int == editor.pid, hit["objectID"] as? String == editor.objectID,
-            hit["x"] as? Double == point.x, hit["y"] as? Double == point.y,
-            try requireVisualGuard().check(png: frame.screenshot, context: screenContext).accepted else {
-            throw focusFailure("The focus point no longer matches the observed editor", frame)
-        }
+        editorContext = NativeEditorContext(source: source, destination: editor)
+        guard try needsFocusTap(editor, selected: selected, frame: frame) else { return }
         let mapped = try NativeCoordinateMapper.map(point, screen: screenContext.screen, rotation: rotation)
         try backend.checkInputAvailability(budget: budget)
         try inputFrames.verify(budget: budget)
         _ = try hid.tap(mapped, onContact: onInputStarted) { try self.backend.checkInputCanContinue() }
         // The pre-input check confirms this editor after any lazy keyboard registration.
         focusTapQueued = true
+    }
+
+    private func needsFocusTap(_ editor: NativeTextResponder, selected: AXNode,
+                               frame: CapturedObservation) throws -> Bool {
+        let focused = editor.hasVisibleFocus(in: frame, on: screenContext.screen)
+        let comparison = editorContext?.compare(
+            frame.nodes, collection: frame.metadata["axCollection"] as? [String: Any] ?? [:])
+        var facts: [String: Any] = ["stage": Self.focusTapStage]
+        facts["editorContext"] = comparison?.result
+        defer { if comparison != nil { preInputChecks.append(facts) } }
+        if !focused {
+            guard let check = try editor.focusTapCheck(
+                in: frame, selecting: selected, guard: requireVisualGuard(), context: screenContext,
+                switchingFrom: editorContext
+            ) else {
+                throw focusFailure("The focus point no longer matches the observed editor", frame)
+            }
+            var image = check.result
+            if check.diagnosticOnlyGlobal { image["validationScope"] = "native_editor_region" }
+            facts["screenGuard"] = image
+            guard check.accepted else {
+                throw focusFailure("The screen or editor region changed before the focus tap", frame)
+            }
+        }
+        guard comparison?.accepted != false else {
+            throw focusFailure("The observed editor context changed before requesting focus", frame)
+        }
+        return !focused
     }
 
     func confirmTextFocus(stage: String, budget: NativeCaptureBudget) throws -> [String: Any] {
@@ -94,10 +120,15 @@ extension AppleInputAttempt {
             throw focusFailure("Cannot verify the current foreground editor")
         }
         let confirmed = editor.matchesFocus(snapshot, source: target.context, screen: screenContext.screen.cgRect)
-        let facts: [String: Any] = ["stage": stage, "sameTextResponderConfirmed": confirmed,
+        let comparison = editorContext?.compare(snapshot.nodes, collection: snapshot.collection)
+        var facts: [String: Any] = ["stage": stage, "sameTextResponderConfirmed": confirmed,
                                     "validation": "foreground_text_responder"]
+        facts["editorContext"] = comparison?.result
         preInputChecks.append(facts)
         guard confirmed else { throw focusFailure("The original editor no longer has confirmed keyboard focus") }
+        guard comparison?.accepted != false else {
+            throw focusFailure("The observed editor context changed before text input")
+        }
         if stage != "after_keyboard_registration" { budget.focusCheckUptime = cutoff }
         return facts
     }

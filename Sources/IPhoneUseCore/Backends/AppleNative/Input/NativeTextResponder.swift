@@ -63,6 +63,25 @@ struct NativeTextResponder: Equatable {
             && objectID == other.objectID && role == other.role && identifier == other.identifier
     }
 
+    var focusPoint: CGPoint { CGPoint(x: field.cgRect.midX, y: field.cgRect.midY) }
+
+    // Only the tap to focus a specific AX editor has this scope. Keep the original
+    // geometry and hit checks even when the field's pixels have not changed.
+    func focusTapCheck(
+        in frame: CapturedObservation, selecting selected: AXNode, guard baseline: ScreenGuard, context: ScreenContext,
+        switchingFrom source: NativeEditorContext?
+    ) throws -> ScreenGuard.Check? {
+        guard self == NativeTextResponder(frame, selecting: selected),
+            let collection = frame.metadata["axCollection"] as? [String: Any],
+            let hit = collection["focusHit"] as? [String: Any],
+            hit["pid"] as? Int == pid, hit["objectID"] as? String == objectID,
+            hit["x"] as? Double == focusPoint.x, hit["y"] as? Double == focusPoint.y,
+            baseline.regions.map(\.rect) == [field] else { return nil }
+        var check = try baseline.check(png: frame.screenshot, context: context)
+        check.diagnosticOnlyGlobal = source?.sourceStillFocused(in: frame) == true
+        return check
+    }
+
     func visibleField(on screen: ScreenRect) -> ScreenRect? {
         guard field.valid, screen.valid else { return nil }
         let clipped = ScreenRect(field.cgRect.intersection(screen.cgRect))
