@@ -85,7 +85,7 @@ iphone-use --session "$SESSION" disconnect
 
 示例中的设备、会话、观察 ID 和坐标都必须替换为当前真实值。`--x/--y` 接收屏幕点：`x = screen.x + pixelX × screen.width / imageWidth`，y 同理，尺寸来自本次观察；不能固定除以 3，也不能直接传缩放预览坐标。新用户省略 `--mode` 时默认 standard；旧配置可能保留 runner。单次 `--mode` 不改默认值，需要持久选择时使用 `iphone-use config set mode standard`，保存在 `~/.iphone-use/config.json`。标准模式不安装或启动 Runner，不使用已有签名准备记录，也不隐式切换到 XCTest。
 
-从 CLI 0.11.0 起，通过配套客户端或本机交互式终端新建 Standard 或 Runner 会话时，默认在后台预热，并为会话自己启动的预览打开 Mac 只读窗口。关窗后采集继续。连接时加 `--no-viewer` 可只关闭窗口，加 `--no-prewarm-preview` 可同时跳过预热和开窗。借用已有连接或独立预览时保持原状。
+通过配套客户端或本机交互式终端新建 Standard 或 Runner 会话时，CLI 默认在后台预热预览。支持自动开窗的 CLI 默认在 Mac 本机桌面上为会话自己启动的预览打开只读窗口。关窗后采集继续。连接时加 `--no-viewer` 可只关闭窗口，加 `--no-prewarm-preview` 可同时跳过预热和开窗。借用已有连接或独立预览时保持原状。
 
 如需浏览器预览，运行 `iphone-use --session "$SESSION" preview`。显式启动后预览独立于会话，原会话的自动窗口退出。看完用 `iphone-use --session "$SESSION" preview --stop` 停止自己启动的预览。详见源码仓库的 `docs/local-preview.md`。
 
@@ -155,7 +155,7 @@ iphone-use --version
 - 先检查所有可发现的会话、采集进程和预览服务，再依次关闭较旧且支持安全退出的进程。控制会话或预览将关闭时，终端会提示。升级后重新连接并获取新的观察。相同版本的连接保留。普通建连可以并行，升级清理与建连互斥。若提示忙碌，等待正在进行的操作结束后重试。复用时仍会核对进程版本。
 - 遇到正在执行的动作，等它完成再重试。录屏先用 `record-stop` 收尾，待恢复的剪贴板先用 `text-finish` 处理。使用自定义状态目录时，在原目录下断开连接。不能确认归属或释放结果时停止升级，不强杀进程。已断开的会话不会自动恢复。
 - 如果断开时进程异常退出，重试会核对同一次请求的退出记录。遇到 `upgrade_cleanup_unconfirmed` 时，先按错误提示检查对应的 `exit.json`。仅在人工确认旧进程已退出、相关连接已释放且剪贴板已恢复后，才可将提示中的 `upgrade-pending.json` 移到其他私有目录留存，再重试。
-- 从 v0.10.0 等缺少安全退出协议的旧版升级时，如仍有连接，按提示先用 `sessions` 找到会话并 `disconnect --session SESSION`，用 `preview --device UDID --stop` 停止独立预览。旧采集进程可能还需空闲约 10 分钟才退出。旧网页服务可用 `preview-service-stop --port PORT` 关闭。官网安装器检查失败会保留原入口，Homebrew 已切换的二进制不会回滚。
+- 从缺少安全退出协议的旧版升级时，如仍有连接，按提示先用 `sessions` 找到会话并 `disconnect --session SESSION`，用 `preview --device UDID --stop` 停止独立预览。旧采集进程可能还需空闲约 10 分钟才退出。旧网页服务可用 `preview-service-stop --port PORT` 关闭。官网安装器检查失败会保留原入口，Homebrew 已切换的二进制不会回滚。
 
 仅 Runner 模式：若 Runner 内容改变、profile 到期或文件被改动，connect 会明确要求重新 setup。在 Xcode 更新签名资料后重跑 setup；无需寻找 `.xctestrun`。不要将包含个人 provisioning profile 的本机准备目录上传到公开 issue。
 
@@ -169,7 +169,7 @@ Homebrew 用户运行 `brew install HughLee824/tap/iphone-use`，升级时以 [T
 
 ### 插件渠道
 
-CLI 安装包包含配套的 Runner。插件和通用 skill 共用版本号，独立于 CLI 发布。插件 ZIP 的文件名标明插件版本，例如 `iphone-use-plugin-0.5.0.zip`。插件和通用 skill 0.5.0 都要求稳定版 CLI 0.4.0 或更高版本。
+CLI 安装包包含配套的 Runner。插件和通用 skill 共用版本号，独立于 CLI 发布。发布页上的 `iphone-use-plugin-<version>.zip` 文件名标明插件版本。安装或升级后，请按[环境检查说明](plugins.md#先检查环境)确认 CLI 兼容性。
 
 Codex 和 Claude Code 从 Git marketplace 安装，DeepSeek Harness 可安装 `dsh-iphone-use`，Cursor 和 OpenCode 使用 `iphone-use-skill`。升级 CLI 不会自动更新插件或 skill。需要更新时，请按客户端的方式单独升级，再新开会话。新旧插件不要同时启用，避免同一手机任务匹配到两套操作说明。
 
