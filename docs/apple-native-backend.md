@@ -30,9 +30,15 @@ In standard mode, the first keyboard-backed `type` or `press` registers a sessio
 on the existing touch HID connection. You can also run `text-prepare` before opening the editor, since
 keyboard attachment can change the layout. Unscoped `type oN` binds the observed foreground
 text responder. `type oN:eN` binds the specified native editor. If it needs focus, the host
-checks the fully onscreen editor geometry, the screenshot and the live AX hit at the editor's
-center before tapping once. Once the keyboard is ready, both commands verify the original
-foreground responder before key dispatch and on both sides of clipboard staging. These responder checks use live AX on the original reader lease and a live lock/display check. They acquire no images and do not require the preview to stay available. Dispatch requires a confirmed responder read started within the last 500 ms, including time spent waiting for AX and verifying clipboard ownership. Expired evidence requires a new observation. Lazy hardware keyboard registration can change focus as the software keyboard closes, so the first input requires two consecutive matches before sending keys or staging text. A focused
+checks that the original editor is fully onscreen, its frame and local image still match, and
+the live AX hit at its center identifies that editor. First activation retains the whole-screen
+limit. When switching from another confirmed editor, the host records the whole-screen change
+and compares text and editor nodes from the original observation before tapping and at each
+subsequent focus check. This includes visible custom headings and static text. A text candidate
+with a label or value whose visibility query was inconclusive still participates in the comparison,
+but cannot establish visibility. Missing or changed content stops input. New nodes alone do not block it. An app
+can still switch records without exposing that change through AX. Once the keyboard is ready,
+both commands verify the original foreground responder before key dispatch and on both sides of clipboard staging. These responder checks use live AX on the original reader lease and a live lock/display check. They acquire no images and do not require the preview to stay available. Dispatch requires a confirmed responder read started within the last 500 ms, including time spent waiting for AX and verifying clipboard ownership. Expired evidence requires a new observation. Lazy hardware keyboard registration can change focus as the software keyboard closes, so the first input requires two consecutive matches before sending keys or staging text. A focused
 editor may move partly offscreen. Typing and default Backspace stop if that editor becomes
 hidden or moves fully offscreen. For landscape typing, prepare the keyboard with
 `text-prepare`, visually confirm focus and supply the full field bounds with `--field-rect`. Explicit `--field-rect` on `type oN` retains visual checks. Subsequent actions reuse the prepared keyboard.

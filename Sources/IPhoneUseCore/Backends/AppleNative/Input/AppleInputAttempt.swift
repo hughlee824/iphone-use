@@ -35,6 +35,7 @@ final class AppleInputAttempt {
         backend: backend, context: screenContext, source: target.context)
     var registeredKeyboardDuringInput = false
     var focusTapQueued = false
+    var editorContext: NativeEditorContext?
     var captures = 0
     var preInputChecks: [[String: Any]] = []
     var inputBudget: NativeCaptureBudget?
