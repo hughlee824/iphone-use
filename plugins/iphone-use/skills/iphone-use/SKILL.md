@@ -56,7 +56,7 @@ Screenshot dimensions are pixels; input uses `screen_points`. Map against the im
 
 Read [Runner editing](references/runner-actions.md) for replace/append/clear/selection/keys. Runner has no implicit replace or append. Read [touch paste](references/touch-paste.md) only for an explicit request or concrete direct-input incompatibility/no usable AX target. Language, emoji and length alone do not justify fallback; uncertain input never justifies replay via another method.
 
-**Standard:** read [native text](references/native-text.md) before first text input, use the current focused field for a first `type`. The session registers its keyboard on demand. Read [wheels](references/wheels.md) only for picker-wheel work.
+**Standard** — Read [native text](references/native-text.md) before typing. For AX-based input, observe again if the header shows `ax=partial`, `ax=unavailable`, `refs=inspect_only` or `truncated=true`. In portrait with `focused_native_editor` support, complete AX and one confirmed focused editor, normally use `type oN` without rectangles or separate keyboard preparation. Before `replace`, check the contents and permission to overwrite the entire field. Neither focus nor visual checks guarantee unchanged text. Read [wheels](references/wheels.md) only for picker-wheel work.
 
 ## Evidence and finish
 

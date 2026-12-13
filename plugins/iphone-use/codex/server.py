@@ -40,6 +40,24 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
     properties["evidence_dir"]["description"] = "Absolute private archive directory, only when requested."
     if "reference" in properties:
         properties["reference"]["description"] = "Current oN or oN:eN from this session's observation."
+    if name == "type":
+        properties["reference"]["description"] = (
+            "Use the current oN or oN:eN. Standard AX-based input requires complete AX. On ax=partial, "
+            "ax=unavailable, refs=inspect_only or truncated=true, observe again even with keyboard_focus=true.")
+        properties["mode"]["description"] = (
+            "Standard supports insert, replace and append. Before replace, verify the contents and permission "
+            "to overwrite the entire field. Replace selects all and needs no caret coordinates. "
+            "Runner and touch-paste support insert only.")
+        properties["field_rect"]["description"] = (
+            "Standard keyboard input with oN only. Required in landscape. With a prepared keyboard, visual "
+            "comparison replaces live AX focus checks and uses pixel tolerance. Neither path guarantees "
+            "unchanged text. If the keyboard is unprepared, run text_prepare first in landscape or when "
+            "the visible field cannot be matched to a unique, fully onscreen focused AX frame. Use the new "
+            "observation after preparation. Confirm focus and contents visually. Measure the complete visible "
+            "field in screen points as x,y,width,height. Avoid copying full-screen AX bounds. "
+            "Never pass rectangles with touch-paste.")
+        properties["caret_rect"]["description"] = (
+            "Only with field_rect. Exclude a confirmed blinking caret at x,y,width,height in screen points.")
     definition = {"name": name, "title": title, "description": description or title + ". Follow the iPhone-use skill.",
                   "inputSchema": {"type": "object", "properties": properties, "required": fields,
                                   "additionalProperties": False},
@@ -64,7 +82,10 @@ tool("swipe", "Swipe iPhone screen", "reference",
 tool("pinch", "Pinch iPhone screen", "reference x y from_distance to_distance",
      "duration " + GUARDS, positional="reference", after=True)
 tool("home", "Go to iPhone Home Screen", "reference", positional="reference", after=True)
-tool("type", "Type text on iPhone", "reference text", "mode method " + FIELD, positional="reference", after=True)
+tool("type", "Type text on iPhone", "reference text", "mode method " + FIELD, positional="reference", after=True,
+     description="Follow the iPhone-use skill. For ordinary Standard portrait input with focused_native_editor "
+                 "support and complete AX, use oN without rectangles for the uniquely focused editor. "
+                 "Focus checks cannot detect text changes. Direct Runner input requires a focused oN:eN.")
 tool("press", "Press iPhone key", "reference key", FIELD, positional="reference", after=True)
 tool("focus", "Focus iPhone field", "reference", positional="reference", after=True)
 tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True)

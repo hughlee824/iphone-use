@@ -125,6 +125,24 @@ class ActionObservationCLITests(unittest.TestCase):
             self.assertEqual(response["result"]["text"], "observation=o2 refs=current")
             self.assertTrue(Path(response["artifacts"]["receipt"]).is_file())
 
+    def test_type_help_distinguishes_editor_identity_from_field_comparison(self):
+        output = subprocess.check_output([str(CLI), "type", "--help"], text=True, timeout=5)
+        help_text = " ".join(output.split())
+        self.assertIn("focused editor's identity", help_text)
+        for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
+            self.assertIn(flag, help_text)
+        self.assertIn("observe again", help_text)
+        self.assertIn("complete visible field", help_text)
+        self.assertIn("keyboard input in landscape requires oN with --field-rect", help_text)
+        field = help_text.rpartition("--field-rect <field-rect>")[2].partition("--caret-rect")[0]
+        self.assertRegex(field, r"keyboard is unprepared.*text-prepare.*landscape.*focused AX frame")
+        self.assertIn("new observation", field)
+        self.assertIn("replaces live AX focus checks", field)
+        self.assertIn("pixel tolerance", field)
+        self.assertIn("unchanged text", field)
+        self.assertIn("touch-paste uses oN without rectangles", help_text)
+        self.assertNotIn("Omit to protect the whole screen", help_text)
+
     def test_explicit_input_primitives_use_new_protocol_once_without_hidden_steps(self):
         for args in (["focus", "o1:e2"], ["clear", "o1:e2"],
                      ["type", "o1:e2", "--text", "once"],

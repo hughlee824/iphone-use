@@ -5,24 +5,28 @@ import Foundation
 struct TypeText: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "type",
-        abstract: "Insert once into existing focus; Runner replacement/append are agent workflows.")
+        abstract: "Type once in a Standard editor or insert into a focused Runner element.")
     @OptionGroup var options: SessionOptions
     @OptionGroup var observation: ActionObservationOptions
     @Argument(
         help:
             """
-            touch-paste uses current oN in either mode and only stages the clipboard. Other Runner methods use\
-             a current oN:eN text input reference; multiline requires text_view. apple-native uses oN after\
-             visual focus confirmation for every mode. Single-line ASCII uses HID (64 characters); Unicode or\
-             multiline text temporarily uses the device clipboard and one HID Paste shortcut (4096 UTF-8 bytes).
+            In Standard portrait with complete AX, use oN for the uniquely focused native editor or oN:eN\
+             for a specific editor. For AX-based input, observe again on ax=partial, ax=unavailable,\
+             refs=inspect_only or truncated=true, even with keyboard_focus=true.
+            Standard keyboard input in landscape requires oN with --field-rect. Runner uses a focused oN:eN\
+             element (text_view for multiline). In either mode touch-paste uses oN without rectangles in\
+             any orientation.
             """
     ) var reference: String
     @Option(
         help:
             """
-            Runner: insert only, requires focus on this target; never taps, clears or moves the caret.
-            Standard: insert/replace/append retain the native input contract. Use explicit select-all,
-            observe, clear, observe, type for Runner replacement; end, observe, type for append.
+            Standard supports insert at the selection, replace for the entire field and append at document end.\
+             Verify the contents and permission to overwrite the entire field before replacing. Replace\
+             selects all and needs no caret coordinates.
+            Runner supports insert only. For replacement use select-all, observe, clear, observe, type.\
+             For append use end, observe, type.
             """
     ) var mode: String = "insert"
     @Option(
@@ -45,9 +49,13 @@ struct TypeText: ParsableCommand {
     @Option(
         help:
             """
-            Native type oN only: complete input field x,y,width,height in screen points; single-frame field\
-             comparison; use --caret-rect to confirm a visible caret exception and the default whole-screen\
-             guard. Does not focus. Omit to protect the whole screen.
+            Standard keyboard input with oN only. Omit in portrait to verify the focused editor's identity\
+             without comparing text or selection. With a prepared keyboard, visual comparison replaces\
+             live AX focus checks and uses pixel tolerance. Neither path guarantees unchanged text.
+            If the keyboard is unprepared, run text-prepare first in landscape or when the visible field\
+             cannot be matched to a unique, fully onscreen focused AX frame. Use the new observation after\
+             preparation. Confirm focus and contents visually. Measure the complete visible field in screen\
+             points as x,y,width,height. Avoid copying full-screen AX bounds.
             """
     ) var fieldRect: String?
     @Option(

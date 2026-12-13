@@ -133,6 +133,40 @@ class CodexActionTests(unittest.TestCase):
                                       "isError": False})
         self.assertEqual([argv[0] for argv, _ in self.calls()], ["observe", "observe"])
 
+    def test_type_distinguishes_focused_replacement_from_explicit_visual_checks(self):
+        tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
+        self.assertIn("focused_native_editor", tools["type"]["description"])
+        schema = tools["type"]["inputSchema"]
+        fields = schema["properties"]
+        reference = fields["reference"]["description"]
+        for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
+            self.assertIn(flag, reference)
+        self.assertIn("observe again", reference)
+        field = fields["field_rect"]["description"]
+        self.assertIn("visual comparison", field)
+        self.assertRegex(field, r"keyboard is unprepared.*text_prepare.*landscape.*focused AX frame")
+        self.assertIn("new observation", field)
+        self.assertIn("replaces live AX focus checks", field)
+        self.assertIn("pixel tolerance", field)
+        self.assertIn("unchanged text", field)
+        self.assertIn("touch-paste", field)
+        self.assertIn("field_rect", fields["caret_rect"]["description"])
+        self.assertIn("replace", fields["mode"]["description"])
+
+        text = "改写通知"
+        visual = {"field_rect": "0,0,390,844", "caret_rect": "57.3,159.7,2.2,24.1"}
+        for options in ({}, visual):
+            result = self.call("type", reference="o8", mode="replace", text=text, **options)
+            self.assertFalse(result["isError"])
+        calls = self.calls()
+        self.assertEqual(len(calls), 2)
+        for (args, stdin), options in zip(calls, ({}, visual)):
+            self.assertEqual(args[:2], ["type", "o8"])
+            self.assertIn("--mode=replace", args)
+            self.assertEqual(stdin, text)
+            self.assertCountEqual([arg for arg in args if "-rect" in arg],
+                                  [f"--{key.replace('_', '-')}={value}" for key, value in options.items()])
+
     def test_unknown_input_preserves_receipt_and_picture_once(self):
         receipt = {"ok": False, "action": {"ok": False, "outcome": "unknown"},
                    "observation": {"ok": True, "result": {"observation": "o2"}}}
