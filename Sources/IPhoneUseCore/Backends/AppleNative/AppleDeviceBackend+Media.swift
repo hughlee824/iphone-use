@@ -2,9 +2,12 @@ import Foundation
 
 extension AppleDeviceBackend {
     func controlStatus() -> NativeControlStatus {
-        NativeControlStatus.resolve(
-            hid: hid?.state, media: [:], closing: cancellation.isCancelled,
+        let state = hid?.state ?? .unprepared
+        var control = NativeControlStatus.resolve(
+            hid: state, media: [:], closing: cancellation.isCancelled,
             startupCode: controlErrorCode, startupError: controlError, requiresMedia: false)
+        control.hidState = state
+        return control
     }
     func recoveryStatus() throws -> [String: Any] {
         guard !stopped else { throw IPhoneUseError("backend_unavailable", "Native session closed") }
@@ -13,7 +16,6 @@ extension AppleDeviceBackend {
 
     func recoveryFields(_ control: NativeControlStatus) -> [String: Any] {
         var facts = control.result
-        facts["hidState"] = hid?.state.rawValue ?? "unprepared"
         facts["sessionClosing"] = cancellation.isCancelled
         return facts
     }

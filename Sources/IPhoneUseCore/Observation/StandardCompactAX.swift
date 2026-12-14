@@ -21,11 +21,16 @@ enum StandardCompactAX {
         [rect.minX, rect.minY, rect.width, rect.height].map(number).joined(separator: ",")
     }
 
+    static func partialDetails(_ capture: CapturedObservation) -> String {
+        let reason = capture.partialAXReason?.rawValue ?? "unknown"
+        return "reason=\(reason) visibility=unknown refs=inspect_only"
+    }
+
     private static func header(_ capture: CapturedObservation, id: String, hasUnknownVisibility: Bool) -> String {
         let metadata = capture.metadata
         var fields = ["obs=\(id)"]
         if metadata["axStatus"] as? String == "partial" {
-            fields.append("ax=partial reason=candidate_result_missing visibility=unknown refs=inspect_only")
+            fields.append("ax=partial \(partialDetails(capture))")
         } else if metadata["axStatus"] as? String != "available" {
             fields.append("ax=unavailable")
             if let error = metadata["axError"] as? String {

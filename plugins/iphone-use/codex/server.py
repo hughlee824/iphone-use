@@ -46,8 +46,11 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
             "ax=unavailable, refs=inspect_only or truncated=true, observe again even with keyboard_focus=true.")
         properties["mode"]["description"] = (
             "Standard supports insert, replace and append. Before replace, verify the contents and permission "
-            "to overwrite the entire field. Replace selects all and needs no caret coordinates. "
+            'to overwrite the entire field. To clear it, prefer mode="replace" with text="" in one call. '
             "Runner and touch-paste support insert only.")
+        properties["text"]["description"] = (
+            'Literal text. Only Standard replace accepts the empty string. Pass text="" explicitly to clear '
+            'the whole field, then verify it is empty in the returned observation.')
         properties["field_rect"]["description"] = (
             "Standard keyboard input with oN only. Required in landscape. With a prepared keyboard, visual "
             "comparison replaces live AX focus checks and uses pixel tolerance. Neither path guarantees "
@@ -85,10 +88,13 @@ tool("home", "Go to iPhone Home Screen", "reference", positional="reference", af
 tool("type", "Type text on iPhone", "reference text", "mode method " + FIELD, positional="reference", after=True,
      description="Follow the iPhone-use skill. For ordinary Standard portrait input with focused_native_editor "
                  "support and complete AX, use oN without rectangles for the uniquely focused editor. "
-                 "Focus checks cannot detect text changes. Direct Runner input requires a focused oN:eN.")
+                 'To clear the whole field after checking contents and permission, prefer mode="replace" '
+                 'with text="". Focus checks cannot detect text changes. Direct Runner input requires a focused oN:eN.')
 tool("press", "Press iPhone key", "reference key", FIELD, positional="reference", after=True)
 tool("focus", "Focus iPhone field", "reference", positional="reference", after=True)
-tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True)
+tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True,
+     description="Runner only. Delete a visually confirmed selection once. For a whole field in Standard, "
+                 'verify contents and permission, then prefer type with mode="replace" and text="".')
 tool("text_prepare", "Prepare iPhone keyboard", optional="field_rect ignore_rect")
 tool("text_finish", "Finish verified iPhone paste", "reference transaction", positional="reference")
 tool("connect", "Connect to iPhone", optional="prewarm viewer")
@@ -292,8 +298,13 @@ def result_for(name, args, code, stdout, stderr):
 def invoke(name, args, cli, progress, token, launch):
     argv = command(name, args, cli)
     if name != "connect":
+        # Encode before launch. EOF after an encoding failure would clear a field in replace mode.
+        try:
+            payload = args["text"].encode("utf-8") if name == "type" else b""
+        except UnicodeEncodeError:
+            raise NotDispatched("Text must be valid UTF-8") from None
         with launch(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
-            stdout, stderr = process.communicate(args.get("text", "").encode())
+            stdout, stderr = process.communicate(payload)
             return process.returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
     if token is None:
         raise NotDispatched("Connect needs progress delivery. Use the skill's streaming shell connection.")

@@ -3,7 +3,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension AXPObservationTests {
-    private func missingCandidates() -> [String: Any] {
+    private func structureOnly(_ reason: String) -> [String: Any] {
         func structural(_ identifier: Int, _ attributes: [String: Any],
                         children: [[String: Any]] = []) -> [String: Any] {
             var node = record(identifier, children: children)
@@ -20,7 +20,7 @@ extension AXPObservationTests {
         value["textResponder"] = ["pid": 123, "objectID": "2"]
         value["collectionStrategy"] = "full_tree_candidate_visibility_keyboard_batch_v1"
         value["visibilityCoverage"] = "unavailable"
-        value["reason"] = "candidate_result_missing"
+        value["reason"] = reason
         value["candidateCount"] = NSNull()
         value["keyboardBatchedCandidateCount"] = 0
         value["supplementalElements"] = []
@@ -35,12 +35,17 @@ extension AXPObservationTests {
     }
 
     func testPartialAXKeepsStructureButPresentsOnlyIndependentFocus() throws {
-        let capture = try observePartial(missingCandidates())
+        try checkPartialPresentation("candidate_result_missing")
+        try checkPartialPresentation("candidate_identity_duplicate")
+    }
+
+    private func checkPartialPresentation(_ reason: String) throws {
+        let capture = try observePartial(structureOnly(reason))
         XCTAssertEqual(capture.metadata["axStatus"] as? String, "partial")
         XCTAssertEqual(capture.metadata["sourceTruncated"] as? Bool, true)
         let collection = try XCTUnwrap(capture.metadata["axCollection"] as? [String: Any])
         XCTAssertTrue(collection["candidateCount"] is NSNull)
-        XCTAssertEqual(collection["reason"] as? String, "candidate_result_missing")
+        XCTAssertEqual(collection["reason"] as? String, reason)
         XCTAssertEqual(capture.nodes.count, 4)
         XCTAssertTrue(capture.nodes.allSatisfy { $0.attributes["visible"] == nil })
         XCTAssertNil(NativeTextResponder(capture))
@@ -50,7 +55,7 @@ extension AXPObservationTests {
         let output = try cache.store(capture)
         let text = try XCTUnwrap(output["text"] as? String)
         XCTAssertEqual(output["axStatus"] as? String, "partial")
-        XCTAssertTrue(text.contains("ax=partial reason=candidate_result_missing visibility=unknown"))
+        XCTAssertTrue(text.contains("ax=partial reason=\(reason) visibility=unknown refs=inspect_only"))
         XCTAssertTrue(text.contains("[e2?] text_field"))
         XCTAssertTrue(text.contains("ax_value=\"测\" keyboard_focus=true"))
         XCTAssertTrue(text.contains("screenshot="))
@@ -58,12 +63,40 @@ extension AXPObservationTests {
         XCTAssertFalse(text.contains("Keyboard layout"))
         let detail = try cache.inspect(ObservationReference("o1"), offset: 0, query: "Background")
         let inspected = try XCTUnwrap(detail["text"] as? String)
-        XCTAssertTrue(inspected.contains("visibility=unknown"))
+        XCTAssertTrue(inspected.contains("reason=\(reason) visibility=unknown refs=inspect_only"))
         XCTAssertTrue(inspected.contains("Background content"))
     }
 
+    func testDuplicateCandidatesCannotAuthorizeASelectedEditorOrRevalidateLiveFocus() throws {
+        var value = structureOnly("candidate_identity_duplicate")
+        value.removeValue(forKey: "cleanup")
+        value["connectionLease"] = [
+            "state": "current", "generation": UUID().uuidString, "requestID": UUID().uuidString
+        ]
+        let partial = try observePartial(value)
+        let editor = try XCTUnwrap(partial.nodes.first { $0.role == "text_field" })
+        XCTAssertNil(NativeTextResponder(partial))
+        XCTAssertNil(NativeTextResponder(partial, selecting: editor))
+        let duplicate = try AXPSnapshot.decode(value, device: "device")
+
+        // The same editor, lease and display must otherwise pass the pre-input check.
+        value["visibilityCoverage"] = "semantic_candidates"
+        value["candidateCount"] = 0
+        value.removeValue(forKey: "reason")
+        let normal = try AXPSnapshot.decode(value, device: "device")
+        let complete = try observePartial(value)
+        let responder = try XCTUnwrap(NativeTextResponder(complete))
+        let selected = try XCTUnwrap(complete.nodes.first { $0.role == "text_field" })
+        XCTAssertNotNil(NativeTextResponder(complete, selecting: selected))
+        let source: [String: Any] = [
+            "displayRotation": "rot0", "nativeRotation": "rot0", "displayID": UInt64(1), "displayUniqueID": "display"
+        ]
+        XCTAssertTrue(responder.matchesFocus(normal, source: source, screen: normal.screen))
+        XCTAssertFalse(responder.matchesFocus(duplicate, source: source, screen: normal.screen))
+    }
+
     func testMissingCandidateListWithoutMatchingResponderDoesNotExpandStructure() throws {
-        var value = missingCandidates()
+        var value = structureOnly("candidate_result_missing")
         value.removeValue(forKey: "textResponder")
         let capture = try observePartial(value)
         let lines = StandardCompactAX.lines(capture, id: "o1")
@@ -79,17 +112,22 @@ extension AXPObservationTests {
     }
 
     func testPartialAXRequiresConsistentEvidenceAndOriginalContext() throws {
+        try checkPartialValidation("candidate_result_missing")
+        try checkPartialValidation("candidate_identity_duplicate")
+    }
+
+    private func checkPartialValidation(_ reason: String) throws {
         let changes: [String: Any] = [
             "candidateCount": 0, "keyboardBatchedCandidateCount": 1, "reason": "invalid",
             "supplementalElements": [record(8)], "tree": record(1), "rootStable": false,
             "selectionStable": false, "collectionStrategy": "unknown", "keyboardWindowProbed": true
         ]
         for (key, change) in changes {
-            var value = missingCandidates()
+            var value = structureOnly(reason)
             value[key] = change
             XCTAssertThrowsError(try AXPSnapshot.decode(value, device: "device"), key)
         }
-        var value = missingCandidates()
+        var value = structureOnly(reason)
         var display = try XCTUnwrap(value["display"] as? [String: Any])
         display["displayID"] = 2
         value["display"] = display

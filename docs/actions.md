@@ -276,6 +276,7 @@ With `--agent-output`, the same archived full receipt backs the concise response
 ```sh
 # 已观察目标编辑器；两种模式都使用截图 oN。
 iphone-use --session "$SESSION" type oN --mode insert --method touch-paste --text '中文 English' --observe
+# 若 controlAvailable=false，在此停止。由原会话所有者核对清理结果，重连后不要复用旧事务。
 # 读取新图，在实际输入框位置长按；每一步使用实际返回的最新引用和坐标。
 iphone-use --session "$SESSION" long-press oNEXT --x X --y Y --observe
 # 读取菜单截图后，点击可见的 Paste/粘贴。

@@ -4,6 +4,23 @@ import AppleNativeBridge
 @testable import IPhoneUseCore
 
 extension NativeKeyboardTests {
+    func testTypingDistinguishesDisconnectedControlFromUnpreparedKeyboard() throws {
+        let transport = KeyboardTransport()
+        let keyboard = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation())
+        try keyboard.prepare()
+        XCTAssertThrowsError(try keyboard.type([[4]])) { error in
+            XCTAssertTrue(String(describing: error).contains("Prepare the native keyboard"))
+        }
+        try keyboard.prepareKeyboard()
+        transport.diagnostics = ["errorCode": "native_connection_lost"]
+        XCTAssertThrowsError(try keyboard.type([[4]])) { error in
+            let message = String(describing: error)
+            XCTAssertTrue(message.contains("Reconnect and observe"))
+            XCTAssertFalse(message.contains("Prepare the native keyboard"))
+        }
+        XCTAssertTrue(transport.reports.isEmpty)
+    }
+
     func testExplicitPreparationIsIdempotentAndReturnSendsOnlyKeyAndRelease() throws {
         let transport = KeyboardTransport()
         let keyboard = NativeHIDAdapter(

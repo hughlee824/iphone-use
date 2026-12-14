@@ -67,11 +67,12 @@ extension NativeHIDAdapter {
     ) throws -> [String: Any] {
         let editingKeys = try NativeKeyboard.editingKeys(mode: mode)
         try cancellation.check()
-        guard isAvailable, keyboardReady, !keySets.isEmpty, keySets.count <= NativeKeyboard.maximumCharacters
-        else {
+        let hid = state
+        guard hid == .ready, keyboardReady, !keySets.isEmpty, keySets.count <= NativeKeyboard.maximumCharacters else {
             throw IPhoneUseError(
                 "native_keyboard_unavailable",
-                "Prepare the native keyboard and observe the focused field before typing"
+                hid == .disconnected ? NativeControlStatus.hidDisconnectedMessage
+                    : "Prepare the native keyboard and observe the focused field before typing"
             )
         }
         try checkHealth()

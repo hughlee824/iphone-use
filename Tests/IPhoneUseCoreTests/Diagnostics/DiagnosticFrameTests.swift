@@ -65,4 +65,25 @@ final class DiagnosticFrameTests: XCTestCase {
             XCTAssertNil(event["guardFrame"])
         }
     }
+
+    func testPartialObservationLogsItsCandidateFailureAsAWarning() throws {
+        for reason in ["candidate_result_missing", "candidate_identity_duplicate", "untrusted input"] {
+            let (host, execution) = try fixture()
+            let capture = CapturedObservation(nodes: [], metadata: [
+                "backend": "apple-native", "axStatus": "partial", "sourceTruncated": true,
+                "axCollection": ["visibilityCoverage": "unavailable", "reason": reason]
+            ], screenshot: try screenPNG())
+            let result = try host.observations.store(capture)
+            execution.response["observation"] = ["ok": true, "result": result]
+            execution.recordEvent(elapsedMs: 1, guardPNG: nil)
+            let database = try XCTUnwrap(host.diagnostics?.database)
+            var events: [[String: Any]] = []
+            try database.query("SELECT json FROM events") { row in
+                events.append(try jsonObject(XCTUnwrap(DiagnosticDatabase.data(row, 0))))
+            }
+            let event = try XCTUnwrap(events.first { $0["phase"] as? String == "finished" })
+            XCTAssertEqual(event["level"] as? String, "warn")
+            XCTAssertEqual(event["axReason"] as? String, reason == "untrusted input" ? nil : reason)
+        }
+    }
 }

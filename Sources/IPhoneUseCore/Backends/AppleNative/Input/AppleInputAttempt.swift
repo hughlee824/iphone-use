@@ -46,13 +46,7 @@ final class AppleInputAttempt {
         self.backend = backend; self.action = action; self.target = target; self.textInput = textInput
         let keyboardAction = action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
         let homeAction = action.kind == "home"
-        let control = backend.controlStatus()
-        guard control.available, let hid = backend.hid else {
-            throw ActionFailure(
-                code: "native_control_unavailable",
-                description: control.message ?? "Native control is unavailable",
-                possiblyExecuted: false, requiresObservation: false, result: control.result)
-        }
+        let hid = try backend.requireHID()
         let visualGuard = (keyboardAction || homeAction) ? target.textGuard : target.gesture?.screenGuard
         let focusedContext = action.isKeyboardTextEdit && action.textRegion == nil ? target.focusedTextContext : nil
         guard target.context["deviceID"] as? String == backend.cli?.device,
@@ -129,7 +123,7 @@ final class AppleInputAttempt {
         if !keyboardAction && !homeAction {
             // Bind to the observed screen, then let the fresh screenshot preflight
             // reject a fold/rotation before dispatch. Never select by inventory order.
-            try hid.prepare(displayUniqueID: target.context["displayUniqueID"] as? String)
+            try prepareTouchSurface()
         }
         if keyboardAction {
             try prepareKeyboardForInput()
@@ -223,7 +217,12 @@ final class AppleInputAttempt {
             try backend.pasteboard!.stage(text, sourceObservationID: action.reference.observation, beforeWrite: {
                 try checked(validatesTextResponder ? checkEditorDisplay : inputFrames.verify)
             }, checkLifetime: {
-                try checked(validatesTextResponder ? { try $0.check() } : inputFrames.checkLifetime)
+                try checked { budget in
+                    // The final clipboard identity read can outlive the shared HID connection.
+                    _ = try backend.requireHID()
+                    if validatesTextResponder { return try budget.check() }
+                    try inputFrames.checkLifetime(budget: budget)
+                }
             })
         } catch {
             if let guardError { throw guardError }

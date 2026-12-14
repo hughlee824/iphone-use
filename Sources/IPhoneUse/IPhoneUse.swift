@@ -65,6 +65,11 @@ func output(
     if compact, evidenceDir == nil, response["ok"] as? Bool == true, let result = response["result"] as? [String: Any],
         let text = result["text"] as? String {
         print(text)
+        if let recovery = result["recovery"] as? [String: Any],
+            recovery["nextAction"] as? String == "reconnect_and_observe",
+            let message = recovery["message"] as? String {
+            FileHandle.standardError.write(Data("Control unavailable. \(message)\n".utf8))
+        }
     } else {
         print(
             String(

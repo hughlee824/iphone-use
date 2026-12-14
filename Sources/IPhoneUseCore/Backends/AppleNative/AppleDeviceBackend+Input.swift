@@ -30,8 +30,7 @@ extension AppleDeviceBackend {
             .run(onInputStarted: onInputStarted)
     }
 
-    func prepareText() throws -> [String: Any] {
-        try cancellation.check()
+    func requireHID() throws -> NativeHIDAdapter {
         let control = controlStatus()
         guard control.available, let hid else {
             throw ActionFailure(
@@ -39,14 +38,21 @@ extension AppleDeviceBackend {
                 description: control.message ?? "Native control is unavailable",
                 possiblyExecuted: false, requiresObservation: false, result: control.result)
         }
+        return hid
+    }
+
+    func prepareText() throws -> [String: Any] {
+        try cancellation.check()
+        let hid = try requireHID()
         let alreadyPrepared = hid.keyboardStatus["prepared"] as? Bool == true
         let started = ProcessInfo.processInfo.systemUptime
         do { try hid.prepareKeyboard() } catch {
+            let failure = error as? ActionFailure
             throw ActionFailure(
-                code: (error as? ActionFailure)?.code ?? (error as? IPhoneUseError)?.code
-                    ?? "native_keyboard_unavailable",
+                code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_keyboard_unavailable",
                 description: String(describing: error),
-                possiblyExecuted: hid.registeredKeyboard?.registrationMayExist == true,
+                // A keyboard registered by an earlier request may still need cleanup.
+                possiblyExecuted: failure?.possiblyExecuted == true,
                 requiresObservation: true,
                 result: [
                     "keyboardPrepared": false, "keyboard": hid.keyboardStatus,

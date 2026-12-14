@@ -167,6 +167,35 @@ class CodexActionTests(unittest.TestCase):
             self.assertCountEqual([arg for arg in args if "-rect" in arg],
                                   [f"--{key.replace('_', '-')}={value}" for key, value in options.items()])
 
+    def test_standard_clear_forwards_explicit_empty_text_once(self):
+        tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
+        fields = tools["type"]["inputSchema"]["properties"]
+        self.assertIn("text", tools["type"]["inputSchema"]["required"])
+        for description in (tools["type"]["description"], fields["mode"]["description"],
+                            tools["clear"]["description"]):
+            self.assertIn('mode="replace"', description)
+            self.assertIn('text=""', description)
+            self.assertIn("permission", description)
+        self.assertIn("Runner only", tools["clear"]["description"])
+        self.assertIn('text=""', fields["text"]["description"])
+        self.assertFalse(self.call("type", reference="o8", mode="replace", text="")["isError"])
+        (args, stdin), = self.calls()
+        self.assertEqual(args[:2], ["type", "o8"])
+        self.assertIn("--mode=replace", args)
+        self.assertIn("--stdin", args)
+        self.assertEqual(stdin, "")
+
+    def test_invalid_replace_text_never_starts_cli_with_empty_stdin(self):
+        for invalid in ("\ud800", "private\udfff"):
+            with self.subTest(text_length=len(invalid)):
+                result = self.call("type", reference="o8", mode="replace", text=invalid)
+                self.assertTrue(result["isError"])
+                self.assertFalse((self.root / "calls").exists())
+                self.assertEqual(result["content"][0]["text"], "Not dispatched: Text must be valid UTF-8")
+        # A valid surrogate pair in JSON must still reach the CLI exactly once.
+        self.assertFalse(self.call("type", reference="o8", mode="replace", text="中文😀")["isError"])
+        self.assertEqual([stdin for _, stdin in self.calls()], ["中文😀"])
+
     def test_unknown_input_preserves_receipt_and_picture_once(self):
         receipt = {"ok": False, "action": {"ok": False, "outcome": "unknown"},
                    "observation": {"ok": True, "result": {"observation": "o2"}}}

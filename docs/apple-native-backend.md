@@ -74,11 +74,21 @@ Read `controlErrorCode`, `controlError`, `hidState`, `sessionClosing` and `recov
 | `native_release_uncertain` / `native_input_uncertain` | Inspect the effect, close the owned session, then explicitly reconnect and observe; do not replay the old action. |
 | `native_session_closing` | Let owned cleanup finish before reconnecting. |
 | `native_contact_active` | Check the original pending operation; do not overlap input. |
+| `native_hid_disconnected` | The shared touch and keyboard channel ended. Inspect any attached result, close the session if you own it, then explicitly reconnect and observe before choosing a new action. |
 | Startup/service/HID failure | Resolve the reported prerequisite; repeated connection attempts alone are not a repair. |
 | `native_media_unhealthy` / `native_connection_lost` | Inspect current status and cleanup requirements; do not classify transport loss as an orientation mismatch. |
 | Screen/field mismatch | Inspect the exact rejection image and select a new action from the visible state. |
 
 Recovery includes `automaticReplayAllowed=false`. Local IPC response loss does not establish host exit or non-dispatch; check the original session. Error summaries retain sanitized underlying Apple reasons rather than replacing them with guessed authorization failures.
+
+Standard reads the existing RemoteXPC terminal event locally. A successful observation or
+`text-finish` can still carry `controlAvailable=false` and `reconnect_and_observe`.
+Keyboard paste checks for a known disconnect after the final clipboard identity read, before writing.
+Explicit `touch-paste` uses a separate clipboard service. If staging succeeds but control is unavailable,
+do not continue the paste or reuse its transaction. Check cleanup with the original session owner.
+An interrupted touch-surface lookup (`native_hid_inventory_failed`) sends no input and returns
+`not_dispatched`. Once a gesture, focus tap or key may have been sent, keep the original `unknown`
+outcome and release facts. A new connection cannot confirm delivery of a previous input.
 
 ### Home service setup
 

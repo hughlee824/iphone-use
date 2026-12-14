@@ -66,6 +66,15 @@ public enum AgentOutput {
         summary["pasteboard"] = details["pasteboard"]
         summary["pasteboardRestoreAcknowledged"] = details["pasteboardRestoreAcknowledged"]
         addNextStep(to: &summary, action: action, details: details, observation: observation)
+        if details["controlAvailable"] as? Bool == false,
+            let recovery = details["recovery"] as? [String: Any],
+            let nextAction = recovery["nextAction"] as? String,
+            nextAction == NativeRecovery.reconnectAndObserve.rawValue
+                || details["phase"] as? String == "awaiting_touch_paste" {
+            summary["nextStep"] = nextAction
+            summary["recoveryHint"] = "Inspect any attached observation. "
+                + (recovery["message"] as? String ?? "Reconnect and observe before new input.")
+        }
         result["agentSummary"] = summary
         return result
     }
@@ -148,7 +157,9 @@ public enum AgentOutput {
             }
         }
     }
+}
 
+extension AgentOutput {
     private static func addNextStep(
         to summary: inout [String: Any], action: [String: Any],
         details: [String: Any], observation: [String: Any]?

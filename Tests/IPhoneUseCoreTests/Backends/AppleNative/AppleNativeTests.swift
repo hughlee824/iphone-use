@@ -72,9 +72,18 @@ final class MediaTestClock {
 }
 
 final class TouchChannel: NativeChannel {
+    var diagnostics: [String: Any] = [:]
+    var requests = 0
+    var failLookup = false
+    var failRelease = false
     var reports: [Data] = []
     var cancellations = 0
     func request(_ message: [String: Any], completion: @escaping ([String: Any]?, Error?) -> Void) {
+        requests += 1
+        if failLookup {
+            completion(nil, IPhoneUseError("native_connection_lost", "Inventory reply lost"))
+            return
+        }
         completion(
             [
                 "connectedServices": [
@@ -94,7 +103,7 @@ final class TouchChannel: NativeChannel {
             return
         }
         reports.append(data)
-        completion(nil)
+        completion(failRelease && data[3] == 2 ? IPhoneUseError("native_connection_lost", "Release lost") : nil)
     }
     func cancel() { cancellations += 1 }
 }

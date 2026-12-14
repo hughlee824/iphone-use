@@ -70,7 +70,7 @@ static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullabl
         NSMutableDictionary *fields=[tree[@"attributes"] mutableCopy];
         fields[@"2025"]=value;copy[@"attributes"]=fields;(*matched)++;
     } else if (!visibility && tree[@"attributes"][@"2025"]) {
-        // Without a candidate list, even unsolicited visibility must remain unknown.
+        // Without a reliable candidate list, even unsolicited visibility must remain unknown.
         NSMutableDictionary *fields = [tree[@"attributes"] mutableCopy];
         [fields removeObjectForKey:@"2025"];
         copy[@"attributes"] = fields;
@@ -122,7 +122,7 @@ static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutabl
         // SpringBoard can enumerate hosted widgets. Never query them or use them for keyboard matching.
         NSMutableSet *identities = sameProcess ? seen : foreign;
         NSString *identity = TokenIdentity(token);
-        if ([identities containsObject:identity]) ASAXFail(@"AX duplicate candidate");
+        if (springBoard && [identities containsObject:identity]) ASAXFail(@"AX duplicate candidate");
         [identities addObject:identity];
         if (sameProcess) [local addObject:token];
     }
@@ -199,11 +199,13 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     NSArray *tokens = Candidates(root, read, candidateIDs, springBoard);
     mark = ASNativeTimingCollect(timings, @"ax.candidates", mark);
     NSUInteger matched = 0;
-    if (!tokens) {
+    // Compare local tokens with their unique identities only after validating every candidate.
+    if (!tokens || tokens.count != candidateIDs.count) {
         // The reader still verifies the root, selection and display before publishing this structure.
         return @{@"tree": MergeVisibility(exported, nil, &matched), @"supplementalElements": @[],
             @"collectionTimingsMs": timings, @"collectionStrategy": @"full_tree_candidate_visibility_keyboard_batch_v1",
-            @"visibilityCoverage": @"unavailable", @"reason": @"candidate_result_missing",
+            @"visibilityCoverage": @"unavailable",
+            @"reason": tokens ? @"candidate_identity_duplicate" : @"candidate_result_missing",
             @"candidateCount": NSNull.null, @"keyboardBatchedCandidateCount": @0};
     }
     NSMutableDictionary *keyboardValues = [NSMutableDictionary new];

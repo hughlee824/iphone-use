@@ -12,6 +12,11 @@ private final class RegistrationTransport: NativeTransport {
     var hideCreatedService = false
     var loseCreateReply = false
     var closed = false
+    var disconnectAfterStatus = false
+    var diagnostics: [String: Any] {
+        defer { if disconnectAfterStatus { closed = true } }
+        return ["locallyClosed": closed]
+    }
 
     func request(_ message: [String: Any], timeout: TimeInterval) throws -> [String: Any] {
         guard !closed else { throw RegisteredKeyboard.invalid }
@@ -46,6 +51,47 @@ private final class RegistrationTransport: NativeTransport {
 }
 
 final class RegisteredKeyboardTests: XCTestCase {
+    func testPreparationReportsOnlyTheCurrentRegistrationAttempt() throws {
+        for warm in [true, false] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let paths = SessionPaths(directory: root.appendingPathComponent("session"))
+            try SessionPaths.secureDirectory(paths.directory)
+            addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+            let config = HostConfiguration(
+                session: "s" + String(repeating: "d", count: 32), device: "test",
+                xctestrun: "", idleTimeoutSeconds: 180, backend: "apple-native")
+            let backend = AppleDeviceBackend(config: config, paths: paths, axpReader: nil)
+            let transport = RegistrationTransport()
+            transport.services = KeyboardTransport().services
+            let hid = NativeHIDAdapter(transport: transport, cancellation: backend.cancellation)
+            try hid.prepare()
+            hid.registeredKeyboard = RegisteredKeyboard(transport: transport)
+            backend.hid = hid
+            let host = SessionHost(config: config, paths: paths, backend: backend)
+            if warm {
+                _ = try backend.prepareText()
+                // Lose the channel between requireHID() and the keyboard readiness check.
+                transport.disconnectAfterStatus = true
+            } else {
+                transport.loseCreateReply = true
+            }
+            let request = HostRequest([
+                "id": UUID().uuidString, "op": "text-prepare", "version": 1, "session": config.session
+            ], config: config) { _, _ in XCTFail("Unexpected request rejection") }
+            XCTAssertTrue(request.validate())
+            let execution = HostRequestExecution(host: host, admission: request)
+            execution.run()
+            let reply = execution.response
+            let facts = try XCTUnwrap(reply["result"] as? [String: Any])
+            let keyboard = try XCTUnwrap(facts["keyboard"] as? [String: Any])
+            XCTAssertEqual(keyboard["serviceMayExist"] as? Bool, true)
+            XCTAssertEqual(facts["controlErrorCode"] as? String, "native_hid_disconnected")
+            XCTAssertEqual(reply["outcome"] as? String, warm ? "not_dispatched" : "unknown")
+            XCTAssertEqual(transport.creations, 1)
+            XCTAssertTrue(transport.reports.isEmpty)
+        }
+    }
+
     func testPasteSendsModifierShortcutAndReleaseOnRegisteringConnection() throws {
         var now = 0.0
         let direct = RegistrationTransport()

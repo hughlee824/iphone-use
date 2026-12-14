@@ -3,9 +3,9 @@ import Foundation
 extension AXPSnapshot {
     var candidatesMissing: Bool { collection["visibilityCoverage"] as? String == "unavailable" }
 
-    // An absent list is distinct from a successful enumeration of zero candidates.
+    // An unusable list is distinct from a successful enumeration of zero candidates.
     private static func structureOnly(_ payload: [String: Any], nodes: [AXNode]) throws -> [String: Any] {
-        guard payload["reason"] as? String == "candidate_result_missing",
+        guard let reason = PartialAXReason(payload),
             payload["candidateCount"] is NSNull,
             integer(payload["keyboardBatchedCandidateCount"], maximum: 0) == 0,
             let supplements = payload["supplementalElements"] as? [Any], supplements.isEmpty,
@@ -14,7 +14,7 @@ extension AXPSnapshot {
             nodes.allSatisfy({ $0.attributes["visible"] == nil && $0.attributes["candidateVisibilityUnknown"] == nil })
         else { throw invalid() }
         return ["strategy": "full_tree_candidate_visibility_keyboard_batch_v1",
-                "visibilityCoverage": "unavailable", "reason": "candidate_result_missing",
+                "visibilityCoverage": "unavailable", "reason": reason.rawValue,
                 "candidateCount": NSNull(), "keyboardBatchedCandidateCount": 0, "supplementalNodeCount": 0]
     }
 
