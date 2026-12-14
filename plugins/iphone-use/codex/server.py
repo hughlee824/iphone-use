@@ -292,8 +292,13 @@ def result_for(name, args, code, stdout, stderr):
 def invoke(name, args, cli, progress, token, launch):
     argv = command(name, args, cli)
     if name != "connect":
+        # Encode before launch. EOF after an encoding failure would clear a field in replace mode.
+        try:
+            payload = args["text"].encode("utf-8") if name == "type" else b""
+        except UnicodeEncodeError:
+            raise NotDispatched("Text must be valid UTF-8") from None
         with launch(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
-            stdout, stderr = process.communicate(args.get("text", "").encode())
+            stdout, stderr = process.communicate(payload)
             return process.returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
     if token is None:
         raise NotDispatched("Connect needs progress delivery. Use the skill's streaming shell connection.")
