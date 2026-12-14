@@ -2,6 +2,19 @@ import Foundation
 import IPhoneUseRunnerSupport
 
 extension AppleInputAttempt {
+    func prepareTouchSurface() throws {
+        do {
+            try hid.prepare(displayUniqueID: target.context["displayUniqueID"] as? String)
+        } catch let error as TransportError {
+            // Only the read-only connectedServices request could have been sent here.
+            // Never apply this classification to a report, registration or release.
+            throw ActionFailure(
+                code: "native_hid_inventory_failed", description: "Touch surface lookup failed: \(error)",
+                possiblyExecuted: false, requiresObservation: false,
+                result: ["phase": "touch_surface_lookup"])
+        }
+    }
+
     func preflight(stage: String) throws -> [String: Any] {
         let budget = try timing.captureBudget(now: ProcessInfo.processInfo.systemUptime)
         inputBudget = budget

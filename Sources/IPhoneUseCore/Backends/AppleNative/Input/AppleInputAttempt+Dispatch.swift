@@ -55,6 +55,13 @@ extension AppleInputAttempt {
             result["textInputMethod"] = textInput.usesPasteboard ? "apple-pasteboard-hid-paste" : "ascii-hid"
             if case .clear = textInput { result["textInputMethod"] = "hid-select-all-delete" }
             if textInput.usesPasteboard { result["pasteboard"] = backend.pasteboard!.status }
+        } catch let error as IPhoneUseError
+            where textInput.usesPasteboard && error.code == "native_keyboard_unavailable" {
+            // The clipboard was staged before the final keyboard readiness check.
+            throw ActionFailure(
+                code: error.code, description: error.description, possiblyExecuted: false,
+                requiresObservation: true,
+                result: ["pasteShortcutQueued": false, "pasteboard": backend.pasteboard!.status])
         } catch let failure as ActionFailure {
             var facts = failure.result ?? [:]
             if textInput.usesPasteboard { facts["pasteboard"] = backend.pasteboard!.status }

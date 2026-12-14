@@ -11,8 +11,10 @@ final class TouchPasteTestIO: NativeTextPasteboard.PasteboardAccess {
     var failRead = false
     var changeOnRead = false
     var onRead: (() -> Void)?
+    var onSnapshot: ((Int) -> Void)?
     func snapshot() throws -> NativeTextPasteboard.Snapshot {
         snapshots += 1
+        onSnapshot?(snapshots)
         if snapshots == failSnapshotAt {
             _ = try AppleTextPasteboardIO.snapshotReply(
                 [

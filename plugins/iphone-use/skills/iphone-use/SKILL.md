@@ -42,7 +42,7 @@ Standard compact AX starts with `obs` and observation flags. Standalone compact 
 Observe returns the full compact text; inspect pages contain complete attributes. Oversized results set `outputDeferred=true` and provide `fullText` plus `nextRead`. Follow `inspect oN --output tN --byte-offset N` against the same cached observation; concatenate `content` fields (not the annotated `text`) for exact UTF-8 reconstruction. Use each response's current `refs`, never infer action validity from an archived file. Output files are temporary; `--evidence-dir` archives them. `outputError` means presentation delivery failed, not that phone input should be replayed.
 
 - `completed`: execution completed or verified no-op; inspect the actual UI result.
-- `prepared`: clipboard staged, no text inserted; continue the returned touch-paste workflow.
+- `prepared` means the clipboard is staged and no text has been inserted. If `controlAvailable=false`, stop and follow recovery. Otherwise continue the returned touch-paste workflow.
 - `unknown`: input may have occurred. Inspect without replaying it.
 - `not_dispatched`: no input sent. Correct the evidenced cause; a current attached observation satisfies `requiresObservation`.
 

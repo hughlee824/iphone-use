@@ -22,8 +22,9 @@ enum NativeRecovery: String {
         case .reconnectAndObserve:
             message =
                 """
-                Finish closing this owned session and inspect its cleanup facts, then explicitly connect and\
-                 observe. Reconnecting does not confirm an earlier release.
+                Close the session only if you own it and inspect cleanup. For a borrowed session, ask its\
+                 owner to close it. Explicitly reconnect and observe before new input. Never replay prior\
+                 input or assume an earlier release was confirmed.
                 """
         case .checkMediaAndObserve:
             message =
@@ -69,7 +70,7 @@ enum NativeRecovery: String {
             step = NativeRecovery.reconnectAndObserve.result
         } else if let recovery = effectiveControl?["recovery"] as? [String: Any],
             effectiveControl?["controlAvailable"] as? Bool == false {
-            step = recovery
+            step = unavailableControlStep(recovery, facts: &facts)
         } else if let recovery = facts["recovery"] as? [String: Any] {
             step = recovery
         } else if ["native_keyboard_unavailable", "native_keyboard_ownership_unknown"].contains(code ?? "") {
@@ -94,13 +95,28 @@ enum NativeRecovery: String {
         facts["recovery"] = step
         response["result"] = facts
     }
+
+    private static func unavailableControlStep(_ recovery: [String: Any], facts: inout [String: Any]) -> [String: Any] {
+        // The independent clipboard service can finish staging even after control ends.
+        guard facts["phase"] as? String == "awaiting_touch_paste",
+            let message = recovery["message"] as? String else { return recovery }
+        var step = recovery
+        let guidance = "Text was only staged. Do not continue this paste or reuse its transaction. " + message
+        step["message"] = guidance
+        facts["nextStep"] = guidance
+        return step
+    }
 }
 
 struct NativeControlStatus {
+    static let hidDisconnectedMessage =
+        "The shared touch and keyboard connection ended. Reconnect and observe before new input."
+
     let code: String?
     let message: String?
     let recovery: NativeRecovery
     var mediaFailureSnapshot: [String: Any]?
+    var hidState: NativeHIDAdapter.State?
     var available: Bool { code == nil }
     var result: [String: Any] {
         var result: [String: Any] = [
@@ -108,6 +124,7 @@ struct NativeControlStatus {
             "controlError": message as Any? ?? NSNull(), "recovery": recovery.result
         ]
         if let mediaFailureSnapshot { result["media"] = mediaFailureSnapshot }
+        result["hidState"] = hidState?.rawValue
         return result
     }
 
@@ -139,6 +156,12 @@ struct NativeControlStatus {
             return Self(
                 code: startupCode ?? "native_control_unavailable", message: startupError,
                 recovery: .resolveError)
+        }
+        if hid == .disconnected {
+            return Self(
+                code: "native_hid_disconnected",
+                message: hidDisconnectedMessage,
+                recovery: .reconnectAndObserve)
         }
         guard let hid, hid != .unprepared else {
             return Self(

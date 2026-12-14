@@ -44,9 +44,14 @@ extension HostRequestExecution {
     }
 
     func enrichRecovery() {
-        if config.backend == "apple-native",
-            appAction || action != nil || operation == "text-prepare"
-                || (operation == "observe" && response["ok"] as? Bool == false) {
+        guard config.backend == "apple-native" else { return }
+        if operation == "text-finish" || (operation == "observe" && response["ok"] as? Bool == true) {
+            // Clipboard restoration and observation can both succeed after HID has ended.
+            guard let native = backend as? AppleDeviceBackend else { return }
+            let control = native.controlStatus()
+            guard control.recovery == .reconnectAndObserve else { return }
+            NativeRecovery.enrich(&response, control: native.recoveryFields(control))
+        } else if appAction || action != nil || operation == "text-prepare" || operation == "observe" {
             NativeRecovery.enrich(&response, control: try? backend.recoveryStatus())
         }
     }

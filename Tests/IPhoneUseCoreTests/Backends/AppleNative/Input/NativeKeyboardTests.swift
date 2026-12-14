@@ -22,6 +22,7 @@ func builtInKeyboard(id: Any = UInt64(761)) -> [String: Any] {
 }
 
 final class KeyboardTransport: NativeTransport {
+    var diagnostics: [String: Any] = [:]
     var services: [[String: Any]] = [
         ["_ServiceID": 987, "PrimaryUsagePage": 13, "PrimaryUsage": 4, "UniversalControlBuiltIn": true],
         builtInKeyboard()

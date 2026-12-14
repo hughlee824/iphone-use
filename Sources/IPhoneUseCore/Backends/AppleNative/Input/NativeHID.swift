@@ -88,7 +88,7 @@ struct NativeSwipePlan {
 
 final class NativeHIDAdapter {
     enum State: String {
-        case ready, unprepared, cancelled
+        case ready, unprepared, cancelled, disconnected
         case contactActive = "contact_active", inputUncertain = "input_uncertain", releaseUncertain =
             "release_uncertain"
     }
@@ -110,7 +110,6 @@ final class NativeHIDAdapter {
     var homeDown = false
     var keysDown = false
     var keyboardCleanup: [String: Any]?
-    var canType: Bool { isAvailable }
     var keyboardStatus: [String: Any] {
         var result: [String: Any] = [
             "prepared": keyboardReady, "keysMayBeDown": keysDown,
@@ -134,6 +133,14 @@ final class NativeHIDAdapter {
         if inputUncertain { return .inputUncertain }
         if cancellation.isCancelled { return .cancelled }
         if contact != nil || pinchContacts != nil || keysDown || homeDown { return .contactActive }
+        // Snapshot the existing RemoteXPC event handler. No device request or heartbeat.
+        // A negotiated touch surface outlives its connection, including during an AX read.
+        let channel = transport.diagnostics
+        if channel["locallyClosed"] as? Bool == true
+            || channel["errorCode"] as? String == "native_connection_lost"
+            || channel["errorCode"] as? String == "native_connection_closed" {
+            return .disconnected
+        }
         return surface == nil ? .unprepared : .ready
     }
     var isAvailable: Bool { state == .ready }
@@ -150,7 +157,11 @@ final class NativeHIDAdapter {
     }
     func prepare(displayUniqueID: String? = nil) throws {
         try cancellation.check()
-        guard state == .ready || state == .unprepared else {
+        let current = state
+        if current == .disconnected {
+            throw IPhoneUseError("native_hid_disconnected", "HID connection ended before touch surface lookup")
+        }
+        guard current == .ready || current == .unprepared else {
             throw IPhoneUseError("native_hid_unavailable", "Cannot change touchscreen during active or uncertain input")
         }
         surface = nil

@@ -32,6 +32,15 @@ class PluginPackageTests(unittest.TestCase):
             modes.append(args[args.index("--mode") + 1])
         self.assertCountEqual(modes, ["insert", "replace", "append"])
 
+    def test_staged_clipboard_does_not_authorize_gestures_after_disconnect(self):
+        skill = PLUGIN / "skills/iphone-use"
+        summary = (skill / "SKILL.md").read_text().partition("- `prepared`")[2].splitlines()[0]
+        guide = (skill / "references/touch-paste.md").read_text().partition("4. Long-press")[0]
+        for text in (summary, guide):
+            self.assertRegex(text, r"controlAvailable=false.*stop")
+        self.assertIn("original session owner", guide)
+        self.assertIn("Never reuse this transaction", guide)
+
     def test_editor_guidance_distinguishes_incomplete_ax_from_unknown_visibility(self):
         skill = PLUGIN / "skills/iphone-use"
         guide = (skill / "references/native-text.md").read_text()

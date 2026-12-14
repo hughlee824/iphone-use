@@ -43,7 +43,7 @@ extension AppleInputAttempt {
         }
         let point = editor.focusPoint
         let budget = NativeCaptureBudget(requestDeadline: timing.dispatchDeadline)
-        try hid.prepare(displayUniqueID: target.context["displayUniqueID"] as? String)
+        try prepareTouchSurface()
         let frame = try textFocusFrame(budget: budget, hit: point)
         editorContext = NativeEditorContext(source: source, destination: editor)
         guard try needsFocusTap(editor, selected: selected, frame: frame) else { return }

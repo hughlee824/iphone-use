@@ -123,9 +123,9 @@ final class AppleDeviceBackend: SessionBackend {
     func status() throws -> [String: Any] {
         guard !stopped else { throw IPhoneUseError("backend_unavailable", "Native session closed") }
         let closing = cancellation.isCancelled
+        let media = independentMedia?.status()
         let control = controlStatus()
         let recovery = recoveryFields(control)
-        let media = independentMedia?.status()
         var buttons = buttonError?.status ?? ["servicePrepared": buttonTransport != nil, "error": NSNull()]
         let axFailure = axpReader?.homeReleaseFailure
         if let failure = axFailure {
@@ -146,8 +146,8 @@ final class AppleDeviceBackend: SessionBackend {
             "systemButtons": buttons,
             "keyboard": hid?.keyboardStatus ?? [:],
             "textInputMethods": [
-                "asciiHID": control.available && hid?.canType == true,
-                "unicodePasteboard": control.available && hid?.canType == true && pasteboardError == nil
+                "asciiHID": control.available,
+                "unicodePasteboard": control.available && pasteboardError == nil
                     && (pasteboard?.available ?? true)
             ], "textMethodSelection": ["auto", "keys", "paste"], "textModes": ["insert", "replace", "append"],
             "textFinishSupported": true, "textPrepareSupported": true,
@@ -173,8 +173,7 @@ final class AppleDeviceBackend: SessionBackend {
             "swipe": control.available, "pinch": control.available,
             "doubleTap": control.available, "longPress": control.available,
             "home": control.available && buttonError == nil && !axBlocked,
-            "text": control.available && hid?.canType == true,
-            "press": control.available && hid?.canType == true
+            "text": control.available, "press": control.available
         ]
     }
 
