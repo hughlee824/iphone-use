@@ -167,6 +167,24 @@ class CodexActionTests(unittest.TestCase):
             self.assertCountEqual([arg for arg in args if "-rect" in arg],
                                   [f"--{key.replace('_', '-')}={value}" for key, value in options.items()])
 
+    def test_standard_clear_forwards_explicit_empty_text_once(self):
+        tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
+        fields = tools["type"]["inputSchema"]["properties"]
+        self.assertIn("text", tools["type"]["inputSchema"]["required"])
+        for description in (tools["type"]["description"], fields["mode"]["description"],
+                            tools["clear"]["description"]):
+            self.assertIn('mode="replace"', description)
+            self.assertIn('text=""', description)
+            self.assertIn("permission", description)
+        self.assertIn("Runner only", tools["clear"]["description"])
+        self.assertIn('text=""', fields["text"]["description"])
+        self.assertFalse(self.call("type", reference="o8", mode="replace", text="")["isError"])
+        (args, stdin), = self.calls()
+        self.assertEqual(args[:2], ["type", "o8"])
+        self.assertIn("--mode=replace", args)
+        self.assertIn("--stdin", args)
+        self.assertEqual(stdin, "")
+
     def test_invalid_replace_text_never_starts_cli_with_empty_stdin(self):
         for invalid in ("\ud800", "private\udfff"):
             with self.subTest(text_length=len(invalid)):

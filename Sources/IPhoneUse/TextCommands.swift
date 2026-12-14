@@ -23,8 +23,9 @@ struct TypeText: ParsableCommand {
         help:
             """
             Standard supports insert at the selection, replace for the entire field and append at document end.\
-             Verify the contents and permission to overwrite the entire field before replacing. Replace\
-             selects all and needs no caret coordinates.
+             Verify the contents and permission to overwrite the entire field before replacing.
+            To clear the entire field in Standard, prefer --mode replace --text "" in one call.\
+             This selects all and deletes the text. Verify the field is empty in the returned observation.
             Runner supports insert only. For replacement use select-all, observe, clear, observe, type.\
              For append use end, observe, type.
             """
@@ -33,7 +34,7 @@ struct TypeText: ParsableCommand {
         help:
             """
             Literal text up to 4096 UTF-8 bytes; Runner text_view accepts LF; native auto/paste accepts LF/CR,\
-             other control keys are unsupported. Empty text clears in replace mode.
+             other control keys are unsupported. Pass an explicit empty string only for Standard replace.
             """
     ) var text: String?
     @Option(
@@ -257,7 +258,11 @@ struct Focus: ParsableCommand {
 
 struct Clear: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Delete a visually confirmed selection once; reports whether the Runner field is empty.")
+        abstract: "Delete a visually confirmed selection once in Runner.",
+        discussion: """
+            To clear an entire field in Standard, verify its contents and permission to erase them,\
+             then prefer type with --mode replace --text "".
+            """)
     @OptionGroup var options: SessionOptions
     @OptionGroup var observation: ActionObservationOptions
     @Argument(help: "Focused Runner input. First press select-all, observe and check selection. No implicit selection.")

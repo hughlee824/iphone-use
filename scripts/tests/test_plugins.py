@@ -30,7 +30,12 @@ class PluginPackageTests(unittest.TestCase):
             self.assertNotIn("--field-rect", example)
             self.assertNotIn("--caret-rect", example)
             modes.append(args[args.index("--mode") + 1])
-        self.assertCountEqual(modes, ["insert", "replace", "append"])
+        self.assertCountEqual(modes, ["insert", "replace", "replace", "append"])
+        self.assertIn('type oN --mode replace --text "" --observe --agent-output', examples)
+        for text in (focused, (PLUGIN / "skills/iphone-use/SKILL.md").read_text()):
+            self.assertIn('mode="replace"', text)
+            self.assertIn('text=""', text)
+            self.assertIn("verify the field is empty", text.lower())
 
     def test_staged_clipboard_does_not_authorize_gestures_after_disconnect(self):
         skill = PLUGIN / "skills/iphone-use"

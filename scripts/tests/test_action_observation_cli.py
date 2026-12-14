@@ -143,6 +143,19 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertIn("touch-paste uses oN without rectangles", help_text)
         self.assertNotIn("Omit to protect the whole screen", help_text)
 
+    def test_standard_clear_uses_one_empty_replacement(self):
+        for command in ("type", "clear"):
+            output = subprocess.check_output([str(CLI), command, "--help"], text=True, timeout=5)
+            help_text = " ".join(output.split())
+            self.assertIn('--mode replace --text ""', help_text)
+            self.assertIn("permission", help_text)
+            self.assertIn("Runner", help_text)
+        code, _, requests = self.run_cli(["type", "o1", "--mode", "replace", "--text", "", "--observe"])
+        self.assertEqual(code, 0)
+        self.assertEqual([r["op"] for r in requests], ["type", "observe"])
+        self.assertEqual(requests[0]["mode"], "replace")
+        self.assertEqual(requests[0]["text"], "")
+
     def test_explicit_input_primitives_use_new_protocol_once_without_hidden_steps(self):
         for args in (["focus", "o1:e2"], ["clear", "o1:e2"],
                      ["type", "o1:e2", "--text", "once"],

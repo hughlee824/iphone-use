@@ -21,11 +21,14 @@ Commands follow `iphone-use --session SESSION`. Use `--observe` and `--agent-out
 
 | Intent | Command |
 | --- | --- |
+| Clear the entire field | `type oN --mode replace --text "" --observe --agent-output` |
 | Replace the entire field | `type oN --mode replace --text TEXT --observe --agent-output` |
 | Append at document end | `type oN --mode append --text TEXT --observe --agent-output` |
 | Insert at the current caret or selection | `type oN --mode insert --text TEXT --observe --agent-output` |
 
-`replace` selects all, so you need no caret position. `append` requests the end of the document. Verify the result of either shortcut on the returned observation.
+To clear the whole field, prefer empty-string replacement. In Codex, pass `mode="replace"` and an explicit `text=""` to `type`. This selects all and deletes in one call, without a long press, a selection menu or a separate Backspace. Verify the field is empty in the returned observation. If already empty, no edit is needed.
+
+`replace` always selects all, so use it only for whole-field edits. `append` requests the end of the document. Verify the result on the returned observation.
 
 ## Other targets and visual checks
 
