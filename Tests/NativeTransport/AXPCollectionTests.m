@@ -38,31 +38,29 @@ static void CheckCandidateReply(id reply, NSString *expectedFailure) {
         Check(reads == 2 && [error.name isEqual:@"AXTest"] && [error.reason isEqual:expectedFailure]);
     }
 }
-static void CheckMissingCandidates(void) {
+static void CheckStructureOnly(NSArray *reply, NSString *reason) {
     id root = Token(1);
     NSDictionary *field = Node(Token(3), @"UITextField", @[], @YES);
-    NSDictionary *tree = Node(root, @"UIApplication", @[Node(Token(2), @"UIView", @[field], @NO)], NSNull.null);
+    NSDictionary *key = Node(Token(5), @"UIAccessibilityElementKBKey", @[], @YES);
+    NSDictionary *keyboard = Node(Token(4), @"UIKeyboardLayoutStar", @[key], nil);
+    NSDictionary *tree = Node(root, @"UIApplication", @[Node(Token(2), @"UIView", @[field], @NO), keyboard], NSNull.null);
     __block NSUInteger reads = 0;
     NSDictionary *partial = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
         reads++;
         Check(token == root);
         if (reads == 1 && attr == 52) return tree;
         Check(reads == 2 && attr == 63 && [params[@"parameter"] isEqual:@3015]);
-        return nil;
+        return reply;
     });
     Check(reads == 2 && [partial[@"visibilityCoverage"] isEqual:@"unavailable"]);
-    Check([partial[@"reason"] isEqual:@"candidate_result_missing"] && partial[@"candidateCount"] == NSNull.null);
+    Check([partial[@"reason"] isEqual:reason] && partial[@"candidateCount"] == NSNull.null);
     Check([partial[@"supplementalElements"] isEqual:@[]] && [partial[@"keyboardBatchedCandidateCount"] isEqual:@0]);
     Check(partial[@"collectionTimingsMs"][@"ax.candidates"] && !partial[@"collectionTimingsMs"][@"ax.candidate_visibility"]);
     NSDictionary *app = partial[@"tree"], *group = app[@"children"][0], *editor = group[@"children"][0];
     Check(!app[@"attributes"][@"2025"] && !group[@"attributes"][@"2025"] && !editor[@"attributes"][@"2025"]);
+    Check(!app[@"children"][1][@"children"][0][@"attributes"][@"2025"]);
     Check([editor[@"attributes"][@"5003"] isEqual:@"UITextField"] && [editor[@"element"][@"objectID"] isEqual:@"3"]);
     Check([field[@"UIAccessibilitySnapshotKeyAttributes"][@2025] isEqual:@YES]);
-    Reject(^{ ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
-        if (attr == 52) return tree;
-        ASAXFail(@"timeout");
-        return nil;
-    }); });
 }
 static void CheckHostedWidgets(void) {
     id root = Token(1), icon = Token(2), widget = Token(2);
@@ -92,7 +90,19 @@ static void CheckHostedWidgets(void) {
 }
 static void CheckCandidateDiagnostics(void) {
     CheckHostedWidgets();
-    CheckMissingCandidates();
+    CheckStructureOnly(nil, @"candidate_result_missing");
+    id field = Token(3), foreign = Token(4);
+    [foreign setPid:@456];
+    CheckStructureOnly(@[field, field], @"candidate_identity_duplicate");
+    CheckStructureOnly(@[Token(5), field, Token(6), Token(5)], @"candidate_identity_duplicate");
+    CheckCandidateReply(@[field, field, NSNull.null], @"AX candidate identity invalid");
+    CheckCandidateReply(@[field, field, foreign], @"AX candidate identity invalid");
+    id root = Token(1);
+    Reject(^{ ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
+        if (attr == 52) return Node(root, @"UIApplication", @[], nil);
+        ASAXFail(@"timeout");
+        return nil;
+    }); });
     CheckCandidateReply(NSNull.null, [NSString stringWithFormat:@"AX candidate result not array (type=%@, count=unavailable)",
                                       NSStringFromClass([NSNull.null class])]);
     NSString *invalid = @"private AX content";
@@ -101,7 +111,7 @@ static void CheckCandidateDiagnostics(void) {
     NSMutableArray *tokens = [NSMutableArray new];
     for (unsigned i = 0; i < 256; i++) [tokens addObject:Token(i + 2)];
     CheckCandidateReply(tokens, nil);
-    [tokens addObject:Token(258)];
+    [tokens addObject:tokens.firstObject]; // The raw limit still applies to repeated candidates.
     CheckCandidateReply(tokens, [NSString stringWithFormat:@"AX candidate limit exceeded (type=%@, count=257, limit=256)",
                                  NSStringFromClass([tokens class])]);
 }
@@ -253,14 +263,13 @@ int main(void) { @autoreleasepool {
         if(attr==52 && token==root)return Node(otherHit,@"AXRemoteElement",@[],nil);
         return read(attr,params,token,stage);
     }); });
-    for(NSString *failure in @[@"duplicate",@"foreign",@"missing-child",@"wrong-keyboard",@"nonbool",@"request-failure"]){
+    for(NSString *failure in @[@"foreign",@"missing-child",@"wrong-keyboard",@"nonbool",@"request-failure"]){
         Reject(^{ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token,NSString *stage){
             if([failure isEqual:@"missing-child"] && token==root && attr==52){
                 NSMutableDictionary *bad=[tree mutableCopy];bad[@"UIAccessibilitySnapshotKeyChildrenCount"]=@99;return bad;
             }
-            if(attr==63 && [params[@"parameter"] isEqual:@3015]){
-                if([failure isEqual:@"duplicate"])return @[letter,letter];
-                if([failure isEqual:@"foreign"]){id foreign=Token(10);[foreign setPid:@456];return @[foreign];}
+            if(attr==63 && [params[@"parameter"] isEqual:@3015] && [failure isEqual:@"foreign"]){
+                id foreign=Token(10);[foreign setPid:@456];return @[foreign];
             }
             if(attr==52 && token==keyboard && [failure isEqual:@"wrong-keyboard"])return Node(field,@"",@[],@YES);
             if(attr==63 && [params[@"parameter"] isEqual:@2025]){

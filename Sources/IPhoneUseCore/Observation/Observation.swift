@@ -21,6 +21,17 @@ struct AXNode {
     var ref: String { "e\(index + 1)" }
 }
 
+// Only known reasons may appear in compact output or session diagnostics.
+enum PartialAXReason: String {
+    case missing = "candidate_result_missing"
+    case duplicate = "candidate_identity_duplicate"
+
+    init?(_ collection: [String: Any]) {
+        guard let value = collection["reason"] as? String else { return nil }
+        self.init(rawValue: value)
+    }
+}
+
 // Device facts only. Backend-specific element types are translated by the adapter.
 struct CapturedObservation {
     let nodes: [AXNode]
@@ -28,6 +39,12 @@ struct CapturedObservation {
     let screenshot: Data
     // Transient pixels of this immutable screenshot. Never stored in the observation cache.
     var validatedPixels: FrameFingerprint?
+    var partialAXReason: PartialAXReason? {
+        guard metadata["axStatus"] as? String == "partial",
+            let collection = metadata["axCollection"] as? [String: Any] else { return nil }
+        return PartialAXReason(collection)
+    }
+
     func fingerprint() throws -> FrameFingerprint { try validatedPixels ?? FrameFingerprint(png: screenshot) }
     // Keep the full comparison in snapshot metadata. Both receipt formats use the same AX-point geometry.
     var stabilityReceipt: [String: Any]? {

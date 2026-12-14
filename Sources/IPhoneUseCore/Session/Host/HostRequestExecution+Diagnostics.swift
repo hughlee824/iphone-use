@@ -48,7 +48,7 @@ extension HostRequestExecution {
         facts["textLength"] = (request["text"] as? String)?.count
         let metadata = entry?.capture.metadata ?? [:]
         facts["axStatus"] = metadata["axStatus"] as? String
-        if metadata["axStatus"] as? String == "partial" { facts["axReason"] = "candidate_result_missing" }
+        facts["axReason"] = entry?.capture.partialAXReason?.rawValue
         facts["stable"] = (metadata["postActionStability"] as? [String: Any])?["stable"] as? Bool
         let level = eventLevel(facts, result: result)
         persist(facts, level: level, diagnostics: diagnostics, entry: entry, guardPNG: guardPNG)

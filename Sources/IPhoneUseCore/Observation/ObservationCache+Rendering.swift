@@ -78,7 +78,7 @@ extension ObservationCache {
             """
         ] + ObservationAcquisition.lines(metadata)
         if metadata["axStatus"] as? String == "partial" {
-            lines.append("reason=candidate_result_missing visibility=unknown refs=inspect_only")
+            lines.append(StandardCompactAX.partialDetails(entry.capture))
         }
         if let error = metadata["axError"] as? String {
             lines.append(
