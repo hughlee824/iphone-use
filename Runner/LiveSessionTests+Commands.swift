@@ -15,7 +15,7 @@ extension LiveSessionTests {
                 "lifetimeLimitSeconds": hostManaged ? NSNull() : 900, "observationVersion": 4,
                 "actionVersion": 13, "launchVersion": 2, "startupGuard": RunnerStartupGuard.facts(),
                 "frameStabilityVersion": 2, "screenGuardVersion": 1, "previewGeometryVersion": 2,
-                "inputProgressVersion": 1, "displaySelectionVersion": 1,
+                "inputProgressVersion": 1, "displaySelectionVersion": 1, "deviceHome": true,
                 "applicationStateTimeoutSupported": stateTimeout != nil
             ]
         }

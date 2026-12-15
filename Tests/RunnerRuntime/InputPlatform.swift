@@ -74,8 +74,9 @@ final class XCUIApplication: XCUIElement {
     enum State { case runningForeground }
     let alerts = TestAlerts()
     var state: State { .runningForeground }
-    init(bundleIdentifier: String) {}
-    func activate() { preconditionFailure("Unexpected activation") }
+    let bundleIdentifier: String
+    init(bundleIdentifier: String) { self.bundleIdentifier = bundleIdentifier }
+    func activate() { precondition(bundleIdentifier == "com.apple.springboard") }
 }
 final class XCUIDevice {
     enum Button { case home }
@@ -96,6 +97,7 @@ enum RunnerAXBinding {
 @MainActor
 final class LiveSessionTests {
     var inputSessionUncertain = false
+    var commandDisplayID: UInt64?
     var currentApp: XCUIApplication?
     var currentBundleID: String? = "fixture"
     var observedReferences = RunnerAXReferences<NSObject>()

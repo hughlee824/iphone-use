@@ -21,6 +21,13 @@ extension LiveSessionTests {
             throw CommandError("invalid_action")
         }
         commandReferences = observedReferences.take()
+        if kind == "home", scope == "device" {
+            guard expected.count == 2, let display = expected["displayID"] as? UInt64,
+                display == commandDisplayID, command["screenGuard"] == nil else {
+                throw CommandError("invalid_action")
+            }
+            return try activateHome()
+        }
         let mode = command["mode"] as? String
         let text = command["text"] as? String
         let pressKey = (command["key"] as? String).flatMap(RunnerPressKey.init(rawValue:))
@@ -29,7 +36,7 @@ extension LiveSessionTests {
             throw CommandError("app_changed", requiresObservation: true)
         }
         let (app, root) = try actionRoot(scope: scope)
-        if kind == "home" { return try performHome(command, app: app, root: root) }
+        if kind == "home" { return try performLegacyHome(command, app: app, root: root) }
         if command["gesture"] != nil {
             return try performGesture(command, kind: kind, app: app, root: root)
         }
@@ -166,7 +173,7 @@ extension LiveSessionTests {
     }
 
     @MainActor
-    private func performHome(_ command: [String: Any], app: XCUIApplication, root: XCUIElement) throws
+    private func performLegacyHome(_ command: [String: Any], app: XCUIApplication, root: XCUIElement) throws
         -> [String: Any] {
         guard let raw = command["screenGuard"] as? [String: Any],
             let screenGuard = try? JSONDecoder().decode(
@@ -178,6 +185,11 @@ extension LiveSessionTests {
         guard screenGuard.context.matches(context) else {
             throw CommandError("screen_context_changed", requiresObservation: true)
         }
+        return try activateHome()
+    }
+
+    @MainActor
+    private func activateHome() throws -> [String: Any] {
         try event { XCUIApplication(bundleIdentifier: "com.apple.springboard").activate() }
         // The next observation can be screenshot-only; never invent an App
         // or SpringBoard element target from a navigation acknowledgement.

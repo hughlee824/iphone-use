@@ -13,9 +13,51 @@ struct InputActionTests {
         try clearIdentityChanges()
         try modalTransitions()
         try alertTransitions()
+        try deviceHome()
         print("Runner input runtime regressions passed: identity, focus, modal transitions, nil clear, no replay")
     }
+}
 
+extension InputActionTests {
+    @MainActor
+    private static func deviceHome() throws {
+        let runner = LiveSessionTests()
+        let request: [String: Any] = ["kind": "home", "target": ["scope": "device", "displayID": UInt64(8)]]
+        func reject(_ command: [String: Any], _ code: String) throws {
+            do {
+                _ = try runner.perform(command)
+                preconditionFailure("Unexpected Home dispatch")
+            } catch let error as CommandError { precondition(error.code == code) }
+            precondition(runner.events == 0 && !runner.executionStarted)
+        }
+        runner.commandDisplayID = 9
+        try reject(request, "invalid_action")
+        runner.commandDisplayID = 8
+        runner.inputSessionUncertain = true
+        try reject(request, "input_session_uncertain")
+        runner.inputSessionUncertain = false
+        var guarded = request
+        guarded["screenGuard"] = [:] as [String: Any]
+        try reject(guarded, "invalid_action")
+        guarded["target"] = ["scope": "app", "bundleId": "fixture"]
+        try reject(guarded, "app_context_changed")
+        // No current App, AX root or valid screen context. The device itself is still bound.
+        let result = try runner.perform(request)
+        precondition(runner.events == 1 && runner.currentBundleID == nil)
+        precondition(result["homeNavigationCompleted"] as? Bool == true)
+        precondition(result["homeScreenConfirmed"] as? Bool == false)
+        let failing = LiveSessionTests()
+        failing.commandDisplayID = 8
+        failing.failEvent = true
+        do {
+            _ = try failing.perform(request)
+            preconditionFailure("Unexpected Home confirmation")
+        } catch let error as CommandError { precondition(error.code == "xctest_error") }
+        precondition(failing.events == 1 && failing.executionStarted)
+    }
+}
+
+extension InputActionTests {
     @MainActor
     private static func fixture() -> (LiveSessionTests, [XCUIElement]) {
         let runner = LiveSessionTests()
