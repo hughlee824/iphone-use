@@ -193,11 +193,4 @@ extension NativeInputTimingTests {
         let timing = try NativeInputTiming(captured: 0, now: 120, policy: .keyboard)
         XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 121))
     }
-
-    func testSystemActionsRetainSourceExpiry() throws {
-        XCTAssertThrowsError(try NativeInputTiming(captured: 100, now: 131, policy: .system))
-        var timing = try NativeInputTiming(captured: 100, now: 129, policy: .system)
-        XCTAssertEqual(try timing.captureBudget(now: 129).beginValidation(now: 129), 130)
-        XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 130))
-    }
 }

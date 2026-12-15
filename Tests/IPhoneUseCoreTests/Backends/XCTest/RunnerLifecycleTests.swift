@@ -82,21 +82,59 @@ final class RunnerLifecycleTests: XCTestCase {
         }
     }
 
-    func testHomeBindsWholeScreenAndConsumesOldObservation() throws {
+    func testConnectAndStatusReportOnlyExplicitDeviceHomeSupport() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = HostConfiguration(
+            session: "s" + String(repeating: "a", count: 32), device: "fixture", xctestrun: "fixture",
+            idleTimeoutSeconds: 180)
+        let backend = XCTestBackend(config: config, paths: SessionPaths(directory: directory))
+        var capabilities: [String: Any] = [
+            "lifecycleOwner": "host", "observationVersion": 4, "actionVersion": 13,
+            "launchVersion": 2, "frameStabilityVersion": 2, "screenGuardVersion": 1,
+            "previewGeometryVersion": 2, "inputProgressVersion": 1, "displaySelectionVersion": 1
+        ]
+        let cases: [(Any?, Bool)] = [(true, true), (nil, false), (false, false), (NSNumber(value: 1), false)]
+        for (flag, expected) in cases {
+            capabilities["deviceHome"] = flag
+            try backend.applyRunnerCapabilities(capabilities)
+            for connecting in [true, false] {
+                let status = backend.statusSnapshot(sequence: 1, connecting: connecting)
+                XCTAssertEqual(status["deviceHomeSupported"] as? Bool, expected)
+            }
+        }
+    }
+
+    func testHomeBindsDeviceDisplayAndConsumesScreenshotOnlyObservation() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = ObservationCache(directory: directory)
-        _ = try cache.store(observationFixture())
+        _ = try cache.store(
+            CapturedObservation(
+                nodes: [], metadata: ["displayID": UInt64(8), "scope": "unknown", "axStatus": "unavailable"],
+                screenshot: screenPNG()))
         let action = try DeviceAction(operation: "home", request: ["reference": "o1"])
         let target = try cache.resolveTarget(for: action)
-        let guardValue = try XCTUnwrap(target.textGuard)
-        XCTAssertEqual(guardValue.regions.map(\.rect), [guardValue.context.screen])
-        let fields = try XCTestBackend.actionFields(action, target: target)
-        XCTAssertNotNil(fields["screenGuard"])
-        XCTAssertNil((fields["target"] as? [String: Any])?["path"])
-        let changed = try screenPNG(patches: [(CGRect(x: 0, y: 0, width: 390, height: 150), [0, 0, 0])])
-        XCTAssertFalse(try guardValue.check(png: changed, context: guardValue.context).accepted)
+        XCTAssertNil(target.textGuard)
+        XCTAssertThrowsError(try XCTestBackend.actionFields(action, target: target)) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "runner_needs_rebuild")
+        }
+        let fields = try XCTestBackend.actionFields(action, target: target, supportsDeviceHome: true)
+        XCTAssertNil(fields["screenGuard"])
+        XCTAssertEqual(fields["kind"] as? String, "home")
+        let expected = try XCTUnwrap(fields["target"] as? [String: Any])
+        XCTAssertEqual(expected["scope"] as? String, "device")
+        XCTAssertEqual(expected["displayID"] as? UInt64, 8)
+        XCTAssertEqual(Set(expected.keys), ["scope", "displayID"])
         let previous = cache.beginAction(); cache.finishAction(previous: previous, dispatched: true)
         XCTAssertThrowsError(try cache.resolveTarget(for: action))
+    }
+
+    func testHomeRejectsMissingDisplayBinding() throws {
+        let action = try DeviceAction(operation: "home", request: ["reference": "o1"])
+        let target = ObservedTarget(context: [:], path: [])
+        XCTAssertThrowsError(try XCTestBackend.actionFields(action, target: target, supportsDeviceHome: true)) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "screen_context_changed")
+        }
     }
 }

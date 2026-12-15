@@ -48,10 +48,8 @@ extension NativePreviewTests {
 
     private func assertHomeOrientation(_ preview: NativePreview, proof: PreviewGuardProof,
                                        candidate: PreviewFrameDescriptor, rotated: Bool) throws {
-        let check: [String: Any] = ["captureSource": "preview_decoded_frame", "stage": "before_input",
-            "captureID": proof.sample.pin.uuidString, "screenGuard": ["accepted": true], "inTime": true]
         let facts: [String: Any] = ["transportStatus": "sent", "button": "home", "buttonReleaseQueued": true,
-            "hostCompletedUptime": proof.sample.completed, "preInputChecks": [check]]
+            "hostCompletedUptime": proof.sample.completed, "homeBaselineID": proof.sample.pin.uuidString]
         let request = try XCTUnwrap(PreviewTapRequest(actionResult: facts, rotation: "rot0", context: proof.context,
                                                       ignoring: nil, kind: .home))
         try preview.queue.sync {

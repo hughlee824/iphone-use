@@ -10,6 +10,7 @@ final class XCTestBackend: SessionBackend {
     private var deviceLock: SessionDeviceLock?
     private let token = UUID().uuidString + UUID().uuidString
     var identity: String?
+    private(set) var supportsDeviceHome = false
     private var runnerPID: Int?
     var deviceUDID: String?
     private let recordingCancellation = NativeCancellation()
@@ -89,7 +90,7 @@ final class XCTestBackend: SessionBackend {
                 }
                 identity = sessionID
                 runnerPID = launched.pid
-                try Self.validateCapabilities(result)
+                try applyRunnerCapabilities(result)
                 guard result["applicationStateTimeoutSupported"] as? Bool == true else {
                     throw IPhoneUseError(
                         "unsupported_xctest_runtime",
@@ -108,6 +109,11 @@ final class XCTestBackend: SessionBackend {
             Thread.sleep(forTimeInterval: 0.2)
         }
         throw RunnerStartupDiagnostics.failure(processExited: false, authorization: authorization.snapshot())
+    }
+
+    func applyRunnerCapabilities(_ result: [String: Any]) throws {
+        try Self.validateCapabilities(result)
+        supportsDeviceHome = Self.deviceHomeAvailable(in: result)
     }
 
     private func deviceInfo(_ kind: String, timeout: Int = 20) throws -> [String: Any] {
@@ -204,6 +210,7 @@ final class XCTestBackend: SessionBackend {
     func statusSnapshot(sequence: Any?, connecting: Bool) -> [String: Any] {
         var result = metadata()
         result["sequence"] = sequence
+        result["deviceHomeSupported"] = supportsDeviceHome
         // Capture serializes status behind preview-warm. Only the initial handshake can skip
         // that queue, and only while this new session has no recording to account for.
         let pending = connecting && config.managesRunnerPreview && recording?.hasPendingRecording != true

@@ -21,7 +21,7 @@ Element actions resolve a fresh root snapshot. Each observed ancestor identity m
 | Element tap/double-tap/long-press | Enabled, currently hittable identity | Use the current element, not its old screenshot center. Observe resulting navigation. |
 | Element swipe | Enabled, hittable container identity and direction | Use the current element's 20%–80% path and requested velocity/holds. Use a coordinate swipe for explicit endpoints. |
 | Coordinate gestures | Current screen/scope/orientation, valid points and strict local protected pixels | No AX identity guarantee. Runner's default global change limit is 1; local limit remains 0. Standard retains global 0.01. Explicit thresholds and dynamic target/anchor checks remain available. |
-| Home | Current session and app/alert context | Acknowledge system navigation; do not require unchanged pixels or infer a business destination. |
+| Home | Current observation ID in this session | Request system navigation regardless of the foreground app. Inspect the result. |
 | App lifecycle | Valid bundle, protected-app restrictions and lifecycle facts | Foreground process does not prove page readiness. Observe separately. |
 
 Keyboard input does not require hittability when the selected target already owns focus. Parameters still reject unsupported control keys and text beyond 4096 UTF-8 bytes; LF requires a text view, and Runner CR/CRLF remain unsupported. Secure text is never reconstructed for clearing/append.

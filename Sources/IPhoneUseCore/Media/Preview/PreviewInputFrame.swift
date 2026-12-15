@@ -19,11 +19,12 @@ struct PreviewGuardProof: Codable {
 }
 
 extension NativePreview {
+    private enum InputMode { case fresh, allowIdle, homeBaseline }
+
     private struct InputExport {
         let proof: PreviewGuardProof
         let pixels: FrameFingerprint
-        let png: Data
-        let header: String
+        let png: Data?
     }
 
     // A read-only copy. Guard requests cannot replace the selected post-action pin or issue input.
@@ -40,11 +41,14 @@ extension NativePreview {
         selectionPending = true
         let expected = generation
         let allowIdle = query?.contains(URLQueryItem(name: "idleTap", value: "1")) == true
+        let baseline = query?.contains(URLQueryItem(name: "homeBaseline", value: "1")) == true
+        let mode: InputMode = baseline ? .homeBaseline : (allowIdle ? .allowIdle : .fresh)
+        // Older hosts still request a PNG for Home.
         let home = query?.contains(URLQueryItem(name: "home", value: "1")) == true
         encoderQueue.async { [self] in
             let export = Result {
                 try encodedInputFrame(connection, start: start, generation: expected,
-                                      geometry: expectedGeometry, allowIdle: allowIdle)
+                                      geometry: expectedGeometry, mode: mode)
             }
             queue.async { [self] in
                 selectionPending = false
@@ -58,8 +62,15 @@ extension NativePreview {
                 guard validExport(result.proof, geometry: expectedGeometry) else {
                     rejectInput(connection, .invalidated); return
                 }
-                if home { retainHomeGuard(result.proof, pixels: result.pixels) }
-                send(connection, type: "image/png", data: result.png, headers: "X-Preview-Guard: \(result.header)\r\n")
+                if baseline || home { retainHomeGuard(result.proof, pixels: result.pixels) }
+                if baseline {
+                    let body = try? jsonData(["homeBaselineID": result.proof.sample.pin.uuidString])
+                    send(connection, type: "application/json", data: body ?? Data())
+                    return
+                }
+                guard let png = result.png, let header = try? JSONEncoder().encode(result.proof).base64EncodedString()
+                else { rejectInput(connection, .exportFailed); return }
+                send(connection, type: "image/png", data: png, headers: "X-Preview-Guard: \(header)\r\n")
             }
         }
     }
@@ -117,25 +128,27 @@ extension NativePreview {
     }
 
     private func encodedInputFrame(_ connection: NWConnection, start: Double, generation expected: String,
-                                   geometry: String, allowIdle: Bool) throws -> InputExport {
+                                   geometry: String, mode: InputMode) throws -> InputExport {
         while ProcessInfo.processInfo.systemUptime < start + 0.5 {
             let next: InputCandidate? = try queue.sync {
                 guard generation == expected, connections[ObjectIdentifier(connection)] != nil else {
                     throw PreviewInputFailure.binding
                 }
-                return try inputCandidate(start: start, geometry: geometry, allowIdle: allowIdle)
+                return try inputCandidate(start: mode == .homeBaseline ? 0 : start, geometry: geometry,
+                                          allowIdle: mode != .fresh)
             }
             if let next {
                 let candidate = next.candidate
                 let pixels = try decodedTapPixels(candidate, generation: expected, context: [:]).fingerprint()
                 let proof = PreviewGuardProof(sample: candidate.sample, context: next.context, hash: pixels.hash,
                                               idleCheckedAt: next.checked)
+                if mode == .homeBaseline { return InputExport(proof: proof, pixels: pixels, png: nil) }
                 guard let png = candidate.pin.png(), png.count <= 4 * 1024 * 1024 else {
                     throw PreviewInputFailure.exportFailed
                 }
-                let header = try JSONEncoder().encode(proof).base64EncodedString()
-                return InputExport(proof: proof, pixels: pixels, png: png, header: header)
+                return InputExport(proof: proof, pixels: pixels, png: png)
             }
+            if mode == .homeBaseline { throw PreviewInputFailure.noFreshFrame }
             Thread.sleep(forTimeInterval: 0.004)
         }
         throw PreviewInputFailure.timeout

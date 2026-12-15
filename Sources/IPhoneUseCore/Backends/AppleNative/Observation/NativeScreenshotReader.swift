@@ -10,8 +10,12 @@ final class NativeScreenshotReader {
     }
     let worker: NativeObservationWorker
     private let read: ((() -> Bool) throws -> [String: Any])?
-    init(device: String, read: ((() -> Bool) throws -> [String: Any])? = nil) {
-        worker = NativeObservationWorker(device: device, kind: "screenshot"); self.read = read
+    convenience init(device: String, read: ((() -> Bool) throws -> [String: Any])? = nil) {
+        self.init(worker: NativeObservationWorker(device: device, kind: "screenshot"), read: read)
+    }
+    init(worker: NativeObservationWorker, read: ((() -> Bool) throws -> [String: Any])? = nil) {
+        self.worker = worker
+        self.read = read
     }
     static func supports(_ hardware: [String: Any]) -> Bool {
         guard let product = hardware["productType"] as? String, product.hasPrefix("iPhone") else { return false }

@@ -8,7 +8,7 @@ extension DeviceAction {
     // A targeted type can tap an editor before typing. Field/caret and clipboard guards
     // still require fresh frames. An already focused editor bypasses pixel acquisition.
     var allowsIdlePreviewGuard: Bool {
-        isNativeCoordinateGesture || kind == "home"
+        isNativeCoordinateGesture
             || (kind == "type" && reference.node != nil && textRegion == nil)
     }
 }

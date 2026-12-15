@@ -23,7 +23,7 @@ extension AppleNativeTests {
         let home = try DeviceAction(operation: "home", request: ["reference": "o1"], allowScreenText: true)
         let press = try DeviceAction(
             operation: "long-press", request: ["reference": "o1", "x": 195, "y": 422], allowScreenText: true)
-        XCTAssertEqual(try cache.resolveTarget(for: home).textGuard?.regions.map(\.rect), [context.screen])
+        XCTAssertNil(try cache.resolveTarget(for: home).textGuard)
         XCTAssertNoThrow(try cache.resolveTarget(for: press).gesture?.validate(kind: "long-press"))
         _ = try cache.store(capture)
         XCTAssertThrowsError(try cache.resolveTarget(for: home))

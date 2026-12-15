@@ -74,10 +74,7 @@ extension HostRequestExecution {
             return
         }
         let target = try observations.resolveTarget(for: action!)
-        if config.backend == "apple-native", let raw = target.context["screenContext"] as? [String: Any] {
-            postActionSourceContext = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
-        }
-        prepareActionPreview(target)
+        try prepareActionPreview(target)
         if ["type", "press"].contains(action!.kind), let field = action!.textRegion {
             textObservationOptions = NativeTextObservationOptions(
                 field: field, ignoring: action!.ignoredScreenRect)
@@ -108,18 +105,29 @@ extension HostRequestExecution {
         }
     }
 
-    private func prepareActionPreview(_ target: ObservedTarget) {
+    private func prepareActionPreview(_ target: ObservedTarget) throws {
+        if config.backend == "apple-native", let raw = target.context["screenContext"] as? [String: Any] {
+            if action?.kind == "home" {
+                // A missing transition reference only changes the post-action capture path.
+                postActionSourceContext = try? JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
+            } else {
+                postActionSourceContext = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
+            }
+        }
         guard let kind = PreviewActionKind(rawValue: operation),
-            let screenGuard = kind == .home ? target.textGuard : target.gesture?.screenGuard,
+            kind == .home || target.gesture != nil,
             let warmup = (backend as? AppleDeviceBackend)?.tapWarmup else { return }
         let lease = target.context["previewGuardLease"] as? String
         if kind == .home {
-            guard target.context["captureSource"] as? String == "preview_decoded_frame",
+            guard postActionSourceContext?.valid == true,
+                target.context["captureSource"] as? String == "preview_decoded_frame",
                 let lease, !lease.isEmpty else { return }
         }
-        if let frame = warmup.frameForTap(), let rotation = target.context["displayRotation"] as? String {
+        if let frame = warmup.frameForTap(), let rotation = target.context["displayRotation"] as? String,
+            kind != .home || target.context["previewGeneration"] as? String == frame.state.generation {
+            let bounds = target.gesture?.screenGuard.regions.map(\.rect) ?? []
             automaticPreview = PreparedActionPreview(frame: frame, rotation: rotation, kind: kind,
-                                                      protectedBounds: screenGuard.regions.map(\.rect),
+                                                      protectedBounds: bounds,
                                                       homeGuardLease: kind == .home ? lease : nil)
         }
         response["tapPreviewWarmup"] = warmup.reportedStatus
