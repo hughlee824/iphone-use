@@ -153,10 +153,10 @@ struct LongPress: ParsableCommand {
 
 struct Home: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Press Home using current session context; observe the destination.")
+        abstract: "Request Home even if the screen changed. Check the destination with --observe.")
     @OptionGroup var options: SessionOptions
     @OptionGroup var observation: ActionObservationOptions
-    @Argument(help: "Current screenshot observation ID.") var reference: String
+    @Argument(help: "Current observation ID (oN) from this session. No age limit.") var reference: String
     mutating func run() throws {
         let session = try options.requiredSession()
         try outputAction(
