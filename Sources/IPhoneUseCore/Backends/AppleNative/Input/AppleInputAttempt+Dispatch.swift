@@ -8,10 +8,6 @@ extension AppleInputAttempt {
         var result: [String: Any]
         if let textInput {
             result = try dispatchText(textInput)
-        } else if homeAction {
-            result = try hid.home(using: backend.buttonTransport!) {
-                try backend.checkInputCanContinue()
-            }
         } else if pressing {
             guard let name = action.fields["key"] as? String, let key = NativePressKey(rawValue: name) else {
                 throw IPhoneUseError("invalid_key", "Unknown native keyboard key")

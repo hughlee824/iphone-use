@@ -98,7 +98,8 @@ extension NativePreviewTests {
         return try XCTUnwrap(box.result).get()
     }
 
-    func withStandalonePreview(_ body: (NativePreview, PreparedPreviewFrame, NativeRTPReceiver,
+    func withStandalonePreview(warmup: TapPreviewWarmup? = nil,
+                               _ body: (NativePreview, PreparedPreviewFrame, NativeRTPReceiver,
                                         (UInt8) -> Void, () throws -> Void) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let service = try PreviewService(directory: directory, port: 0)
@@ -119,8 +120,16 @@ extension NativePreviewTests {
             preview.attach(receiver, display: try previewDisplay(backlight: "activeOn"))
             _ = try guardTestFrame(receiver, send: send, sequence: 1)
             preview.queue.sync { preview.jpeg = Data([1]); preview.jpegRotation = "rot0" }
-            let prepared = try PreparedPreviewFrame(status: ["state": "streaming", "mediaHealthy": true,
-                "generation": preview.generation, "url": url])
+            let status: [String: Any] = ["state": "streaming", "mediaHealthy": true,
+                                         "generation": preview.generation, "url": url]
+            let prepared = try PreparedPreviewFrame(status: status)
+            if let warmup {
+                warmup.useExisting(status)
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    warmup.frameForTap() != nil
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 2), .completed)
+            }
             try withoutActuallyEscaping(send) { sendNext in
                 try body(preview, prepared, receiver, sendNext) {
                     try service.queue.sync { service.registry.detach(device: device, owner: owner); _ = try attach() }

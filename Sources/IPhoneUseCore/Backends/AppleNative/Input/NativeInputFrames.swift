@@ -162,7 +162,7 @@ final class NativeInputFrames {
     }
 
     static func prepare(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any],
-                        allowIdle: Bool = false, home: Bool = false) throws -> Self {
+                        allowIdle: Bool = false) throws -> Self {
         try Self(source: source["captureSource"] as? String) {
             guard let cli = backend.cli, let prepared = backend.tapWarmup?.frameForTap(),
                 source["previewGeneration"] as? String == prepared.state.generation else { return nil }
@@ -176,7 +176,7 @@ final class NativeInputFrames {
             return Preview(read: { deadline in
                 try current()
                 return try prepared.guardFrame(context: context, source: source, identity: identity,
-                                               deadline: deadline, allowIdle: allowIdle, home: home)
+                                               deadline: deadline, allowIdle: allowIdle)
             }, verify: { frame, deadline in
                 try current()
                 try prepared.verifyGuardFrame(frame, deadline: deadline)
@@ -192,6 +192,15 @@ final class NativeInputFrames {
     // Keyboard focus and visual input share live lock/display validation, independently of frame ownership.
     static func displayCheck(backend: AppleDeviceBackend, context: ScreenContext, source: [String: Any])
         -> (NativeCaptureBudget) throws -> Void {
+        let read = liveDisplay(backend: backend, source: source)
+        return { budget in
+            let live = try read(budget)
+            guard Self.displayMatches(live, context: context, source: source) else { throw Self.stale }
+        }
+    }
+
+    static func liveDisplay(backend: AppleDeviceBackend, source: [String: Any])
+        -> (NativeCaptureBudget) throws -> NativeDisplay {
         guard let cli = backend.cli else { return { _ in throw Self.stale } }
         let worker = cli.nativeScreenshot?.worker
         let generation = worker?.inputStateGeneration
@@ -212,7 +221,7 @@ final class NativeInputFrames {
                 (live, _) = try NativeCaptureChecks.read { try cli.read($0, budget: budget) }
             }
             try budget.check()
-            guard Self.displayMatches(live, context: context, source: source) else { throw Self.stale }
+            return live
         }
     }
 

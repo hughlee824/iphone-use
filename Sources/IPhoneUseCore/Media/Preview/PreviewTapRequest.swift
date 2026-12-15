@@ -36,18 +36,18 @@ struct PreviewTapRequest: Codable {
           kind: PreviewActionKind = .tap, protectedBounds: [ScreenRect]? = nil) {
         let released = kind == .home ? Self.homeReleased(actionResult) : actionResult?["contactReleaseQueued"] as? Bool
         guard kind != .keyboard, released == true,
-            let release = actionResult?["hostCompletedUptime"] as? Double, release.isFinite,
-            let check = (actionResult?["preInputChecks"] as? [[String: Any]])?.last,
-            check["stage"] as? String == "before_input", check["inTime"] as? Bool == true,
-            (check["screenGuard"] as? [String: Any])?["accepted"] as? Bool == true else { return nil }
-        guard let source = check["captureSource"] as? String,
-            ["preview_decoded_frame", "coredevice_screenshot", "instruments_screenshot"].contains(source)
-        else { return nil }
+            let release = actionResult?["hostCompletedUptime"] as? Double, release.isFinite else { return nil }
         if kind == .home {
-            guard source == "preview_decoded_frame", let value = check["captureID"] as? String,
+            guard let value = actionResult?["homeBaselineID"] as? String,
                 let id = UUID(uuidString: value) else { return nil }
             homeGuardID = id
         } else {
+            guard let check = (actionResult?["preInputChecks"] as? [[String: Any]])?.last,
+                check["stage"] as? String == "before_input", check["inTime"] as? Bool == true,
+                (check["screenGuard"] as? [String: Any])?["accepted"] as? Bool == true,
+                let source = check["captureSource"] as? String,
+                ["preview_decoded_frame", "coredevice_screenshot", "instruments_screenshot"].contains(source)
+            else { return nil }
             homeGuardID = nil
         }
         self.kind = kind

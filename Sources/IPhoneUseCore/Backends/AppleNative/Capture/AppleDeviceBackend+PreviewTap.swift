@@ -24,6 +24,9 @@ extension AppleDeviceBackend {
                 failure = (error as? IPhoneUseError)?.code ?? "preview_sample_failed"
                 tapWarmup?.invalidate(prepared.frame)
             }
+        } else if prepared.kind == .home, let reason = actionResult?["previewFrameFailureReason"] as? String,
+            let baselineFailure = PreviewInputFailure(rawValue: reason) {
+            failure = baselineFailure.rawValue
         }
         let native = try observeAfterAction(actionKind: prepared.kind.rawValue, textOptions: nil, ignoring: ignoring,
                                            sourceContext: context)

@@ -36,7 +36,7 @@ enum NativeTextInput {
 // Current observations are comparison baselines. Agent thinking time is not an
 // input lease: validate the same baseline again within bounded host-side phases.
 struct NativeInputTiming {
-    enum Policy { case coordinateGesture, keyboard, system }
+    enum Policy { case coordinateGesture, keyboard }
     let observationAgeSeconds: TimeInterval
     let dispatchDeadline: TimeInterval
     let policy: Policy
@@ -44,21 +44,15 @@ struct NativeInputTiming {
     private var capturePhases = 0
 
     init(captured: TimeInterval, now: TimeInterval, policy: Policy) throws {
-        guard captured.isFinite, now.isFinite, captured >= 0, captured <= now,
-            policy != .system || now - captured <= 30
-        else {
+        guard captured.isFinite, now.isFinite, captured >= 0, captured <= now else {
             throw ActionFailure(
                 code: "stale_observation",
                 description: "Observation time is invalid or expired; observe again before input",
                 possiblyExecuted: false, requiresObservation: true)
         }
         self.policy = policy
+        dispatchDeadline = now + 30
         observationAgeSeconds = now - captured
-        switch policy {
-        case .coordinateGesture: dispatchDeadline = now + 30
-        case .keyboard: dispatchDeadline = now + 30
-        case .system: dispatchDeadline = captured + 30
-        }
     }
 
     mutating func captureBudget(now: TimeInterval) throws -> NativeCaptureBudget {
@@ -95,7 +89,7 @@ struct NativeInputTiming {
 
     var result: [String: Any] {
         [
-            "policy": policy == .system ? "observation_expiry" : "current_observation_revalidation",
+            "policy": "current_observation_revalidation",
             "observationAgeAtAdmissionSeconds": observationAgeSeconds,
             "preflightBudgetSeconds": 8,
             "requestBudgetSeconds": 30,

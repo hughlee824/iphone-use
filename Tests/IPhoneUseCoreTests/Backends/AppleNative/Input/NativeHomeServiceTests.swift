@@ -2,9 +2,10 @@ import XCTest
 import AppleNativeBridge
 @testable import IPhoneUseCore
 
-final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
-    private func makeHost(
-        reader: AXPReader? = nil, open: @escaping () throws -> NativeTransport
+private extension XCTestCase {
+    func makeHost(
+        reader: AXPReader? = nil, locked: @escaping () -> Bool = { false },
+        image: (() -> Data)? = nil, open: @escaping () throws -> NativeTransport
     ) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try SessionPaths.secureDirectory(root)
@@ -16,17 +17,21 @@ final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
             idleTimeoutSeconds: 180, backend: "apple-native")
         let backend = AppleDeviceBackend(
             config: config, paths: paths, axpReader: reader, makeButtonTransport: { _ in try open() })
-        let cli = AppleDeviceCLI(device: config.device, cancellation: backend.cancellation) { _ in
-            throw IPhoneUseError("fixture", "Unexpected CoreDevice request")
-        }
         let display: [String: Any] = [
             "backlightState": "activeOn",
             "displays": [["primary": true, "displayId": 1, "bounds": [[0, 0], [390, 844]], "pointScale": 1,
                           "currentOrientation": "rot0", "nativeOrientation": "rot0"]]
         ]
+        let cli = AppleDeviceCLI(device: config.device, cancellation: backend.cancellation) { args in
+            switch args.last {
+            case "lockState": return ["passcodeRequired": locked()]
+            case "displays": return display
+            default: throw IPhoneUseError("fixture", "Unexpected CoreDevice request")
+            }
+        }
         let png = try screenPNG().base64EncodedString()
         cli.nativeScreenshot = NativeScreenshotReader(device: config.device, read: { _ in
-            ["displayBefore": display, "display": display, "png": png]
+            ["displayBefore": display, "display": display, "png": image?().base64EncodedString() ?? png]
         })
         backend.cli = cli
         let touch = ScriptedTransport()
@@ -37,9 +42,12 @@ final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
         return SessionHost(config: config, paths: paths, backend: backend)
     }
 
-    private func homeRequest(_ host: SessionHost) throws -> HostRequestExecution {
+    func homeRequest(_ host: SessionHost, changes: [String: Any] = [:]) throws -> HostRequestExecution {
         let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
-        let reference = try XCTUnwrap(host.observations.store(backend.capture())["observation"] as? String)
+        let frame = try backend.capture()
+        let metadata = frame.metadata.merging(changes) { _, value in value }
+        let source = CapturedObservation(nodes: frame.nodes, metadata: metadata, screenshot: frame.screenshot)
+        let reference = try XCTUnwrap(host.observations.store(source)["observation"] as? String)
         let request = HostRequest([
             "id": UUID().uuidString, "op": "home", "version": 1, "session": host.config.session,
             "reference": reference
@@ -47,7 +55,9 @@ final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
         XCTAssertTrue(request.validate())
         return HostRequestExecution(host: host, admission: request)
     }
+}
 
+final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
     func testUnconfirmedAXReleaseRequiresReconnectWithoutAutomaticObservation() throws {
         let worker = try worker(closeBehavior: "if first: sys.exit(1)")
         try worker.prewarm()
@@ -103,7 +113,7 @@ final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
         XCTAssertEqual(cleanup["processExited"], true)
     }
 
-    func testRejectedGuardRetainsSuccessfulAXRelease() throws {
+    func testFailedPostHomeCapturePreservesDispatchAndAXRelease() throws {
         let worker = try worker()
         let old = try generation(worker.read(cancelled: { false }))
         let button = ScriptedTransport()
@@ -111,11 +121,13 @@ final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
         let request = try homeRequest(host)
         let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
         backend.cli?.nativeScreenshot = NativeScreenshotReader(device: host.config.device, read: { _ in
-            throw IPhoneUseError("capture_failed", "Simulated guard failure")
+            XCTAssertEqual(button.sends.count, 2, "No screenshot may be requested before Home")
+            throw IPhoneUseError("capture_failed", "Simulated post-Home failure")
         })
         request.run()
-        XCTAssertEqual(request.response["outcome"] as? String, "not_dispatched")
-        XCTAssertTrue(button.sends.isEmpty)
+        XCTAssertEqual(request.response["outcome"] as? String, "unknown")
+        XCTAssertEqual(button.sends.count, 2)
+        XCTAssertEqual((request.response["observation"] as? [String: Any])?["ok"] as? Bool, false)
         try checkRetiredAX(XCTUnwrap(request.response["result"] as? [String: Any]), generation: old)
     }
 
@@ -239,5 +251,149 @@ final class NativeHomeServiceTests: XCTestCase, ObservationWorkerFixture {
         XCTAssertEqual(opens, 1)
         XCTAssertEqual(button.sends.map { (($0["payload"] as? [String: Any])?["state"] as? ASNativeUnsigned)?.value },
                        [1, 2]) // One down and a best-effort release on the same service.
+    }
+}
+
+extension NativeHomeServiceTests {
+    func testHomeIgnoresObservationAgeAndUnavailablePreview() throws {
+        let button = ScriptedTransport()
+        let host = try makeHost { button }
+        for changes: [String: Any] in [
+            ["captureStartedUptime": ProcessInfo.processInfo.systemUptime - 60],
+            ["captureSource": "preview_decoded_frame", "previewGeneration": "unavailable",
+             "previewGuardLease": "retired", "screenContext": ["invalid": true]]
+        ] {
+            let before = button.sends.count
+            let request = try homeRequest(host, changes: changes)
+            request.run()
+            let facts = try XCTUnwrap(request.response["result"] as? [String: Any])
+            XCTAssertEqual(button.sends.count, before + 2)
+            XCTAssertEqual(request.response["outcome"] as? String, "unknown")
+            XCTAssertEqual(facts["transportStatus"] as? String, "sent")
+            XCTAssertEqual(facts["buttonReleaseQueued"] as? Bool, true)
+            XCTAssertEqual(facts["preInputCaptures"] as? Int, 0)
+            XCTAssertNil(facts["screenGuard"])
+            XCTAssertNil(facts["homeBaselineID"])
+            XCTAssertNotNil(facts["afterObservationID"])
+            XCTAssertNotEqual(facts["sourceObservationID"] as? String, facts["afterObservationID"] as? String)
+        }
+    }
+
+    func testChangedScreenDoesNotRequireAnExtraCaptureBeforeHome() throws {
+        let button = ScriptedTransport()
+        let white = try screenPNG()
+        let black = try screenPNG(patches: [(CGRect(x: 0, y: 0, width: 390, height: 844), [0, 0, 0])])
+        var changed = false
+        let host = try makeHost(image: {
+            if changed { XCTAssertEqual(button.sends.count, 2) }
+            return changed ? black : white
+        }, open: { button })
+        let request = try homeRequest(host)
+        changed = true
+        request.run()
+        XCTAssertEqual(button.sends.count, 2)
+        XCTAssertEqual((request.response["observation"] as? [String: Any])?["ok"] as? Bool, true)
+    }
+
+    func testHomeStillRequiresDeviceSessionAndDisplayOwnership() throws {
+        let button = ScriptedTransport()
+        let host = try makeHost { button }
+        for changes: [String: Any] in [
+            ["deviceID": "other"], ["sessionGeneration": "old"], ["displayID": UInt64(2)]
+        ] {
+            let request = try homeRequest(host, changes: changes)
+            request.run()
+            XCTAssertEqual(request.response["outcome"] as? String, "not_dispatched")
+            XCTAssertTrue(button.sends.isEmpty)
+        }
+    }
+
+    func testLockDuringAXReleaseBlocksHomeAndRetainsCleanupReceipt() throws {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: marker) }
+        let worker = try worker(closeBehavior: "open(\(String(reflecting: marker.path)), 'w').close()")
+        let old = try generation(worker.read(cancelled: { false }))
+        let button = ScriptedTransport()
+        let host = try makeHost(reader: AXPReader(persistent: worker), locked: {
+            FileManager.default.fileExists(atPath: marker.path)
+        }, open: { button })
+        let rejected = try home(host)
+        try checkRetiredAX(XCTUnwrap(rejected["result"] as? [String: Any]), generation: old)
+        XCTAssertEqual((rejected["error"] as? [String: Any])?["code"] as? String, "device_locked")
+        try checkNeedsObservation(host, rejected)
+        XCTAssertTrue(button.sends.isEmpty)
+    }
+
+    func testHomeInvalidatesReferenceOnMissingDisplayFromEitherSource() throws {
+        for persistent in [false, true] {
+            let button = ScriptedTransport()
+            let host = try makeHost { button }
+            let request = try homeRequest(host)
+            let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
+            if persistent {
+                let screen = try worker(kind: "screenshot", behavior: """
+                    assert command['op'] == 'inputState'
+                        emit({'event':'result','id':command['id'],'value':{'deviceID':device,'display':{},
+                            'passcodeRequired':False,'lockdownGeneration':generation,'lockReadSequence':1}})
+                        continue
+                    """)
+                try screen.prewarm()
+                backend.cli?.nativeScreenshot = NativeScreenshotReader(worker: screen)
+            } else {
+                backend.cli = AppleDeviceCLI(device: host.config.device, cancellation: backend.cancellation) {
+                    $0.last == "lockState" ? ["passcodeRequired": false] : [:]
+                }
+            }
+            request.run()
+            let error = try XCTUnwrap(request.response["error"] as? [String: Any])
+            XCTAssertEqual(error["code"] as? String, "native_display_unavailable")
+            try checkNeedsObservation(host, request.response)
+            XCTAssertTrue(button.sends.isEmpty)
+        }
+    }
+
+    private func checkNeedsObservation(_ host: SessionHost, _ action: [String: Any]) throws {
+        XCTAssertEqual(action["outcome"] as? String, "not_dispatched")
+        XCTAssertEqual(action["requiresObservation"] as? Bool, true)
+        XCTAssertNil(host.observations.currentID)
+        let facts = try XCTUnwrap(action["result"] as? [String: Any])
+        let recovery = try XCTUnwrap(facts["recovery"] as? [String: Any])
+        XCTAssertEqual(recovery["nextAction"] as? String, "observe")
+        XCTAssertEqual(recovery["automaticReplayAllowed"] as? Bool, false)
+        var captures = 0
+        _ = SessionClient.observing(session: host.config.session, action: action) {
+            captures += 1
+            return ["ok": true]
+        }
+        XCTAssertEqual(captures, 1)
+    }
+}
+
+extension NativePreviewTests {
+    func testHomeBaselineFailureOnlyChangesObservationSource() throws {
+        let client = try PreviewCaptureClient(device: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: client.directory) }
+        let warmup = TapPreviewWarmup(media: client, prewarm: false)
+        defer { try? warmup.release(reason: "stopped") }
+        try withStandalonePreview(warmup: warmup) { preview, _, _, _, _ in
+            let button = ScriptedTransport()
+            let host = try makeHost { button }
+            let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
+            backend.tapWarmup = warmup
+            let request = try homeRequest(host, changes: [
+                "captureSource": "preview_decoded_frame", "previewGeneration": preview.generation,
+                "previewGuardLease": "retired" // No geometry for this binding.
+            ])
+            request.run()
+            let facts = try XCTUnwrap(request.response["result"] as? [String: Any])
+            XCTAssertEqual(button.sends.count, 2)
+            XCTAssertEqual(facts["transportStatus"] as? String, "sent")
+            XCTAssertNil(facts["homeBaselineID"])
+            XCTAssertEqual(facts["previewFrameFailureReason"] as? String, "binding_changed")
+            let frame = try XCTUnwrap(host.observations.entries.last?.capture)
+            XCTAssertEqual(frame.metadata["captureSource"] as? String, "instruments_screenshot")
+            XCTAssertEqual(frame.stabilityReceipt?["previewFallback"] as? Bool, true)
+            XCTAssertEqual((frame.metadata["previewTap"] as? [String: Any])?["reason"] as? String, "binding_changed")
+        }
     }
 }

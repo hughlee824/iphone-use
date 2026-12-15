@@ -5,13 +5,11 @@ import XCTest
 
 extension NativePreviewTests {
     private func homeFacts(_ id: String, release: Double = 5) -> [String: Any] {
-        let check: [String: Any] = ["captureSource": "preview_decoded_frame", "captureID": id,
-                                    "stage": "before_input", "screenGuard": ["accepted": true], "inTime": true]
         return ["transportStatus": "sent", "button": "home", "buttonReleaseQueued": true,
-                "hostCompletedUptime": release, "preInputChecks": [check]]
+                "hostCompletedUptime": release, "homeBaselineID": id]
     }
 
-    func testHomeRequiresQueuedReleaseAndFinalValidatedPreviewGuard() throws {
+    func testHomePreviewRequiresQueuedReleaseAndPinnedBaseline() throws {
         let id = UUID(), facts = homeFacts(id.uuidString)
         func request(_ changes: [String: Any]) -> PreviewTapRequest? {
             PreviewTapRequest(actionResult: facts.merging(changes) { _, new in new }, rotation: "rot0",
@@ -22,11 +20,10 @@ extension NativePreviewTests {
         XCTAssertNil(request(["button": "power"]))
         XCTAssertNil(request(["transportStatus": "failed"]))
         XCTAssertNil(request(["buttonReleaseQueued": false, "contactReleaseQueued": true]))
-        let checks = try XCTUnwrap(facts["preInputChecks"] as? [[String: Any]])
-        for bad in [["captureSource": "instruments_screenshot"], ["captureID": "bad"], ["stage": "earlier"]] {
-            let last = checks[0].merging(bad) { _, new in new }
-            XCTAssertNil(request(["preInputChecks": checks + [last]]))
-        }
+        XCTAssertNil(request(["homeBaselineID": NSNull()]))
+        XCTAssertNil(request(["homeBaselineID": "invalid"]))
+        XCTAssertNil(PreviewTapRequest(actionResult: facts, rotation: "rot0", context: screenTestContext(),
+                                       ignoring: nil, kind: .tap))
         let valid = try XCTUnwrap(request([:]))
         XCTAssertEqual(valid.homeGuardID, id)
         XCTAssertEqual(valid.earliestFirstPacket, 5.4)
@@ -74,15 +71,13 @@ extension NativePreviewTests {
             } sendNext: { _ = try self.guardTestFrame(receiver, send: send, sequence: 2) }
             XCTAssertNil(preview.queue.sync { preview.homeGuard })
             let context = try XCTUnwrap(binding.context)
-            let checked = try standaloneRead(preview) {
-                try prepared.guardFrame(context: context, source: observation.metadata,
-                                        identity: identity, deadline: deadline, home: true)
-            } sendNext: { _ = try self.guardTestFrame(receiver, send: send, sequence: 3) }
-            let id = try XCTUnwrap(checked.metadata["captureID"] as? String)
+            // No new video packet is sent. Only a one-shot reference ID crosses the wire.
+            let id = try prepared.homeBaseline(device: identity.0, source: observation.metadata).uuidString
+            XCTAssertNotEqual(id, observation.metadata["captureID"] as? String)
             let facts = homeFacts(id, release: ProcessInfo.processInfo.systemUptime)
             let request = try XCTUnwrap(PreviewTapRequest(actionResult: facts, rotation: "rot0", context: context,
                                                           ignoring: nil, kind: .home))
-            try checkHomeGuard(preview, request: request, checked: checked)
+            try checkHomeGuard(preview, request: request, checked: observation)
         }
     }
 
@@ -96,14 +91,11 @@ extension NativePreviewTests {
             let context = try XCTUnwrap(binding.context)
             Thread.sleep(forTimeInterval: 0.55)
             report(2, to: receiver)
-            let guardFrame = try prepared.guardFrame(context: context, source: source.metadata, identity: identity,
-                                                       deadline: deadline, allowIdle: true, home: true)
-            try prepared.verifyGuardFrame(guardFrame, deadline: deadline)
-            let checked = try XCTUnwrap(guardFrame.metadata["idleTapCheckedAt"] as? Double)
-            let id = try XCTUnwrap(guardFrame.metadata["captureID"] as? String)
+            let id = try prepared.homeBaseline(device: identity.0, source: source.metadata).uuidString
+            let proof = try XCTUnwrap(preview.queue.sync { preview.homeGuard?.proof })
+            let checked = try XCTUnwrap(proof.idleCheckedAt)
             XCTAssertNotEqual(id, source.metadata["captureID"] as? String)
-            XCTAssertEqual(guardFrame.metadata["previewFrameSequence"] as? Int,
-                           source.metadata["previewFrameSequence"] as? Int)
+            XCTAssertEqual(proof.sample.sequence, source.metadata["previewFrameSequence"] as? Int)
             func request(_ release: Double) throws -> PreviewTapRequest {
                 try XCTUnwrap(PreviewTapRequest(actionResult: homeFacts(id, release: release), rotation: "rot0",
                                                 context: context, ignoring: nil, kind: .home))
@@ -112,7 +104,30 @@ extension NativePreviewTests {
             try preview.queue.sync {
                 XCTAssertThrowsError(try preview.takeHomeGuard(early, generation: preview.generation))
             }
-            try checkHomeGuard(preview, request: request(ProcessInfo.processInfo.systemUptime), checked: guardFrame)
+            try checkHomeGuard(preview, request: request(ProcessInfo.processInfo.systemUptime), checked: source)
+        }
+    }
+
+    func testHomeBaselineCannotMoveBetweenOwnersOrUseUnverifiedIdlePixels() throws {
+        try withStandalonePreview { preview, prepared, receiver, send, replaceOwner in
+            let identity = ("fixture", "session"), deadline = ProcessInfo.processInfo.systemUptime + 2
+            let binding = try prepared.observationBinding(identity: identity, deadline: deadline)
+            let source = try standaloneRead(preview) {
+                try prepared.observationFrame(binding, deadline: deadline)
+            } sendNext: { _ = try self.guardTestFrame(receiver, send: send, sequence: 2) }
+            Thread.sleep(forTimeInterval: 0.55)
+            XCTAssertThrowsError(try prepared.homeBaseline(device: identity.0, source: source.metadata)) {
+                XCTAssertEqual(PreviewInputFailure.reason(for: $0), "idle_unverified")
+            }
+            XCTAssertNil(preview.queue.sync { preview.homeGuard })
+            _ = try guardTestFrame(receiver, send: send, sequence: 3)
+            var wrongLease = source.metadata
+            wrongLease["previewGuardLease"] = "retired"
+            XCTAssertThrowsError(try prepared.homeBaseline(device: identity.0, source: wrongLease)) {
+                XCTAssertEqual(PreviewInputFailure.reason(for: $0), "binding_changed")
+            }
+            try replaceOwner()
+            XCTAssertThrowsError(try prepared.homeBaseline(device: identity.0, source: source.metadata))
         }
     }
 

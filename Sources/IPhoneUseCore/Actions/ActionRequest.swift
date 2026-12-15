@@ -130,7 +130,7 @@ struct ActionRequest {
     func validateDuration(reference: ObservationReference, coordinate: Bool, fields: inout [String: Any])
         throws {
         if operation == "home", reference.node != nil {
-            throw IPhoneUseError("invalid_reference", "Home requires the current screenshot oN")
+            throw IPhoneUseError("invalid_reference", "Home requires the current observation ID oN")
         }
         if operation == "double-tap", !coordinate, allowScreenText {
             throw IPhoneUseError(

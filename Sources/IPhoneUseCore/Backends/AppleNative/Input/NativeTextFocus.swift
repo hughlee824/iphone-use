@@ -8,7 +8,7 @@ extension AppleInputAttempt {
         do { return try perform(onInputStarted: onInputStarted) } catch {
             let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
             let checkedFocusTap = preInputChecks.first?["stage"] as? String == Self.focusTapStage
-            guard focusTapQueued || axReleaseBeforeHome != nil
+            guard focusTapQueued
                 || (failure != nil && (inputFrames.reads.attempts > 0 || checkedFocusTap))
             else {
                 throw failure ?? error
@@ -17,7 +17,6 @@ extension AppleInputAttempt {
             inputFrames.reads.record(in: &facts)
             if checkedFocusTap { facts["preInputChecks"] = preInputChecks }
             if focusTapQueued { facts["focusTapQueued"] = true }
-            if let axReleaseBeforeHome { facts["axReleaseBeforeHome"] = axReleaseBeforeHome }
             throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
                                 description: String(describing: error),
                                 possiblyExecuted: focusTapQueued || failure?.possiblyExecuted == true,

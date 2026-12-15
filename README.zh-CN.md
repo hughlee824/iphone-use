@@ -140,6 +140,7 @@ iphone-use connect --device "$IOS_UDID" --mode runner
 | `status` | 检查会话健康状态和剩余空闲时间，不续期。 |
 | `apps [--query TEXT]` | 按名称或 bundle ID 查找已安装 App，使用 `nextOffset` 继续分页。 |
 | `open BUNDLE_ID` | 启动或激活已安装 App。 |
+| `home oN [--observe]` | 使用当前观察 ID 请求返回主屏幕。画面变化不阻止派发，执行后需核对结果。 |
 | `observe` | 采集 PNG 和紧凑 AX 文本，生成新引用。 |
 | `inspect REF [--query TEXT]` | 读取或搜索缓存观察及其子树。 |
 | `tap REF` | 点击元素；也可传观察 ID 并指定 `--x X --y Y`。 |

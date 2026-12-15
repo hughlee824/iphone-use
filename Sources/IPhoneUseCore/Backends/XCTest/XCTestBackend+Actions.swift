@@ -61,7 +61,7 @@ extension XCTestBackend {
     func perform(_ action: DeviceAction, target: ObservedTarget, onInputStarted: @escaping () -> Void) throws
         -> [String: Any] {
         let response = try request(
-            "act", fields: Self.actionFields(action, target: target),
+            "act", fields: Self.actionFields(action, target: target, supportsDeviceHome: supportsDeviceHome),
             onInputStarted: target.gesture == nil ? nil : onInputStarted)
         let began = ProcessInfo.processInfo.systemUptime
         defer { recordTiming("actionDecode", since: began, facts: ["requestID": response["id"] ?? "missing"]) }
@@ -76,6 +76,12 @@ extension XCTestBackend {
                 expectedFocus: action.kind == "focus",
                 expectedKey: action.kind == "press"
                     ? RunnerPressKey(rawValue: action.fields["key"] as? String ?? "") : nil))
+    }
+
+    // Keep other actions available to protocol 13 Runners predating device-level Home.
+    static func deviceHomeAvailable(in capabilities: [String: Any]) -> Bool {
+        guard let flag = capabilities["deviceHome"] as? NSNumber else { return false }
+        return CFGetTypeID(flag) == CFBooleanGetTypeID() && flag.boolValue
     }
 
     static func validateCapabilities(_ result: [String: Any]) throws {
@@ -127,14 +133,21 @@ extension XCTestBackend {
         }
     }
 
-    static func actionFields(_ action: DeviceAction, target: ObservedTarget) throws -> [String: Any] {
-        var fields: [String: Any]
+    static func actionFields(
+        _ action: DeviceAction, target: ObservedTarget, supportsDeviceHome: Bool = false
+    ) throws -> [String: Any] {
         if action.kind == "home" {
-            guard let screenGuard = target.textGuard else {
-                throw IPhoneUseError("missing_screen_guard", "Home requires the current screenshot")
+            guard supportsDeviceHome else {
+                throw IPhoneUseError(
+                    "runner_needs_rebuild", "Home requires the matching Runner. Update it and reconnect.")
             }
-            fields = ["kind": "home", "screenGuard": try jsonObject(JSONEncoder().encode(screenGuard))]
-        } else if action.coordinate && ["tap", "double-tap", "long-press", "pinch", "swipe"].contains(action.kind) {
+            guard let displayID = target.context["displayID"] as? UInt64, displayID > 0 else {
+                throw IPhoneUseError("screen_context_changed", "Observe the active display before Home")
+            }
+            return ["kind": "home", "target": ["scope": "device", "displayID": displayID]]
+        }
+        var fields: [String: Any]
+        if action.coordinate && ["tap", "double-tap", "long-press", "pinch", "swipe"].contains(action.kind) {
             guard let gesture = target.gesture else {
                 throw IPhoneUseError("missing_screen_guard", "Guarded coordinates are required")
             }
@@ -150,7 +163,7 @@ extension XCTestBackend {
             "bundleId": target.context["targetBundleId"] ?? NSNull(),
             "displayID": target.context["displayID"] ?? NSNull()
         ]
-        if target.gesture == nil && action.kind != "home" {
+        if target.gesture == nil {
             expected["path"] = target.path
         }
         fields["target"] = expected

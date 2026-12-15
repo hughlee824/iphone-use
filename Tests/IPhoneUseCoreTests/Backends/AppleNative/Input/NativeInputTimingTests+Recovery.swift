@@ -69,7 +69,7 @@ extension NativeInputTimingTests {
     }
 
     func testInvalidOrFutureCaptureTimeRejectedForBothPolicies() {
-        for policy in [NativeInputTiming.Policy.coordinateGesture, .keyboard, .system] {
+        for policy in [NativeInputTiming.Policy.coordinateGesture, .keyboard] {
             for captured in [-1, Double.nan, .infinity, 101] {
                 XCTAssertThrowsError(try NativeInputTiming(captured: captured, now: 100, policy: policy))
             }

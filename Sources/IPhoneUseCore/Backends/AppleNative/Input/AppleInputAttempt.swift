@@ -25,8 +25,6 @@ final class AppleInputAttempt {
     var keyboardAction: Bool {
         action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
     }
-    var homeAction: Bool { action.kind == "home" }
-    private(set) var axReleaseBeforeHome: [String: Any]?
     var pressing: Bool { action.kind == "press" && action.reference.node == nil }
     var validatesTextResponder: Bool {
         action.textRegion == nil && (textInput != nil || target.textEditor != nil)
@@ -45,9 +43,8 @@ final class AppleInputAttempt {
     ) throws {
         self.backend = backend; self.action = action; self.target = target; self.textInput = textInput
         let keyboardAction = action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
-        let homeAction = action.kind == "home"
         let hid = try backend.requireHID()
-        let visualGuard = (keyboardAction || homeAction) ? target.textGuard : target.gesture?.screenGuard
+        let visualGuard = keyboardAction ? target.textGuard : target.gesture?.screenGuard
         let focusedContext = action.isKeyboardTextEdit && action.textRegion == nil ? target.focusedTextContext : nil
         guard target.context["deviceID"] as? String == backend.cli?.device,
             target.context["sessionGeneration"] as? String == backend.generation,
@@ -60,7 +57,7 @@ final class AppleInputAttempt {
         }
         let timing = try NativeInputTiming(
             captured: captured, now: ProcessInfo.processInfo.systemUptime,
-            policy: keyboardAction ? .keyboard : (homeAction ? .system : .coordinateGesture))
+            policy: keyboardAction ? .keyboard : .coordinateGesture)
         guard let rotation = target.context["displayRotation"] as? String,
             ["rot0", "rot90", "rot180", "rot270"].contains(rotation),
             target.context["nativeRotation"] as? String == "rot0"
@@ -80,7 +77,7 @@ final class AppleInputAttempt {
         } else {
             inputFrames = try NativeInputFrames.prepare(
                 backend: backend, context: screenContext, source: target.context,
-                allowIdle: action.allowsIdlePreviewGuard, home: homeAction)
+                allowIdle: action.allowsIdlePreviewGuard)
         }
         self.rotation = rotation; self.swipe = swipe; self.pinch = pinch
     }
@@ -88,19 +85,13 @@ final class AppleInputAttempt {
     func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
         try prepareControls()
-        // Release AX before the system suspends this app and before the last screen check,
-        // so cleanup time cannot age an already validated guard.
-        if homeAction, let released = try backend.axpReader?.releaseBeforeHome(), !released.isEmpty {
-            axReleaseBeforeHome = released
-        }
         let check = try checkBeforeInput()
         var result = try dispatch(onInputStarted: onInputStarted)
-        if let axReleaseBeforeHome { result["axReleaseBeforeHome"] = axReleaseBeforeHome }
         result["sourceObservationID"] = action.reference.observation
         result["inputTiming"] = timing.result
         result["displayRotation"] = rotation
         result["nativeRotation"] = target.context["nativeRotation"]
-        if !keyboardAction && !homeAction {
+        if !keyboardAction {
             result["hidSurfaceID"] = hid.surface
             result["hidDisplayUniqueID"] = hid.surfaceDisplayUniqueID
         }
@@ -120,34 +111,13 @@ final class AppleInputAttempt {
     }
 
     private func prepareControls() throws {
-        if !keyboardAction && !homeAction {
+        if !keyboardAction {
             // Bind to the observed screen, then let the fresh screenshot preflight
             // reject a fold/rotation before dispatch. Never select by inventory order.
             try prepareTouchSurface()
         }
         if keyboardAction {
             try prepareKeyboardForInput()
-        }
-        if homeAction {
-            if let failure = backend.axpReader?.homeReleaseFailure { throw failure }
-            let screenGuard = try requireVisualGuard()
-            try screenGuard.validate()
-            guard screenGuard.regions.map(\.rect) == [screenGuard.context.screen] else {
-                throw ScreenGuard.Failure.invalidGuard
-            }
-            if let buttonError = backend.buttonError {
-                throw buttonError.rejection(code: "native_home_unavailable")
-            }
-            if backend.buttonTransport == nil {
-                do {
-                    backend.buttonTransport = try backend.makeButtonTransport(backend.tunnel)
-                } catch {
-                    let failure = NativeHomeServiceFailure(error)
-                    backend.buttonError = failure // Never reopen a failed service in this session.
-                    // Preserve the first request's public error code, including the generic bridge error.
-                    throw failure.rejection(code: error is IPhoneUseError ? failure.cause : "backend_error")
-                }
-            }
         }
     }
     private func checkBeforeInput() throws -> [String: Any] {

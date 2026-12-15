@@ -11,7 +11,8 @@ extension ObservationCache {
             throw IPhoneUseError("stale_reference", "Observe again before using this reference for an action")
         }
         if action.kind == "home" {
-            return try homeTarget(entry.capture)
+            // Home is bound to this session, with no pixel or element target.
+            return ObservedTarget(context: entry.capture.metadata, path: [])
         }
         if entry.capture.metadata["backend"] as? String == "apple-native" {
             guard action.protectedReferences.isEmpty else {
@@ -83,18 +84,6 @@ extension ObservationCache {
         try gesture.validate(kind: action.kind)
         return ObservedTarget(context: capture.metadata, path: [], gesture: gesture)
     }
-    private func homeTarget(_ capture: CapturedObservation) throws -> ObservedTarget {
-        guard let raw = capture.metadata["screenContext"] as? [String: Any] else {
-            throw ScreenGuard.Failure.invalidGuard
-        }
-        let context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
-        // System navigation has no local target; protect the whole observed screen.
-        var policy = ScreenGuard.Policy(); policy.maxRegionChange = policy.maxScreenChange
-        let guardValue = try ScreenGuard(
-            png: capture.screenshot, context: context, rects: [context.screen], policy: policy)
-        return ObservedTarget(context: capture.metadata, path: [], textGuard: guardValue)
-    }
-
     private func textTarget(_ action: DeviceAction, entry: Entry) throws -> ObservedTarget {
         if action.kind == "type" {
             _ = try NativeTextInput(

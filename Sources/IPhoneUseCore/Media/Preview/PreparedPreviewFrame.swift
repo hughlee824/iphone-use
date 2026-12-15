@@ -5,6 +5,7 @@ struct PreparedPreviewFrame {
     let settle: PreviewSampleClient
     let refresh: PreviewSampleClient
     let selected: PreviewSampleClient
+    let baseline: PreviewSampleClient
     let input: PreviewSampleClient
     let state: PreviewSampleClient
 
@@ -13,6 +14,7 @@ struct PreparedPreviewFrame {
         settle = try PreviewSampleClient(status: status, resource: "tap-settle", mime: "application/json")
         refresh = try PreviewSampleClient(status: status, resource: "tap-refresh", mime: "application/json")
         selected = try PreviewSampleClient(status: status, resource: "selected", mime: "image/png")
+        baseline = try PreviewSampleClient(status: status, resource: "input-frame", mime: "application/json")
         input = try PreviewSampleClient(status: status, resource: "input-frame", mime: "image/png")
         state = try PreviewSampleClient(status: status, resource: "state", mime: "application/json")
         let (data, _) = try readiness.fetch(budget: 1)

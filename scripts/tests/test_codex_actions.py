@@ -133,6 +133,17 @@ class CodexActionTests(unittest.TestCase):
                                       "isError": False})
         self.assertEqual([argv[0] for argv, _ in self.calls()], ["observe", "observe"])
 
+    def test_home_uses_session_observation_without_an_extra_observe(self):
+        tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
+        reference = tools["home"]["inputSchema"]["properties"]["reference"]["description"]
+        self.assertIn("Current observation ID (oN)", reference)
+        self.assertNotIn("oN:eN", reference)
+        result = self.call("home", reference="o8")
+        self.assertFalse(result["isError"])
+        calls = self.calls()
+        self.assertEqual([args[:2] for args, _ in calls], [["home", "o8"]])
+        self.assertIn("--observe", calls[0][0])
+
     def test_type_distinguishes_focused_replacement_from_explicit_visual_checks(self):
         tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
         self.assertIn("focused_native_editor", tools["type"]["description"])

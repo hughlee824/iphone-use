@@ -140,7 +140,7 @@ Use `iphone-use --help` or `iphone-use <command> --help` for all options. Sessio
 | `status` | Check session health and remaining idle time without renewing it. |
 | `apps [--query TEXT]` | Find installed apps by name or bundle ID; follow `nextOffset` for more results. |
 | `open BUNDLE_ID` | Launch or activate an installed app. |
-| `home oN [--observe]` | Press Home after checking the current screenshot; inspect the result. |
+| `home oN [--observe]` | Use the current observation ID to request Home even if the screen changed. Check the destination. |
 | `terminate BUNDLE_ID [--observe]` | Stop the specified app and confirm its stopped state. |
 | `relaunch BUNDLE_ID [--observe]` | Confirm the app has stopped, launch it once, then inspect the screenshot for page readiness. |
 | `observe` | Capture a PNG and compact AX text with new references. |

@@ -38,7 +38,11 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
         properties[key] = schema
     properties["cli_path"]["description"] = "Absolute CLI path from this task's preflight."
     properties["evidence_dir"]["description"] = "Absolute private archive directory, only when requested."
-    if "reference" in properties:
+    if name == "home":
+        properties["reference"]["description"] = (
+            "Current observation ID (oN) from this session. Home can leave a different app if the screen "
+            "changed. Check the returned observation before continuing.")
+    elif "reference" in properties:
         properties["reference"]["description"] = "Current oN or oN:eN from this session's observation."
     if name == "type":
         properties["reference"]["description"] = (
