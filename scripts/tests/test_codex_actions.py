@@ -147,11 +147,14 @@ class CodexActionTests(unittest.TestCase):
     def test_type_distinguishes_focused_replacement_from_explicit_visual_checks(self):
         tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
         self.assertIn("focused_native_editor", tools["type"]["description"])
+        self.assertIn("focused_insert=eN allows only nonempty insert via oN", tools["type"]["description"])
         schema = tools["type"]["inputSchema"]
         fields = schema["properties"]
         reference = fields["reference"]["description"]
         for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
             self.assertIn(flag, reference)
+        self.assertRegex(reference, r"focused_insert=eN.*unobstructed.*nonempty insert only, use oN.*inspect-only")
+        self.assertIn("keyboard_focus_at_capture", reference)
         self.assertIn("observe again", reference)
         field = fields["field_rect"]["description"]
         self.assertIn("visual comparison", field)

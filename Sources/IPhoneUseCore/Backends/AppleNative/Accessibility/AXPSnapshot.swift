@@ -55,13 +55,15 @@ struct AXPSnapshot {
             fields["attributeSource"] = "axp-native-snapshot"
             fields["nativeElement"] = element
             fields["reportedChildCount"] = children.count
+            if entry.record["structurallyHidden"] as? Bool == true { fields["structurallyHidden"] = true }
             // A remote handle is not a Runner identityToken and never authorizes an action.
             fields["externalProcessReference"] = childPID != pid
             nodes.append(AXNode(index: index, parent: entry.parent, role: role(native), attributes: fields))
             pending += children.reversed().map { Entry(record: $0, parent: index, depth: entry.depth + 1) }
         }
-        markTextResponder(payload, pid: pid, nodes: &nodes)
+        let aliases = markTextResponder(payload, pid: pid, nodes: &nodes)
         var collection = try appendSupplements(payload, pid: pid, nodes: &nodes)
+        collection["responderAliases"] = aliases
         collection["focusHit"] = payload["focusHit"]
         collection["receiveBudget"] = payload["receiveBudget"]
         appendTimingFacts(payload, to: &collection)
@@ -71,19 +73,25 @@ struct AXPSnapshot {
             cleanup: cleanup, collection: collection)
     }
 
-    private static func markTextResponder(_ payload: [String: Any], pid: Int, nodes: inout [AXNode]) {
+    // Preserve every path. Only a focused insert can resolve equivalent paths later.
+    private static func markTextResponder(_ payload: [String: Any], pid: Int, nodes: inout [AXNode]) -> [Int]? {
         guard let responder = payload["textResponder"] as? [String: Any], responder["pid"] as? Int == pid,
-            let objectID = responder["objectID"] as? String, let number = UInt64(objectID), number > 0 else { return }
+              let objectID = responder["objectID"] as? String, let number = UInt64(objectID), number > 0
+        else { return nil }
         let matches = nodes.indices.filter { index in
             let element = nodes[index].attributes["nativeElement"] as? [String: Any]
             return element?["pid"] as? Int == pid && element?["objectID"] as? String == objectID
         }
-        guard matches.count == 1, let index = matches.first else { return }
+        guard let index = matches.first else { return nil }
         let node = nodes[index]
-        guard ["text_field", "text_view", "search_field"].contains(node.role) else { return }
+        guard ["text_field", "text_view", "search_field"].contains(node.role) else { return nil }
+        if matches.count > 1 {
+            return payload["visibilityCoverage"] as? String == "deduplicated_candidates" ? matches : nil
+        }
         var fields = node.attributes
         fields["keyboardFocus"] = true
         nodes[index] = AXNode(index: index, parent: node.parent, role: node.role, attributes: fields)
+        return nil
     }
 
     private static func appendTimingFacts(_ payload: [String: Any], to collection: inout [String: Any]) {

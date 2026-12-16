@@ -23,7 +23,8 @@ enum StandardCompactAX {
 
     static func partialDetails(_ capture: CapturedObservation) -> String {
         let reason = capture.partialAXReason?.rawValue ?? "unknown"
-        return "reason=\(reason) visibility=unknown refs=inspect_only"
+        let visibility = capture.hasDeduplicatedCandidates ? "deduplicated_candidates" : "unknown"
+        return "reason=\(reason) visibility=\(visibility) refs=inspect_only"
     }
 
     private static func header(_ capture: CapturedObservation, id: String, hasUnknownVisibility: Bool) -> String {
@@ -75,11 +76,24 @@ enum StandardCompactAX {
         let tabs = AXTabOwnership(capture.nodes, selected: projection.indices)
         let nodes = presentationRoles(capture.nodes, tabs: tabs)
         let screen = PresentedAX.rect(capture.metadata["screenFrame"])
-        // A partial tree has no confirmed rows from which to expand a viewport.
+        // Partial captures can clip known candidates but must never expand unqueried rows or fields.
         let viewport = capture.metadata["axStatus"] as? String == "partial" ? nil : screen
-        let layout = AXListLayout(nodes, selected: projection.indices, screen: viewport, tabs: tabs)
+        var layout = AXListLayout(nodes, selected: projection.indices, screen: viewport, tabs: tabs)
+        var responder: String?
+        if capture.hasDeduplicatedCandidates, let screen {
+            let collection = capture.metadata["axCollection"] as? [String: Any]
+            responder = layout.retainDistinctCandidates(
+                nodes, screen: screen, responder: collection?["responderAliases"] as? [Int])
+        }
         let body = CompactAX.render(nodes, including: layout.selected, layout: layout)
-        let info = header(capture, id: id, hasUnknownVisibility: body.hasUnknownVisibility)
+        var info = header(capture, id: id, hasUnknownVisibility: body.hasUnknownVisibility)
+        if let responder {
+            info += " keyboard_focus_at_capture=\(responder)"
+            if let alias = NativeTextResponder.focusedInsert(capture)?.insertAlias,
+               nodes[alias.index].ref == responder {
+                info += " focused_insert=\(responder)"
+            }
+        }
         guard !nodes.isEmpty || capture.metadata["axStatus"] as? String == "available" else { return [info] }
 
         var root = "[app]"

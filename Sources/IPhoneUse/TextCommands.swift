@@ -12,8 +12,11 @@ struct TypeText: ParsableCommand {
         help:
             """
             In Standard portrait with complete AX, use oN for the uniquely focused native editor or oN:eN\
-             for a specific editor. For AX-based input, observe again on ax=partial, ax=unavailable,\
-             refs=inspect_only or truncated=true, even with keyboard_focus=true.
+             for a specific editor. With ax=partial and focused_insert=eN, confirm the intended focused\
+             field is unobstructed in the screenshot. For nonempty --mode insert only, use oN directly\
+             without rectangles or text-prepare. The node stays inspect-only.
+            For other AX-based edits, observe again on ax=partial, ax=unavailable, refs=inspect_only or\
+             truncated=true. On partial AX, keyboard_focus_at_capture or keyboard_focus=true alone is insufficient.
             Standard keyboard input in landscape requires oN with --field-rect. Runner uses a focused oN:eN\
              element (text_view for multiline). In either mode touch-paste uses oN without rectangles in\
              any orientation.

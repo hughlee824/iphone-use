@@ -68,7 +68,8 @@ struct AXListContext {
             || node.hasNativeType("UICollectionViewListCell"))
         let owner = isTable ? nil : (isRow ? node.index : parent.flatMap { row[$0] })
         row.append(owner)
-        let concealed = node.attributes["visible"] as? Bool == false || (parent.map { hidden[$0] } ?? false)
+        let concealed = node.attributes["visible"] as? Bool == false
+            || node.attributes["structurallyHidden"] as? Bool == true || (parent.map { hidden[$0] } ?? false)
         hidden.append(concealed)
         guard !concealed else { return }
         if let bar = nav[node.index], !node.label.isEmpty, AXPresentationTraits(node).contains(.header) {

@@ -8,7 +8,9 @@
 
 竖屏时，若 `connect` 回执的 `result.support.actionTargets.type` 包含 `focused_native_editor`，完整 AX 显示唯一获得焦点的原生编辑器，且截图确认目标至少部分可见，通常直接使用 `type oN`，无需单独准备键盘。确认当前内容且允许覆盖整个输入框后，可用 `type oN --mode replace --text TEXT --observe`，无需指定光标。焦点校验无法发现同一编辑器里的正文或选区变化。
 
-依赖 AX 识别编辑器时，若观察头部出现 `ax=partial`、`ax=unavailable`、`refs=inspect_only` 或 `truncated=true`，即使某一行显示 `keyboard_focus=true`，也要先重新观察一次。若仍无法确认编辑器身份，停止依赖该身份的输入。单个 `[eN?]` 仅表示该节点的可见性未知。
+竖屏时，若本次观察头部同时显示 `ax=partial` 和 `focused_insert=eN`，说明主机已将多条路径识别为同一个已聚焦的编辑器。用截图确认该输入框正是目标、可见且未被遮挡后，可以直接用 `type oN --mode insert --text TEXT --observe` 插入非空文本，无需再次观察、准备键盘或指定矩形。`eN` 仍仅供查看。这个标记不适用于切换输入框、追加到末尾、替换、清空或退格。
+
+其他依赖 AX 识别编辑器的输入，若观察头部出现 `ax=partial`、`ax=unavailable`、`refs=inspect_only` 或 `truncated=true`，应重新观察一次。单独的 `keyboard_focus_at_capture=eN` 或 `keyboard_focus=true` 无法解除这一限制。若仍无法确认编辑器身份，停止依赖该身份的输入。单个 `[eN?]` 仅表示该节点的可见性未知。
 
 需要比对可见内容时，用 `type oN --text TEXT --field-rect x,y,width,height --observe`。键盘就绪后，指定矩形会切换到图像校验，不再实时复核 AX 焦点。图像比较允许少量像素差异，也无法保护屏幕外的文字。若必须保证原文逐字未变才能覆盖，两种校验都无法提供这种保证，应停止覆盖。
 

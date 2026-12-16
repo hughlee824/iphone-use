@@ -15,16 +15,7 @@ enum PresentedAX {
     static func project(_ capture: CapturedObservation) -> Projection {
         let nodes = capture.nodes
         if capture.metadata["axStatus"] as? String == "partial" {
-            // Only the independently matched responder can be shown without a candidate list.
-            let screen = rect(capture.metadata["screenFrame"])
-            let focused = nodes.filter { $0.attributes["keyboardFocus"] as? Bool == true }
-            var indices = Set<Int>()
-            if focused.count == 1, let field = focused.first, let screen,
-                let frame = rect(field.attributes["frame"]), !frame.isEmpty, frame.intersects(screen) {
-                indices.insert(field.index)
-            }
-            return Projection(indices: indices, hierarchyKnown: false, geometryKnown: screen != nil,
-                              omittedKeyboardCharacters: 0, semanticCandidatesOnly: false, unqueriedChildControls: 0)
+            return partial(capture)
         }
         let keyboardCharacters = AXKeyboardPresentation.ordinaryCharacterIndices(nodes)
         let collection = capture.metadata["axCollection"] as? [String: Any]
@@ -61,6 +52,30 @@ enum PresentedAX {
             indices: indices, hierarchyKnown: hierarchyKnown, geometryKnown: screen != nil,
             omittedKeyboardCharacters: keyboardCharacters.count, semanticCandidatesOnly: semanticCandidatesOnly,
             unqueriedChildControls: additions.count)
+    }
+
+    private static func partial(_ capture: CapturedObservation) -> Projection {
+        let nodes = capture.nodes
+        let screen = rect(capture.metadata["screenFrame"])
+        let focused = nodes.filter { $0.attributes["keyboardFocus"] as? Bool == true }
+        var indices = Set<Int>()
+        if focused.count == 1, let field = focused.first, let screen,
+            field.attributes["visible"] as? Bool != false,
+            let frame = rect(field.attributes["frame"]), !frame.isEmpty, frame.intersects(screen) {
+            indices.insert(field.index)
+        }
+        // Only direct visibility evidence may expand a partial view beyond its independent responder.
+        let recovered = capture.hasDeduplicatedCandidates
+        let keys = recovered ? AXKeyboardPresentation.ordinaryCharacterIndices(nodes) : []
+        if recovered, let screen {
+            for node in nodes where node.attributes["visible"] as? Bool == true && !keys.contains(node.index) {
+                if let frame = rect(node.attributes["frame"]), !frame.intersects(screen) { continue }
+                indices.insert(node.index)
+            }
+        }
+        return Projection(indices: indices, hierarchyKnown: false, geometryKnown: screen != nil,
+                          omittedKeyboardCharacters: keys.count, semanticCandidatesOnly: recovered,
+                          unqueriedChildControls: 0)
     }
 
     static func rect(_ raw: Any?) -> CGRect? {

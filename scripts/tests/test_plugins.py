@@ -53,7 +53,10 @@ class PluginPackageTests(unittest.TestCase):
         for text in ((skill / "SKILL.md").read_text().partition("**Standard**")[2], focused):
             for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
                 self.assertIn(flag, text)
+            self.assertRegex(text, r"focused_insert=eN.*unobstructed.*nonempty `insert` only.*inspect-only")
+            self.assertIn("keyboard_focus_at_capture", text)
             self.assertIn("observe again", text)
+        self.assertIn("switching fields, `append`, `replace`, clearing and Backspace", focused)
         self.assertIn("[eN?]", focused)
         self.assertIn("No separate `text-prepare`", focused)
 

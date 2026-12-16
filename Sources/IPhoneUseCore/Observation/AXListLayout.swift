@@ -100,7 +100,7 @@ struct AXListLayout {
         return true
     }
 
-    private mutating func includeFrame(_ frame: CGRect?, bounds: AXListViewport, index: Int) -> Bool {
+    mutating func includeFrame(_ frame: CGRect?, bounds: AXListViewport, index: Int) -> Bool {
         guard let frame else { return true }
         let intersection = bounds.intersection(frame)
         if intersection.isEmpty {

@@ -1,12 +1,16 @@
 import Foundation
 
 extension AXPSnapshot {
-    var candidatesMissing: Bool { collection["visibilityCoverage"] as? String == "unavailable" }
+    // Live focus verification also reads this snapshot without going through AXPObservation.
+    var hasPartialCandidates: Bool {
+        guard let coverage = collection["visibilityCoverage"] as? String else { return false }
+        return coverage != "semantic_candidates"
+    }
 
     // An unusable list is distinct from a successful enumeration of zero candidates.
     private static func structureOnly(_ payload: [String: Any], nodes: [AXNode]) throws -> [String: Any] {
         guard let reason = PartialAXReason(payload),
-            payload["candidateCount"] is NSNull,
+            payload["candidateCount"] is NSNull, payload["duplicateCandidateCount"] == nil,
             integer(payload["keyboardBatchedCandidateCount"], maximum: 0) == 0,
             let supplements = payload["supplementalElements"] as? [Any], supplements.isEmpty,
             payload["keyboardWindowProbed"] == nil, payload["keyboardWindowMatchedCount"] == nil,
@@ -21,19 +25,43 @@ extension AXPSnapshot {
     static func appendSupplements(_ payload: [String: Any], pid: Int, nodes: inout [AXNode]) throws -> [String: Any] {
         guard let strategy = payload["collectionStrategy"] else {
             guard payload["supplementalElements"] == nil, payload["visibilityCoverage"] == nil,
-                payload["reason"] == nil else { throw invalid() }
+                payload["reason"] == nil, payload["duplicateCandidateCount"] == nil else { throw invalid() }
             return [:]
         }
         guard strategy as? String == "full_tree_candidate_visibility_keyboard_batch_v1" else { throw invalid() }
         if payload["visibilityCoverage"] as? String == "unavailable" {
             return try structureOnly(payload, nodes: nodes)
         }
-        guard payload["visibilityCoverage"] as? String == "semantic_candidates", payload["reason"] == nil,
+        guard let coverage = payload["visibilityCoverage"] as? String,
             let candidates = integer(payload["candidateCount"], maximum: 256),
             let batched = integer(payload["keyboardBatchedCandidateCount"], maximum: candidates),
             let supplements = payload["supplementalElements"] as? [[String: Any]],
             supplements.count <= candidates, nodes.count + supplements.count <= 4096
         else { throw invalid() }
+        var collection: [String: Any] = ["strategy": strategy, "visibilityCoverage": coverage,
+                                         "candidateCount": candidates, "keyboardBatchedCandidateCount": batched]
+        if coverage == "deduplicated_candidates" {
+            guard PartialAXReason(payload) == .duplicate, candidates > 0,
+                let duplicates = integer(payload["duplicateCandidateCount"], maximum: 256 - candidates),
+                duplicates > 0 else { throw invalid() }
+            collection["duplicateCandidateCount"] = duplicates
+            collection["reason"] = PartialAXReason.duplicate.rawValue
+        } else {
+            guard coverage == "semantic_candidates", payload["reason"] == nil,
+                payload["duplicateCandidateCount"] == nil else { throw invalid() }
+        }
+        try appendNodes(supplements, pid: pid, nodes: &nodes)
+        let window = try keyboardWindowCounts(payload, candidates: candidates, supplements: supplements.count)
+        let unknown = try unknownCandidateCount(nodes, expected: candidates - window.omitted)
+        collection["unknownVisibilityCandidateCount"] = unknown
+        collection["omittedSupplementalCandidateCount"] = window.omitted
+        collection["keyboardWindowMatchedCount"] = window.matched
+        collection["keyboardWindowProbed"] = window.probed
+        collection["supplementalNodeCount"] = supplements.count
+        return collection
+    }
+
+    private static func appendNodes(_ supplements: [[String: Any]], pid: Int, nodes: inout [AXNode]) throws {
         var identities = Set(nodes.compactMap { node -> String? in
             guard let element = node.attributes["nativeElement"] as? [String: Any] else { return nil }
             return identity(element)
@@ -57,13 +85,6 @@ extension AXPSnapshot {
             ]) { _, new in new }
             nodes.append(AXNode(index: nodes.count, parent: nil, role: role(native), attributes: fields))
         }
-        let window = try keyboardWindowCounts(payload, candidates: candidates, supplements: supplements.count)
-        let unknown = try unknownCandidateCount(nodes, expected: candidates - window.omitted)
-        return ["strategy": strategy, "visibilityCoverage": "semantic_candidates",
-                "candidateCount": candidates, "unknownVisibilityCandidateCount": unknown,
-                "omittedSupplementalCandidateCount": window.omitted, "keyboardWindowMatchedCount": window.matched,
-                "keyboardWindowProbed": window.probed, "keyboardBatchedCandidateCount": batched,
-                "supplementalNodeCount": supplements.count]
     }
 
     private struct WindowCounts {

@@ -131,6 +131,8 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertIn("focused editor's identity", help_text)
         for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
             self.assertIn(flag, help_text)
+        self.assertRegex(help_text, r"focused_insert=eN.*unobstructed.*nonempty --mode insert only, use oN.*inspect-only")
+        self.assertIn("keyboard_focus_at_capture", help_text)
         self.assertIn("observe again", help_text)
         self.assertIn("complete visible field", help_text)
         self.assertIn("keyboard input in landscape requires oN with --field-rect", help_text)
