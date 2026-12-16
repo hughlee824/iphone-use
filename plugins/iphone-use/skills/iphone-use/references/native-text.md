@@ -11,9 +11,12 @@ These instructions cover keyboard input. For [touch-paste](touch-paste.md) in ei
 
 ## Focused editor in portrait
 
-Check the observation header before using AX to identify an editor. With `ax=partial`, `ax=unavailable`, `refs=inspect_only` or `truncated=true`, observe again even if a row shows `keyboard_focus=true`. If the fresh observation still lacks complete AX, stop any edit that requires editor identity. A single `[eN?]` marks unknown visibility for that node only.
+Check `result.support.actionTargets.type` in the existing `connect` receipt. With `focused_native_editor`, use the latest `oN` directly in either case below. Omit `--field-rect` and `--caret-rect`. No separate `text-prepare` is needed.
 
-Check `result.support.actionTargets.type` in the existing `connect` receipt. With `focused_native_editor` and complete AX, use the latest `oN` when exactly one native editor reports `keyboard_focus=true` and the screenshot confirms the intended field is at least partly visible. Omit `--field-rect` and `--caret-rect` for ordinary edits. No separate `text-prepare` is needed.
+- **Complete AX.** Exactly one native editor reports `keyboard_focus=true` and the screenshot confirms the intended field is at least partly visible.
+- **Partial AX with `focused_insert=eN` in the current header.** The host resolved repeated paths to one focused editor. Confirm that editor is the intended field, visible and unobstructed in the screenshot. Use `oN` for nonempty `insert` only, without another observation. The node stays inspect-only. This exception excludes switching fields, `append`, `replace`, clearing and Backspace.
+
+For other AX-based edits, observe again on `ax=partial`, `ax=unavailable`, `refs=inspect_only` or `truncated=true`. Neither `keyboard_focus_at_capture` nor a row showing `keyboard_focus=true` alone enables input on a partial tree. Stop if the new observation still lacks the evidence required for the intended edit. A single `[eN?]` marks unknown visibility for that node only.
 
 The host verifies the foreground editor's identity and focus before sending keys. For clipboard input it checks before and after staging. It does not compare the original text or selection. Before replacing, check the current contents and confirm the task permits overwriting the entire field. If you must guarantee the original text has not changed, stop before overwriting it.
 

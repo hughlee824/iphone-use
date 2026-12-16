@@ -46,8 +46,11 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
         properties["reference"]["description"] = "Current oN or oN:eN from this session's observation."
     if name == "type":
         properties["reference"]["description"] = (
-            "Use the current oN or oN:eN. Standard AX-based input requires complete AX. On ax=partial, "
-            "ax=unavailable, refs=inspect_only or truncated=true, observe again even with keyboard_focus=true.")
+            "Use the current oN or oN:eN. With Standard ax=partial and focused_insert=eN, confirm the "
+            "intended focused field is unobstructed in the screenshot. For nonempty insert only, use oN "
+            "directly without rectangles or text_prepare. The node stays inspect-only. For other AX-based "
+            "edits, observe again on ax=partial, ax=unavailable, refs=inspect_only or truncated=true. "
+            "On partial AX, keyboard_focus_at_capture or keyboard_focus=true alone is insufficient.")
         properties["mode"]["description"] = (
             "Standard supports insert, replace and append. Before replace, verify the contents and permission "
             'to overwrite the entire field. To clear it, prefer mode="replace" with text="" in one call. '
@@ -92,6 +95,7 @@ tool("home", "Go to iPhone Home Screen", "reference", positional="reference", af
 tool("type", "Type text on iPhone", "reference text", "mode method " + FIELD, positional="reference", after=True,
      description="Follow the iPhone-use skill. For ordinary Standard portrait input with focused_native_editor "
                  "support and complete AX, use oN without rectangles for the uniquely focused editor. "
+                 "On partial AX, focused_insert=eN allows only nonempty insert via oN. "
                  'To clear the whole field after checking contents and permission, prefer mode="replace" '
                  'with text="". Focus checks cannot detect text changes. Direct Runner input requires a focused oN:eN.')
 tool("press", "Press iPhone key", "reference key", FIELD, positional="reference", after=True)
