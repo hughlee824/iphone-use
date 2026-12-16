@@ -108,14 +108,24 @@ final class NativeObservationWorker {
         }
         throw IPhoneUseError("observation_worker_unavailable", "Observation connection unavailable")
     }
-    // A focus check must stay on its existing AX lease. Do not reopen or retry it.
     func readFocus(point: CGPoint?, frame: @escaping () throws -> Void,
                    cancelled: () -> Bool) throws -> [String: Any] {
+        var command: [String: Any] = ["op": "capture", "focusFrame": true]
+        if let point { command["focusPoint"] = ["x": point.x, "y": point.y] }
+        return try readAXGuard(command, frame: frame, cancelled: cancelled)
+    }
+
+    func readTapPoint(_ point: CGPoint, cancelled: () -> Bool) throws -> [String: Any] {
+        guard point.x.isFinite, point.y.isFinite else { throw NativeInputFrames.stale }
+        return try readAXGuard(["op": "tapPoint", "point": ["x": point.x, "y": point.y]], cancelled: cancelled)
+    }
+
+    // Input checks must stay on the existing AX lease. Do not reopen or retry them.
+    private func readAXGuard(_ command: [String: Any], frame: (() throws -> Void)? = nil,
+                             cancelled: () -> Bool) throws -> [String: Any] {
         transaction.lock(); defer { transaction.unlock() }
         guard kind == "ax", let current = connection, !revoked.isCancelled, !cancelled()
         else { throw NativeInputFrames.stale }
-        var command: [String: Any] = ["op": "capture", "focusFrame": true]
-        if let point { command["focusPoint"] = ["x": point.x, "y": point.y] }
         do {
             return try exchange(command, on: current, deadline: uptime + requestTimeout,
                                 focusFrame: frame, cancelled: cancelled)

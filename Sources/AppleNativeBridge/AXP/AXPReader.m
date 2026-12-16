@@ -110,7 +110,8 @@ static NSDictionary *TextResponder(id connection, ASAXReaderTarget *target, ASDT
 }
 
 NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^display)(void),
-    NSValue * _Nullable (^_Nullable focusPoint)(void), void (^beforeFocus)(void),
+    NSValue * _Nullable (^_Nullable focusPoint)(void), NSValue * _Nullable (^_Nullable tapPoint)(void),
+    void (^beforeFocus)(void),
     BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
     id connection; __block BOOL subscribed = NO;
@@ -163,11 +164,28 @@ NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^d
         mark = ASNativeTimingCollect(timings, @"ax.display_before", mark);
         NSPoint point = NSMakePoint([screen[@"x"] doubleValue] + [screen[@"width"] doubleValue] / 2,
                                    [screen[@"y"] doubleValue] + [screen[@"height"] doubleValue] / 2);
-        NSValue *requestedPoint = focusPoint ? focusPoint() : nil;
+        NSValue *tap = tapPoint ? tapPoint() : nil;
+        NSValue *requestedPoint = tap ?: (focusPoint ? focusPoint() : nil);
         if (requestedPoint) point = requestedPoint.pointValue;
         NSDictionary *hitParameters = @{@"point": [NSValue valueWithPoint:point], @"displayId": @0};
         stage = @"ax.hit_before";
         id hit = Read(connection, target, state, 6, hitParameters, nil);
+        // A tap guard only attests to the element under this point. Never promote it to a tree or focus result.
+        if (tap) {
+            mark = ASNativeTimingCollect(timings, @"ax.hit_before", mark);
+            result = [NSMutableDictionary new];
+            result[@"tapHit"] = ASAXCollectTapHit(hit, point, ^id(NSUInteger attribute, NSDictionary *parameters,
+                                                                  id token, NSString *readStage) {
+                stage = readStage;
+                return ReadAttribute(connection, target, state, 2, parameters, token, attribute, nil);
+            });
+            if (hit) ASNativeTimingCollect(timings, @"ax.tap_snapshot", mark);
+            result[@"stageTimingsMs"] = timings;
+            result[@"display"] = screen;
+            result[@"receiveBudget"] = [target finishObservation];
+            if (consume) consume(result);
+            continue;
+        }
         if (!hit) stage = @"ax.frontmost_before";
         id front = hit ? nil : FrontmostApplication(connection, target, state, timings, @"ax.frontmost_before");
         if (hit && !ASAXToken(hit)) ASAXFail(@"AX hit selection unavailable");
@@ -238,5 +256,5 @@ NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^d
 }
 
 NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void)) {
-    return ASAXReadTreeLoop(fd, NO, display, nil, nil, nil, nil);
+    return ASAXReadTreeLoop(fd, NO, display, nil, nil, nil, nil, nil);
 }

@@ -180,7 +180,7 @@ struct NativeInputPreflight {
             comparisonImage = image
         }
         check = try screenGuard.check(image: comparisonImage, context: context)
-        gestureValidation?.apply(to: &check)
+        gestureValidation?.apply(to: &check, baseline: screenGuard, image: comparisonImage)
         if let fieldGuard {
             let current = try fieldGuard.pixels(png: frame.screenshot, context: context, decodedImage: image)
             let match = fieldGuard.compare(current, caret: caretGuard)

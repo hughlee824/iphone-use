@@ -82,7 +82,9 @@ extension ObservationCache {
                 """)
         }
         try gesture.validate(kind: action.kind)
-        return ObservedTarget(context: capture.metadata, path: [], gesture: gesture)
+        let nativeTap = action.kind == "tap" && capture.metadata["backend"] as? String == "apple-native"
+        return ObservedTarget(context: capture.metadata, path: [], gesture: gesture,
+                              tapSource: nativeTap ? capture : nil)
     }
     private func textTarget(_ action: DeviceAction, entry: Entry) throws -> ObservedTarget {
         if action.kind == "type" {

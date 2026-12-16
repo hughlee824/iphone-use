@@ -10,7 +10,7 @@ public struct ScreenGuard: Codable {
     public static let pixelTolerance = 8
     static let globalColumns = 32
     static let globalRows = 64
-    static let regionSide = 48
+    public static let regionSide = 48
 
     public struct Policy: Codable {
         // Conservative engineering defaults, not calibrated probabilities of target correctness.

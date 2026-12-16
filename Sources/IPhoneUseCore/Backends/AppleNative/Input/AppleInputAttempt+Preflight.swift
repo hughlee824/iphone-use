@@ -32,6 +32,7 @@ extension AppleInputAttempt {
         let deadline = budget.requestDeadline
         let phaseStarted = ProcessInfo.processInfo.systemUptime
         let focusedFrame = try attachmentFrame(stage: stage, budget: budget)
+        var tapRecheck: [String: Any]?
         let (value, count) = try NativeInputPreflight.check(
             guard: requireVisualGuard(),
             displayID: target.context["displayID"] as? UInt64, displayRotation: rotation,
@@ -41,10 +42,13 @@ extension AppleInputAttempt {
             maximumCaptures: 1, fieldGuard: attachment?.fieldGuard ?? (keyboardAction ? target.textFieldGuard : nil),
             caretGuard: keyboardAction ? target.textCaretGuard : nil, budget: budget,
             gestureValidation: try target.gesture.map {
-                try NativeGestureValidation(action: action, gesture: $0)
+                try NativeGestureValidation(action: action, gesture: $0) { point in
+                    self.confirmTapButton(point, budget: budget, diagnostics: &tapRecheck)
+                }
             },
             startedAt: phaseStarted, record: { sample in
                 var sample = sample; sample["stage"] = stage
+                sample["tapRecheck"] = tapRecheck
                 if attachment != nil { sample["sameTextResponderConfirmed"] = true }
                 preInputChecks.append(sample)
             },
@@ -55,6 +59,33 @@ extension AppleInputAttempt {
                 return frame
             })
         captures += count
-        return value.result
+        var result = value.result
+        result["tapRecheck"] = tapRecheck
+        return result
+    }
+
+    private func confirmTapButton(_ point: CGPoint, budget: NativeCaptureBudget,
+                                  diagnostics: inout [String: Any]?) -> Bool {
+        let start = ProcessInfo.processInfo.systemUptime
+        guard let source = target.tapSource, let button = NativeTapButton(source, point: point),
+            let reader = backend.axpReader, let device = backend.cli?.device,
+            let displayID = target.context["displayID"] as? UInt64, start < budget.deadline
+        else {
+            diagnostics = ["matched": false, "reason": "unavailable"]
+            return false
+        }
+        let reply = try? reader.readTapPoint(device: device, point: point) {
+            self.backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= budget.deadline
+        }
+        let sameButton = reply.map {
+            button.matches($0, device: device, displayID: displayID,
+                           uniqueID: target.context["displayUniqueID"] as? String, screen: screenContext.screen.cgRect)
+        } ?? false
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        // A slow attribute reply cannot refresh an old hit, even on the screenshot path.
+        let matched = sameButton && elapsed <= 0.5
+        let reason = sameButton ? (matched ? "same_button" : "expired") : (reply == nil ? "read_failed" : "changed")
+        diagnostics = ["matched": matched, "reason": reason, "elapsedMs": elapsed * 1000]
+        return matched
     }
 }

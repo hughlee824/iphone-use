@@ -6,6 +6,7 @@
 @property(nonatomic, readonly) BOOL deferAXSubscription;
 - (BOOL)canStartScreenshotAt:(NSTimeInterval)uptime;
 @property(nonatomic, readonly) NSValue *focusPoint;
+@property(nonatomic, readonly) NSValue *tapPoint;
 @property(nonatomic, readonly) BOOL inputState;
 - (void)awaitFocusFrame;
 - (void)ready;

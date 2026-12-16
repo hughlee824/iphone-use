@@ -1,10 +1,11 @@
 import XCTest
 @testable import IPhoneUseCore
 
-final class NativeHIDDisconnectTests: XCTestCase {
+final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
     private let channel = TouchChannel()
 
-    private func makeHost(touchPaste: TouchPasteSession? = nil,
+    private func makeHost(touchPaste: TouchPasteSession? = nil, reader: AXPReader? = nil,
+                          screenshots: (source: Data, checked: Data)? = nil,
                           onCapture: @escaping () -> Void = {}) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let paths = SessionPaths(directory: root.appendingPathComponent("session"))
@@ -12,14 +13,14 @@ final class NativeHIDDisconnectTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let config = HostConfiguration(session: "s" + String(repeating: "d", count: 32),
                                        device: "test", xctestrun: "", idleTimeoutSeconds: 180, backend: "apple-native")
-        let backend = AppleDeviceBackend(config: config, paths: paths, axpReader: nil)
+        let backend = AppleDeviceBackend(config: config, paths: paths, axpReader: reader)
         let display: [String: Any] = [
             "backlightState": "activeOn",
             "displays": [["primary": true, "displayId": 1, "bounds": [[0, 0], [390, 844]], "pointScale": 1,
                           "currentOrientation": "rot0", "nativeOrientation": "rot0"]]
         ]
         let cli = AppleDeviceCLI(device: config.device, cancellation: backend.cancellation) { _ in display }
-        let png = try screenPNG().base64EncodedString()
+        var png = try (screenshots?.source ?? screenPNG()).base64EncodedString()
         cli.nativeScreenshot = NativeScreenshotReader(device: config.device, read: { _ in
             onCapture()
             return ["displayBefore": display, "display": display, "png": png]
@@ -30,7 +31,8 @@ final class NativeHIDDisconnectTests: XCTestCase {
         try hid.prepare()
         backend.hid = hid
         let host = SessionHost(config: config, paths: paths, backend: backend, touchPaste: touchPaste)
-        _ = try host.observations.store(backend.capture())
+        _ = try host.observations.store(reader == nil ? backend.capture() : backend.observe())
+        if let screenshots { png = screenshots.checked.base64EncodedString() }
         return host
     }
 
@@ -178,6 +180,53 @@ final class NativeHIDDisconnectTests: XCTestCase {
         XCTAssertEqual((reply["result"] as? [String: Any])?["transportStatus"] as? String, "sent")
         XCTAssertEqual((reply["observation"] as? [String: Any])?["ok"] as? Bool, true)
         XCTAssertEqual(channel.reports.count, 2)
+    }
+
+    func testLostReleaseAfterButtonRecheckKeepsPixelAndAXEvidence() throws {
+        let reader = try worker(behavior: """
+            attrs = {'2001':'Next', '2003':dict(x=0,y=0,width=48,height=48), '2004':1,
+                     '2025':True, '3003':'test.app', '5003':'UIButton', '5004':'UIControl'}
+            button = dict(pid=4, objectID='1', application=False)
+            value = dict(version=1, deviceID=device, display=dict(x=0,y=0,width=390,height=844,displayID=1))
+            if command['op'] == 'tapPoint':
+                assert count == 2
+                value['tapHit'] = dict(button, attributes=attrs, **command['point'])
+            else:
+                child = dict(element=button, attributes=attrs, children=[], childCount=0)
+                tree = dict(element=dict(pid=4, objectID='2', application=True), attributes={'3003':'test.app'},
+                            children=[child], childCount=1)
+                value.update(tree=tree, rootStable=True, selectionStable=True, startedAt=time.time(),
+                             finishedAt=time.time(), supplementalElements=[], visibilityCoverage='semantic_candidates',
+                             collectionStrategy='full_tree_candidate_visibility_keyboard_batch_v1',
+                             candidateCount=1, keyboardBatchedCandidateCount=0)
+            emit({'event':'result','id':command['id'],'value':value})
+            continue
+            """.replacingOccurrences(of: "\n", with: "\n    "))
+        // Clipping at (16, 16) makes the guard crop exactly 48 x 48, with no resampling.
+        let stripe: [(CGRect, [UInt8])] = [(CGRect(x: 8, y: 0, width: 16, height: 48), [0, 0, 0])]
+        let source = try screenPNG(patches: stripe)
+        let checked = try screenPNG(patches: stripe + [
+            (CGRect(x: 8, y: 10, width: 1, height: 12), [20, 20, 20]),
+            (CGRect(x: 24, y: 10, width: 1, height: 12), [235, 235, 235])
+        ])
+        let host = try makeHost(reader: AXPReader(persistent: reader), screenshots: (source, checked))
+        channel.failRelease = true
+        let reply = try run(host, "tap", fields: ["x": 16, "y": 16])
+        try checkRecovery(reply, code: "native_release_uncertain")
+        XCTAssertEqual(reply["outcome"] as? String, "unknown")
+        XCTAssertEqual(reply["requiresObservation"] as? Bool, true)
+        XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? String, "native_input_uncertain")
+        XCTAssertEqual(channel.reports.map { $0[3] }, [0xc2, 2])
+        let result = try XCTUnwrap(reply["result"] as? [String: Any])
+        XCTAssertEqual((result["cleanup"] as? [String: Any])?["releaseUncertain"] as? Bool, true)
+        XCTAssertEqual(result["preInputCaptures"] as? Int, 1)
+        let comparison = try XCTUnwrap(result["screenGuard"] as? [String: Any])
+        XCTAssertEqual(comparison["regionChanges"] as? [Double], [24.0 / 2304])
+        XCTAssertEqual(comparison["diagnosticOnlyRegions"] as? [Int], [0])
+        XCTAssertEqual((comparison["tapRecheck"] as? [String: Any])?["matched"] as? Bool, true)
+        let checks = try XCTUnwrap(result["preInputChecks"] as? [[String: Any]])
+        XCTAssertEqual(checks.compactMap { $0["stage"] as? String }, ["before_input"])
+        XCTAssertEqual((checks.first?["tapRecheck"] as? [String: Any])?["reason"] as? String, "same_button")
     }
 
     func testLostReleaseReplyPreservesUncertaintyAndAttachedObservation() throws {

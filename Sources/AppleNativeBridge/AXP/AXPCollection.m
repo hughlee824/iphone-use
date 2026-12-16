@@ -15,10 +15,13 @@ BOOL ASAXSelectionMatches(id root, id hit, id frontmost) {
     if (hit && (!ASAXToken(hit) || ![[hit valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]])) return NO;
     return !frontmost || (ASAXSame(frontmost, root) && [[frontmost valueForKey:@"isApplicationElement"] boolValue]);
 }
+static NSArray *SnapshotAttributes(void) {
+    return @[@2001, @2002, @2003, @2004, @5019, @2006, @2025, @5003, @5004, @3003];
+}
 static NSDictionary *ExportAttributes(NSDictionary *native) {
     if (![native isKindOfClass:NSDictionary.class]) ASAXFail(@"AX attribute dictionary invalid");
     NSMutableDictionary *attributes = [NSMutableDictionary new];
-    for (NSNumber *key in @[@2001, @2002, @2003, @2004, @5019, @2006, @2025, @5003, @5004, @3003]) {
+    for (NSNumber *key in SnapshotAttributes()) {
         id value = native[key];
         if (!value) continue;
         if ([key isEqual:@2025] && value != NSNull.null && CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID())
@@ -36,6 +39,32 @@ static NSDictionary *ExportAttributes(NSDictionary *native) {
     }
     return attributes;
 }
+static NSNumber *ValidateSingleRecord(id record, id token) {
+    if (![record isKindOfClass:NSDictionary.class] || !ASAXSame(record[@"UIAccessibilitySnapshotKeyElement"], token))
+        ASAXFail(@"AX supplemental correlation failed");
+    id reported = record[@"UIAccessibilitySnapshotKeyChildrenCount"], children = record[@"UIAccessibilitySnapshotKeyChildren"];
+    if (![reported isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)reported) == CFBooleanGetTypeID()
+        || [reported doubleValue] < 0 || [reported doubleValue] != [reported unsignedIntegerValue]
+        || ![children isKindOfClass:NSArray.class] || [children count]) ASAXFail(@"AX supplemental shape invalid");
+    return reported;
+}
+
+NSDictionary *ASAXCollectTapHit(id hit, NSPoint point, ASAXCollectionRead read) {
+    if (!hit) return nil;
+    if (!ASAXToken(hit) || ![[hit valueForKey:@"objectID"] isKindOfClass:NSNumber.class]) ASAXFail(@"AX invalid tap hit");
+    NSNumber *application = [hit valueForKey:@"isApplicationElement"];
+    if (![application isEqual:@NO]) return nil;
+    NSDictionary *options = @{@"attributes": SnapshotAttributes(), @"maxDepth": @0, @"maxChildren": @1,
+        @"maxArrayCount": @8, @"traverseFromParentsToChildren": @YES, @"snapshotKeyHonorModalViews": @NO};
+    id record = read(52, @{@"parameter": options}, hit, @"ax.tap_snapshot");
+    ValidateSingleRecord(record, hit);
+    if (![application isEqual:[record[@"UIAccessibilitySnapshotKeyElement"] valueForKey:@"isApplicationElement"]])
+        ASAXFail(@"AX tap hit identity changed");
+    return @{@"pid": [hit valueForKey:@"pid"], @"objectID": [[hit valueForKey:@"objectID"] stringValue],
+        @"application": application, @"x": @(point.x), @"y": @(point.y),
+        @"attributes": ExportAttributes(record[@"UIAccessibilitySnapshotKeyAttributes"])};
+}
+
 static NSDictionary *Export(id record, id root, NSUInteger depth, NSUInteger *count, NSHashTable *active) {
     if (++*count > 4096 || depth > 64 || ![record isKindOfClass:NSDictionary.class] || [active containsObject:record])
         ASAXFail(@"AX tree cycle or budget exceeded");
@@ -297,12 +326,7 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
             NSMutableDictionary *single = [options mutableCopy];
             single[@"attributes"] = [attributes arrayByAddingObject:@2025]; single[@"maxDepth"] = @0;
             id record = read(52, @{@"parameter": single}, token, @"ax.candidate_visibility");
-            if (![record isKindOfClass:NSDictionary.class] || !ASAXSame(record[@"UIAccessibilitySnapshotKeyElement"], token))
-                ASAXFail(@"AX supplemental correlation failed");
-            id reported = record[@"UIAccessibilitySnapshotKeyChildrenCount"], children = record[@"UIAccessibilitySnapshotKeyChildren"];
-            if (![reported isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)reported) == CFBooleanGetTypeID()
-                || [reported doubleValue] < 0 || [reported doubleValue] != [reported unsignedIntegerValue]
-                || ![children isKindOfClass:NSArray.class] || [children count]) ASAXFail(@"AX supplemental shape invalid");
+            NSNumber *reported = ValidateSingleRecord(record, token);
             NSDictionary *fields = ExportAttributes(record[@"UIAccessibilitySnapshotKeyAttributes"]);
             if (duplicates && ![element[@"application"] isEqual:[record[@"UIAccessibilitySnapshotKeyElement"] valueForKey:@"isApplicationElement"]])
                 return StructureOnly(exported, timings, @"candidate_identity_duplicate");
