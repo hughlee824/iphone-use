@@ -37,6 +37,7 @@ NSDictionary *ASRunScreenshotObservation(NSString *device, ASObservationCommands
         ASWithInputStateReader(device, deviceInfo, cleanup, ^(ASInputStateReader readState) {
             [commands readyWithInputStateAvailable:readState != nil];
             while ([commands next]) { @autoreleasepool {
+                if (commands.tapPoint) Fail(@"AX tap point unavailable on screenshot service");
                 if (commands.inputState) {
                     [commands publish:readState()];
                     continue;

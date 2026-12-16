@@ -46,21 +46,28 @@
                 ASAXFail(@"Observation command generation invalid");
             if ([command[@"op"] isEqual:@"close"]) return NO;
             _inputState = _inputStateAvailable && [command[@"op"] isEqual:@"inputState"];
-            if ((!_inputState && ![command[@"op"] isEqual:@"capture"]) || ![command[@"id"] isKindOfClass:NSString.class]
+            BOOL tap = [command[@"op"] isEqual:@"tapPoint"];
+            if ((!_inputState && !tap && ![command[@"op"] isEqual:@"capture"]) || ![command[@"id"] isKindOfClass:NSString.class]
                 || ![[NSUUID alloc] initWithUUIDString:command[@"id"]]) ASAXFail(@"Observation command invalid");
+            if (tap && (!command[@"point"] || command[@"focusPoint"] || command[@"focusFrame"] || command[@"screenshotStartDeadline"]))
+                ASAXFail(@"Invalid tap point command");
             if (_inputState && (command[@"focusPoint"] || command[@"screenshotStartDeadline"]))
                 ASAXFail(@"Invalid input state command");
             NSNumber *cutoff = command[@"screenshotStartDeadline"];
             if (cutoff && (![cutoff isKindOfClass:NSNumber.class] || !isfinite(cutoff.doubleValue) || cutoff.doubleValue <= 0))
                 ASAXFail(@"Invalid screenshot start deadline");
-            NSDictionary *point = command[@"focusPoint"];
+            NSDictionary *point = command[tap ? @"point" : @"focusPoint"];
             _focusPoint = nil;
+            _tapPoint = nil;
             if (point) {
-                if (![point isKindOfClass:NSDictionary.class]) ASAXFail(@"Invalid focus point");
+                if (![point isKindOfClass:NSDictionary.class]) ASAXFail(@"Invalid AX point");
                 NSNumber *x = point[@"x"], *y = point[@"y"];
                 if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class]
-                    || !isfinite(x.doubleValue) || !isfinite(y.doubleValue)) ASAXFail(@"Invalid focus point");
-                _focusPoint = [NSValue valueWithPoint:NSMakePoint(x.doubleValue, y.doubleValue)];
+                    || CFGetTypeID((__bridge CFTypeRef)x) == CFBooleanGetTypeID()
+                    || CFGetTypeID((__bridge CFTypeRef)y) == CFBooleanGetTypeID()
+                    || !isfinite(x.doubleValue) || !isfinite(y.doubleValue)) ASAXFail(@"Invalid AX point");
+                NSValue *location = [NSValue valueWithPoint:NSMakePoint(x.doubleValue, y.doubleValue)];
+                if (tap) _tapPoint = location; else _focusPoint = location;
             }
             _focusFrame = [command[@"focusFrame"] isEqual:@YES];
             _screenshotStartDeadline = cutoff;

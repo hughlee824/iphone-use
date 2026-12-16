@@ -7,5 +7,6 @@ FOUNDATION_EXPORT BOOL ASAXSelectionMatches(id root, id _Nullable hit, id _Nulla
 // Only attribute 52 (snapshot), or 63 with native 3015/2025, may be read.
 // The same snapshot attribute serves several phases. The collector knows which one is active.
 typedef id _Nullable (^ASAXCollectionRead)(NSUInteger attribute, NSDictionary *parameters, id token, NSString *stage);
+FOUNDATION_EXPORT NSDictionary * _Nullable ASAXCollectTapHit(id _Nullable hit, NSPoint point, ASAXCollectionRead read);
 FOUNDATION_EXPORT NSDictionary *ASAXCollect(id root, ASAXCollectionRead read);
 NS_ASSUME_NONNULL_END

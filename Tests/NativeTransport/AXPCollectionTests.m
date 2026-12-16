@@ -284,7 +284,37 @@ static void CheckKeyboardCandidates(void) {
         if (candidates.firstObject == field) Check([result[@"tree"][@"children"][1][@"attributes"][@"2025"] isEqual:@NO]);
     }
 }
+static void CheckTapHit(void) {
+    id button = Token(8);
+    NSPoint point = NSMakePoint(12.5, 34);
+    __block id snapshot = Node(Token(8), @"UIButton", @[], @YES);
+    __block NSUInteger calls = 0;
+    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
+        calls++;
+        NSDictionary *options = params[@"parameter"];
+        Check(token == button && attr == 52 && [stage isEqual:@"ax.tap_snapshot"]);
+        Check([options[@"maxDepth"] isEqual:@0] && [options[@"attributes"] containsObject:@2025]);
+        return snapshot;
+    };
+    Check(!ASAXCollectTapHit(nil, point, read) && !ASAXCollectTapHit(Token(1), point, read) && !calls);
+    NSDictionary *hit = ASAXCollectTapHit(button, point, read);
+    Check(calls == 1 && [hit[@"objectID"] isEqual:@"8"] && [hit[@"pid"] isEqual:@123]);
+    Check([hit[@"application"] isEqual:@NO] && [hit[@"x"] isEqual:@12.5] && [hit[@"y"] isEqual:@34]);
+    Check([hit[@"attributes"][@"5003"] isEqual:@"UIButton"] && [hit[@"attributes"][@"2025"] isEqual:@YES]);
+    AXPTranslationObject *foreign = Token(8), *app = Token(8);
+    foreign.pid = @124;
+    app.isApplicationElement = @YES;
+    for (id other in @[foreign, app, Token(9)]) {
+        snapshot = Node(other, @"UIButton", @[], @YES);
+        Reject(^{ ASAXCollectTapHit(button, point, read); });
+    }
+    snapshot = Node(button, @"UIButton", @[], @1);
+    Reject(^{ ASAXCollectTapHit(button, point, read); });
+    snapshot = nil;
+    Reject(^{ ASAXCollectTapHit(button, point, read); });
+}
 int main(void) { @autoreleasepool {
+    CheckTapHit();
     CheckCandidateDiagnostics();
     CheckDeduplicatedCandidates();
     CheckDuplicateConflicts();
