@@ -45,6 +45,12 @@ struct CapturedObservation {
         return PartialAXReason(collection)
     }
 
+    var hasDeduplicatedCandidates: Bool {
+        guard partialAXReason == .duplicate, let collection = metadata["axCollection"] as? [String: Any]
+        else { return false }
+        return collection["visibilityCoverage"] as? String == "deduplicated_candidates"
+    }
+
     func fingerprint() throws -> FrameFingerprint { try validatedPixels ?? FrameFingerprint(png: screenshot) }
     // Keep the full comparison in snapshot metadata. Both receipt formats use the same AX-point geometry.
     var stabilityReceipt: [String: Any]? {

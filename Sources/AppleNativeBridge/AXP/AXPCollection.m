@@ -63,20 +63,23 @@ static void CollectIdentities(NSDictionary *tree, NSMutableSet *identities) {
     [identities addObject:ExportIdentity(tree[@"element"])];
     for (NSDictionary *child in tree[@"children"]) CollectIdentities(child,identities);
 }
-static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullable visibility, NSUInteger *matched) {
+static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullable visibility,
+                                     BOOL discardUnqueried, NSUInteger *matched) {
     NSMutableDictionary *copy=[tree mutableCopy];
     id value=visibility[ExportIdentity(tree[@"element"])];
     if (value) {
         NSMutableDictionary *fields=[tree[@"attributes"] mutableCopy];
         fields[@"2025"]=value;copy[@"attributes"]=fields;(*matched)++;
-    } else if (!visibility && tree[@"attributes"][@"2025"]) {
-        // Without a reliable candidate list, even unsolicited visibility must remain unknown.
+    } else if (discardUnqueried && tree[@"attributes"][@"2025"]) {
+        // Keep hidden ancestry as a veto without treating the parent as a queried candidate.
+        if (visibility && [tree[@"attributes"][@"2025"] isEqual:@NO]) copy[@"structurallyHidden"] = @YES;
         NSMutableDictionary *fields = [tree[@"attributes"] mutableCopy];
         [fields removeObjectForKey:@"2025"];
         copy[@"attributes"] = fields;
     }
     NSMutableArray *children=[NSMutableArray new];
-    for (NSDictionary *child in tree[@"children"]) [children addObject:MergeVisibility(child,visibility,matched)];
+    for (NSDictionary *child in tree[@"children"])
+        [children addObject:MergeVisibility(child, visibility, discardUnqueried, matched)];
     copy[@"children"]=children;
     return copy;
 }
@@ -86,11 +89,17 @@ static void FindKeyboardRecords(NSDictionary *record, NSMutableArray *records) {
         [records addObject:record];
     for (NSDictionary *child in record[@"UIAccessibilitySnapshotKeyChildren"]) FindKeyboardRecords(child,records);
 }
-static void CollectVisibleValues(NSDictionary *node, NSMutableDictionary *values) {
+static BOOL CollectVisibleValues(NSDictionary *node, NSMutableDictionary *values, NSDictionary *structure) {
     id value=node[@"attributes"][@"2025"];
-    if (value && CFGetTypeID((__bridge CFTypeRef)value)==CFBooleanGetTypeID())
-        values[ExportIdentity(node[@"element"])]=value;
-    for (NSDictionary *child in node[@"children"]) CollectVisibleValues(child,values);
+    if (value && CFGetTypeID((__bridge CFTypeRef)value)==CFBooleanGetTypeID()) {
+        NSString *identity = ExportIdentity(node[@"element"]);
+        NSDictionary *original = structure[identity][@"element"];
+        if (original && ![original isEqual:node[@"element"]]) return NO;
+        values[identity] = value;
+    }
+    for (NSDictionary *child in node[@"children"])
+        if (!CollectVisibleValues(child, values, structure)) return NO;
+    return YES;
 }
 
 static NSString *TokenIdentity(id token) {
@@ -128,6 +137,32 @@ static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutabl
     }
     return local;
 }
+// Compare exported subtrees, not parents. UIKit can expose the same object through
+// different parents. Keep both paths for clipping and inspection.
+static BOOL IndexConsistentNodes(NSDictionary *node, NSMutableDictionary *index) {
+    NSString *identity = ExportIdentity(node[@"element"]);
+    NSDictionary *first = index[identity];
+    if (first) return [first isEqualToDictionary:node];
+    index[identity] = node;
+    for (NSDictionary *child in node[@"children"])
+        if (!IndexConsistentNodes(child, index)) return NO;
+    return YES;
+}
+
+static NSArray *UniqueCandidates(NSArray *tokens, NSDictionary *index) {
+    NSMutableArray *ordered = [NSMutableArray new];
+    NSMutableSet *seen = [NSMutableSet new];
+    for (id token in tokens) {
+        NSString *identity = TokenIdentity(token);
+        NSNumber *application = index[identity][@"element"][@"application"] ?: @NO;
+        if (![application isEqual:[token valueForKey:@"isApplicationElement"]]) return nil;
+        if ([seen containsObject:identity]) continue;
+        [seen addObject:identity];
+        [ordered addObject:token];
+    }
+    return ordered;
+}
+
 // Window snapshots are scoped to this read. A repeated identity is ambiguous even if
 // only one occurrence has a visibility value.
 static void IndexWindowNodes(NSDictionary *node, NSMutableDictionary *index) {
@@ -136,7 +171,7 @@ static void IndexWindowNodes(NSDictionary *node, NSMutableDictionary *index) {
     for (NSDictionary *child in node[@"children"]) IndexWindowNodes(child, index);
 }
 
-static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXCollectionRead read) {
+static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXCollectionRead read, BOOL deduplicated) {
     NSMutableDictionary *shallow = [options mutableCopy];
     shallow[@"maxDepth"] = @2; // AXP depth 1 returns only the root.
     shallow[@"attributes"] = @[@5003];
@@ -170,6 +205,7 @@ static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXColl
     NSUInteger nodeCount = 0;
     NSDictionary *tree = Export(record, window, 0, &nodeCount,
                                 [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality]);
+    if (deduplicated && !IndexConsistentNodes(tree, [NSMutableDictionary new])) return nil;
     NSMutableDictionary *index = [NSMutableDictionary new];
     IndexWindowNodes(tree, index);
     return index;
@@ -179,6 +215,15 @@ static NSDictionary *Supplement(NSDictionary *element, NSDictionary *fields, NSN
     return @{@"element": element, @"attributes": fields, @"reportedChildCount": childCount,
              @"childrenTraversed": @NO, @"parent": NSNull.null, @"hierarchyKnown": @NO};
 }
+
+static NSDictionary *StructureOnly(NSDictionary *tree, NSDictionary *timings, NSString *reason) {
+    NSUInteger ignored = 0;
+    return @{@"tree": MergeVisibility(tree, nil, YES, &ignored), @"supplementalElements": @[],
+        @"collectionTimingsMs": timings, @"collectionStrategy": @"full_tree_candidate_visibility_keyboard_batch_v1",
+        @"visibilityCoverage": @"unavailable", @"reason": reason,
+        @"candidateCount": NSNull.null, @"keyboardBatchedCandidateCount": @0};
+}
+
 NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     NSArray *attributes = @[@2001, @2002, @2003, @2004, @5019, @2006, @5003, @5004, @3003];
     NSDictionary *options = @{@"attributes": attributes, @"maxDepth": @48, @"maxChildren": @512,
@@ -198,15 +243,15 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     BOOL springBoard = [exported[@"attributes"][@"3003"] isEqual:@"com.apple.springboard"];
     NSArray *tokens = Candidates(root, read, candidateIDs, springBoard);
     mark = ASNativeTimingCollect(timings, @"ax.candidates", mark);
-    NSUInteger matched = 0;
-    // Compare local tokens with their unique identities only after validating every candidate.
-    if (!tokens || tokens.count != candidateIDs.count) {
-        // The reader still verifies the root, selection and display before publishing this structure.
-        return @{@"tree": MergeVisibility(exported, nil, &matched), @"supplementalElements": @[],
-            @"collectionTimingsMs": timings, @"collectionStrategy": @"full_tree_candidate_visibility_keyboard_batch_v1",
-            @"visibilityCoverage": @"unavailable",
-            @"reason": tokens ? @"candidate_identity_duplicate" : @"candidate_result_missing",
-            @"candidateCount": NSNull.null, @"keyboardBatchedCandidateCount": @0};
+    if (!tokens) return StructureOnly(exported, timings, @"candidate_result_missing");
+    // Deduplicate only after every raw candidate has passed validation and the raw limit.
+    NSUInteger duplicates = tokens.count - candidateIDs.count;
+    NSMutableDictionary *index = nil;
+    if (duplicates) {
+        index = [NSMutableDictionary new];
+        if (!IndexConsistentNodes(exported, index)) return StructureOnly(exported, timings, @"candidate_identity_duplicate");
+        tokens = UniqueCandidates(tokens, index);
+        if (!tokens) return StructureOnly(exported, timings, @"candidate_identity_duplicate");
     }
     NSMutableDictionary *keyboardValues = [NSMutableDictionary new];
     NSMutableArray *roots = [NSMutableArray new]; FindKeyboardRecords(tree, roots);
@@ -219,7 +264,9 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
             ASAXFail(@"AX keyboard snapshot correlation failed");
         NSUInteger batchCount = 0;
         NSDictionary *batchTree = Export(batch, token, 0, &batchCount, [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality]);
-        CollectVisibleValues(batchTree, keyboardValues);
+        if ((duplicates && !IndexConsistentNodes(batchTree, [NSMutableDictionary new])) ||
+            !CollectVisibleValues(batchTree, keyboardValues, index))
+            return StructureOnly(exported, timings, @"candidate_identity_duplicate");
     }
     mark = ASNativeTimingCollect(timings, @"ax.keyboard_visibility", mark);
     NSMutableDictionary *visibility = [NSMutableDictionary new];
@@ -241,6 +288,8 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
             }
             if (++count > 4096) ASAXFail(@"AX combined node budget exceeded");
             if (fromWindow) {
+                if (duplicates && ![windowNode[@"element"] isEqual:element])
+                    return StructureOnly(exported, timings, @"candidate_identity_duplicate");
                 [supplements addObject:Supplement(element, windowNode[@"attributes"], windowNode[@"childCount"])];
                 windowMatches++;
                 continue;
@@ -255,6 +304,8 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
                 || [reported doubleValue] < 0 || [reported doubleValue] != [reported unsignedIntegerValue]
                 || ![children isKindOfClass:NSArray.class] || [children count]) ASAXFail(@"AX supplemental shape invalid");
             NSDictionary *fields = ExportAttributes(record[@"UIAccessibilitySnapshotKeyAttributes"]);
+            if (duplicates && ![element[@"application"] isEqual:[record[@"UIAccessibilitySnapshotKeyElement"] valueForKey:@"isApplicationElement"]])
+                return StructureOnly(exported, timings, @"candidate_identity_duplicate");
             id visible = fields[@"2025"];
             if (!visible) {
                 NSMutableDictionary *unknown = [fields mutableCopy];
@@ -263,7 +314,8 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
             }
             [supplements addObject:Supplement(element, fields, reported)];
             if (!windowNodes && roots.count == 0 && tokens.count >= 16 && [fields[@"5003"] isEqual:@"UIAccessibilityElementKBKey"]) {
-                windowNodes = ReadKeyboardWindow(root, options, read);
+                windowNodes = ReadKeyboardWindow(root, options, read, duplicates > 0);
+                if (!windowNodes) return StructureOnly(exported, timings, @"candidate_identity_duplicate");
                 if (windowNodes.count == 0) supplementDeadline = NSProcessInfo.processInfo.systemUptime + 0.150;
             }
             continue;
@@ -273,14 +325,24 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
         else value = read(63, @{@"parameter": @2025}, token, @"ax.candidate_visibility");
         if (value && value != NSNull.null && CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID())
             ASAXFail(@"AX candidate visibility invalid");
+        id original = index[identity][@"attributes"][@"2025"];
+        if (original && original != NSNull.null && ![original isEqual:value])
+            return StructureOnly(exported, timings, @"candidate_identity_duplicate");
         visibility[identity] = value ?: NSNull.null;
     }
     ASNativeTimingCollect(timings, @"ax.candidate_visibility", mark);
-    NSDictionary *merged = MergeVisibility(exported, visibility, &matched);
+    NSUInteger matched = 0;
+    NSDictionary *merged = MergeVisibility(exported, visibility, duplicates > 0, &matched);
     if (matched + supplements.count + omitted < tokens.count) ASAXFail(@"AX candidate coverage incomplete");
-    return @{@"tree": merged, @"supplementalElements": supplements,
+    NSMutableDictionary *result = [@{@"tree": merged, @"supplementalElements": supplements,
         @"collectionTimingsMs": timings, @"collectionStrategy": @"full_tree_candidate_visibility_keyboard_batch_v1",
         @"visibilityCoverage": @"semantic_candidates", @"candidateCount": @(tokens.count),
         @"keyboardWindowProbed": windowNodes ? @YES : @NO, @"keyboardWindowMatchedCount": @(windowMatches),
-        @"omittedSupplementalCandidateCount": @(omitted), @"keyboardBatchedCandidateCount": @(batched)};
+        @"omittedSupplementalCandidateCount": @(omitted), @"keyboardBatchedCandidateCount": @(batched)} mutableCopy];
+    if (duplicates) {
+        result[@"visibilityCoverage"] = @"deduplicated_candidates";
+        result[@"reason"] = @"candidate_identity_duplicate";
+        result[@"duplicateCandidateCount"] = @(duplicates);
+    }
+    return result;
 }

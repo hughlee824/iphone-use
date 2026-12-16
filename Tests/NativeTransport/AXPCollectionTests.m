@@ -58,6 +58,7 @@ static void CheckStructureOnly(NSArray *reply, NSString *reason) {
     Check(partial[@"collectionTimingsMs"][@"ax.candidates"] && !partial[@"collectionTimingsMs"][@"ax.candidate_visibility"]);
     NSDictionary *app = partial[@"tree"], *group = app[@"children"][0], *editor = group[@"children"][0];
     Check(!app[@"attributes"][@"2025"] && !group[@"attributes"][@"2025"] && !editor[@"attributes"][@"2025"]);
+    Check(!group[@"structurallyHidden"]);
     Check(!app[@"children"][1][@"children"][0][@"attributes"][@"2025"]);
     Check([editor[@"attributes"][@"5003"] isEqual:@"UITextField"] && [editor[@"element"][@"objectID"] isEqual:@"3"]);
     Check([field[@"UIAccessibilitySnapshotKeyAttributes"][@2025] isEqual:@YES]);
@@ -93,8 +94,9 @@ static void CheckCandidateDiagnostics(void) {
     CheckStructureOnly(nil, @"candidate_result_missing");
     id field = Token(3), foreign = Token(4);
     [foreign setPid:@456];
-    CheckStructureOnly(@[field, field], @"candidate_identity_duplicate");
-    CheckStructureOnly(@[Token(5), field, Token(6), Token(5)], @"candidate_identity_duplicate");
+    id conflicting = Token(3);
+    [conflicting setIsApplicationElement:@YES];
+    CheckStructureOnly(@[field, conflicting], @"candidate_identity_duplicate");
     CheckCandidateReply(@[field, field, NSNull.null], @"AX candidate identity invalid");
     CheckCandidateReply(@[field, field, foreign], @"AX candidate identity invalid");
     id root = Token(1);
@@ -115,6 +117,87 @@ static void CheckCandidateDiagnostics(void) {
     CheckCandidateReply(tokens, [NSString stringWithFormat:@"AX candidate limit exceeded (type=%@, count=257, limit=256)",
                                  NSStringFromClass([tokens class])]);
 }
+static void CheckDeduplicatedCandidates(void) {
+    id root = Token(1), field = Token(3), row = Token(4), other = Token(5);
+    NSDictionary *editor = Node(field, @"UITextField", @[], nil);
+    NSDictionary *tree = Node(root, @"Application", @[
+        Node(Token(2), @"UIView", @[editor], @YES),
+        Node(Token(6), @"UIView", @[Node(Token(3), @"UITextField", @[], nil)], @NO),
+        Node(other, @"UITextField", @[], nil)], nil);
+    // Separate token instances can identify one object, and distinct objects can have identical attributes.
+    NSArray *candidates = @[field, row, Token(3), other, row, field];
+    for (NSNumber *visible in @[@YES, @NO]) {
+        NSMutableArray *order = [NSMutableArray new];
+        NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
+            if (attr == 52 && token == root) return tree;
+            if (attr == 63 && [params[@"parameter"] isEqual:@3015]) return candidates;
+            [order addObject:token];
+            if (token == row) {
+                Check(attr == 52 && [params[@"parameter"][@"maxDepth"] isEqual:@0]);
+                return Node(Token(4), @"UITableTextAccessibilityElement", @[], visible);
+            }
+            Check(attr == 63 && [params[@"parameter"] isEqual:@2025]);
+            return token == field ? visible : nil;
+        });
+        Check([order isEqual:@[field, row, other]]);
+        Check([result[@"visibilityCoverage"] isEqual:@"deduplicated_candidates"]);
+        Check([result[@"reason"] isEqual:@"candidate_identity_duplicate"]);
+        Check([result[@"candidateCount"] isEqual:@3] && [result[@"duplicateCandidateCount"] isEqual:@3]);
+        NSArray *branches = result[@"tree"][@"children"];
+        Check(branches.count == 3);
+        // Unqueried parents are not candidates. Only a negative answer can veto a path.
+        Check(!branches[0][@"attributes"][@"2025"] && !branches[0][@"structurallyHidden"]);
+        Check(!branches[1][@"attributes"][@"2025"] && [branches[1][@"structurallyHidden"] isEqual:@YES]);
+        for (NSUInteger i = 0; i < 2; i++)
+            Check([branches[i][@"children"][0][@"attributes"][@"2025"] isEqual:visible]);
+        Check(branches[2][@"attributes"][@"2025"] == NSNull.null);
+        Check([result[@"supplementalElements"] count] == 1);
+        Check([result[@"supplementalElements"][0][@"attributes"][@"2025"] isEqual:visible]);
+        Check(!editor[@"UIAccessibilitySnapshotKeyAttributes"][@2025]);
+    }
+}
+
+static void CheckDuplicateConflicts(void) {
+    id root = Token(1), key = Token(3), layout = Token(2);
+    NSDictionary *original = Node(key, @"UIAccessibilityElementKBKey", @[], nil);
+    for (NSString *mode in @[@"attributes", @"children", @"keyboard", @"keyboardIdentity", @"scalar", @"supplement"]) {
+        __block NSUInteger reads = 0;
+        NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
+            reads++;
+            if (attr == 63 && [params[@"parameter"] isEqual:@3015]) return @[key, Token(3)];
+            if (token == layout) {
+                Check([mode hasPrefix:@"keyboard"] && attr == 52);
+                if ([mode isEqual:@"keyboardIdentity"]) {
+                    id wrong = Token(3); [wrong setIsApplicationElement:@YES];
+                    return Node(layout, @"", @[Node(wrong, @"", @[], @YES)], nil);
+                }
+                return Node(layout, @"", @[Node(key, @"", @[], @NO), Node(Token(3), @"", @[], @YES)], nil);
+            }
+            if (token == key) {
+                if ([mode isEqual:@"scalar"]) return @NO;
+                Check([mode isEqual:@"supplement"]);
+                id wrong = Token(3); [wrong setIsApplicationElement:@YES];
+                return Node(wrong, @"UITextField", @[], @YES);
+            }
+            Check(token == root && attr == 52);
+            NSArray *nodes;
+            if ([mode hasPrefix:@"keyboard"]) nodes = @[Node(layout, @"UIKeyboardLayoutStar", @[original], nil)];
+            else if ([mode isEqual:@"scalar"]) nodes = @[Node(key, @"UITextField", @[], @YES)];
+            else if ([mode isEqual:@"supplement"]) nodes = @[];
+            else if ([mode isEqual:@"children"]) nodes = @[
+                Node(key, @"UIView", @[Node(Token(4), @"UIView", @[], nil)], nil),
+                Node(key, @"UIView", @[Node(Token(5), @"UIView", @[], nil)], nil)];
+            else nodes = @[original, Node(Token(3), @"UITextField", @[], nil)];
+            return Node(root, @"UIApplication", nodes, nil);
+        });
+        Check(reads == (([mode isEqual:@"attributes"] || [mode isEqual:@"children"]) ? 2 : 3));
+        Check([result[@"visibilityCoverage"] isEqual:@"unavailable"] && result[@"candidateCount"] == NSNull.null);
+        Check([result[@"reason"] isEqual:@"candidate_identity_duplicate"] && !result[@"duplicateCandidateCount"]);
+        Check([result[@"supplementalElements"] count] == 0);
+        for (NSDictionary *node in result[@"tree"][@"children"]) Check(!node[@"attributes"][@"2025"]);
+    }
+}
+
 static void CheckKeyboardWindow(NSString *mode) {
     id root = Token(1), window = Token(2);
     NSMutableArray *tokens = [NSMutableArray new], *keys = [NSMutableArray new];
@@ -124,6 +207,7 @@ static void CheckKeyboardWindow(NSString *mode) {
         [keys addObject:Node(key, @"UIAccessibilityElementKBKey", @[], i == 4 ? @NO : @YES)];
     }
     BOOL miss = [mode isEqual:@"miss"], partial = [mode isEqual:@"partial"];
+    if ([mode isEqual:@"deduplicate"]) [tokens addObject:Token(104)];
     if (partial) {
         [keys addObject:keys[1]]; // Duplicate identity.
         keys[2] = Node(tokens[2], @"UIAccessibilityElementKBKey", @[], nil);
@@ -155,6 +239,7 @@ static void CheckKeyboardWindow(NSString *mode) {
     Check(CFGetTypeID((__bridge CFTypeRef)result[@"keyboardWindowProbed"]) == CFBooleanGetTypeID());
     Check(probes == 1 && [result[@"keyboardWindowProbed"] isEqual:@YES]);
     Check([result[@"candidateCount"] isEqual:@20] && batches == (miss ? 0 : 1));
+    if ([mode isEqual:@"deduplicate"]) Check([result[@"duplicateCandidateCount"] isEqual:@1]);
     Check(singles == (miss ? 2 : partial ? 3 : 1));
     Check([result[@"omittedSupplementalCandidateCount"] integerValue] == (miss ? 18 : 0));
     Check([result[@"keyboardWindowMatchedCount"] integerValue] == (miss ? 0 : 20 - singles));
@@ -168,7 +253,7 @@ static void CheckKeyboardCandidates(void) {
     NSDictionary *row = Node(Token(5), @"UIView", @[Node(letter, @"UIAccessibilityElementKBKey", @[], nil)], nil);
     NSDictionary *keys = Node(keyboard, @"UIKeyboardLayoutStar", @[row, Node(remote, @"AXRemoteElement", @[], nil)], nil);
     NSDictionary *tree = Node(root, @"UIApplication", @[keys, Node(field, @"UITextField", @[], nil)], nil);
-    for (NSArray *candidates in @[@[], @[field], @[Token(3)], @[Token(2)]]) {
+    for (NSArray *candidates in @[@[], @[field], @[Token(3)], @[Token(2)], @[Token(2), keyboard]]) {
         __block NSUInteger batches = 0, scalars = 0;
         NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
             if (attr == 52 && token == root) return tree;
@@ -192,6 +277,7 @@ static void CheckKeyboardCandidates(void) {
             Check([result[@"candidateCount"] isEqual:@0]);
         }
         Check([result[@"keyboardBatchedCandidateCount"] unsignedIntegerValue] == rootCandidate);
+        if (candidates.count == 2) Check([result[@"duplicateCandidateCount"] isEqual:@1] && [result[@"candidateCount"] isEqual:@1]);
         NSDictionary *layout = result[@"tree"][@"children"][0];
         if (keyCandidate) Check([layout[@"children"][0][@"children"][0][@"attributes"][@"2025"] isEqual:@NO]);
         if (rootCandidate) Check([layout[@"attributes"][@"2025"] isEqual:@YES]);
@@ -200,8 +286,10 @@ static void CheckKeyboardCandidates(void) {
 }
 int main(void) { @autoreleasepool {
     CheckCandidateDiagnostics();
+    CheckDeduplicatedCandidates();
+    CheckDuplicateConflicts();
     CheckKeyboardCandidates();
-    for (NSString *mode in @[@"hit", @"miss", @"partial", @"wrongRoot", @"wrongWindow"]) CheckKeyboardWindow(mode);
+    for (NSString *mode in @[@"hit", @"miss", @"partial", @"deduplicate", @"wrongRoot", @"wrongWindow"]) CheckKeyboardWindow(mode);
     id root=Token(1),keyboard=Token(2),letter=Token(3),next=Token(4),field=Token(5),extra=Token(6);
     id changed=Token(11); [changed setIsApplicationElement:@YES];
     id otherHit=Token(12); [otherHit setPid:@456];

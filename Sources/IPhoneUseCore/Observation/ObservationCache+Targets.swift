@@ -148,6 +148,12 @@ extension ObservationCache {
             }
             return editor
         }
+        // Only an observation-level, nonempty insert may use a repeated responder.
+        // DeviceAction has already validated the text and excluded touch-paste.
+        if action.kind == "type", action.fields["mode"] as? String == "insert",
+            let editor = NativeTextResponder.focusedInsert(capture) {
+            return editor
+        }
         let editor = NativeTextResponder(capture)
         // An identified but unusable focus must not downgrade Backspace to a screenshot comparison.
         if editor == nil, capture.nodes.filter({ $0.attributes["keyboardFocus"] as? Bool == true }).count == 1 {
