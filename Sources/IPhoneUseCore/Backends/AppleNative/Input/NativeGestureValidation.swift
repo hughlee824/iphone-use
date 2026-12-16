@@ -1,3 +1,4 @@
+import Foundation
 import IPhoneUseRunnerSupport
 
 extension DeviceAction {
@@ -18,8 +19,10 @@ extension DeviceAction {
 struct NativeGestureValidation {
     private let diagnosticGlobal: Bool
     private let diagnosticRegions: [Int]
+    private let tapPoint: CGPoint?
+    private let confirmButton: ((CGPoint) -> Bool)?
 
-    init(action: DeviceAction, gesture: CoordinateGesture) throws {
+    init(action: DeviceAction, gesture: CoordinateGesture, confirmButton: ((CGPoint) -> Bool)? = nil) throws {
         guard action.isNativeCoordinateGesture else {
             throw ScreenGuard.Failure.invalidGuard
         }
@@ -28,11 +31,22 @@ struct NativeGestureValidation {
         // Region 0 is the touch-down neighborhood. Region 1 is the swipe corridor.
         // Keep touch-down, explicit context regions and all pinch regions protected.
         diagnosticRegions = action.kind == "swipe" ? [1] : []
+        tapPoint = action.kind == "tap" && diagnosticGlobal && action.ignoredScreenRect == nil
+            && action.dynamicRects == nil && action.protectedReferences.isEmpty
+            && !action.explicitRegionGuard ? gesture.start : nil
+        self.confirmButton = confirmButton
     }
 
-    func apply(to check: inout ScreenGuard.Check) {
+    func apply(to check: inout ScreenGuard.Check, baseline: ScreenGuard, image: ScreenImage) {
         guard check.dynamicMatches == nil else { return }
         check.diagnosticOnlyGlobal = diagnosticGlobal
         check.diagnosticOnlyRegions = diagnosticRegions
+        // A failed default tap can be corroborated only on a slight change to an existing edge.
+        guard !check.accepted, let point = tapPoint, let confirmButton,
+            check.regionChanges.count == 1, check.regionChanges[0] <= 0.05,
+            baseline.regions.count == 1, baseline.ignoredRect == nil,
+            NativeTapEdge.matches(baseline.regions[0], image: image, screen: baseline.context.screen, point: point),
+            confirmButton(point) else { return }
+        check.diagnosticOnlyRegions = [0]
     }
 }

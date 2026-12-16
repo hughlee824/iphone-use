@@ -10,9 +10,8 @@ struct ScreenGuardOptions: ParsableArguments {
              checks. Runner default: 1. Not the expected scroll or animation size.
             """
     ) var maxScreenChange: Double?
-    @Option(help: "Maximum changed protected-region fraction (0...max-screen-change); default 0.")
-    var maxRegionChange =
-        0.0
+    @Option(help: "Maximum changed protected-region fraction (0...max-screen-change). Set 0 for strict pixels.")
+    var maxRegionChange: Double?
     @Option(
         help:
             "Additional element reference to protect, repeat up to three times; same observation as the action."
@@ -43,10 +42,10 @@ struct ScreenGuardOptions: ParsableArguments {
             """
     ) var dynamicAnchor: String?
 
-    var fields: [String: Any] {
-        var value: [String: Any] = [
-            "maxRegionChange": maxRegionChange, "protect": protect
-        ]
+    func fields(coordinateTap: Bool = false) -> [String: Any] {
+        var value: [String: Any] = ["protect": protect]
+        // Only coordinate taps distinguish a default check from an explicit zero.
+        value["maxRegionChange"] = coordinateTap ? maxRegionChange : (maxRegionChange ?? 0)
         value["maxScreenChange"] = maxScreenChange
         value["ignoreRect"] = ignoreRect
         value["dynamicTarget"] = dynamicTarget; value["dynamicAnchor"] = dynamicAnchor
@@ -65,7 +64,7 @@ struct Tap: ParsableCommand {
     @Option(name: .customLong("y"), help: "Vertical screen point coordinate.") var row: Double?
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields
+        var fields = screenGuard.fields(coordinateTap: column != nil && row != nil)
         fields["reference"] = reference
         fields["x"] = column; fields["y"] = row
         try outputAction(
@@ -89,7 +88,7 @@ struct DoubleTap: ParsableCommand {
     @Option(name: .customLong("y"), help: "Vertical screen point coordinate.") var row: Double?
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields
+        var fields = screenGuard.fields()
         fields["reference"] = reference; fields["x"] = column; fields["y"] = row
         try outputAction(
             session: session, observe: observation.observe, agentOutput: observation.output.agentOutput,
@@ -114,7 +113,7 @@ struct Pinch: ParsableCommand {
     @Option(help: "Movement seconds, 0.1...5; default 0.5.") var duration: Double = 0.5
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields
+        var fields = screenGuard.fields()
         fields["reference"] = reference; fields["x"] = column; fields["y"] = row
         fields["fromDistance"] = fromDistance; fields["toDistance"] = toDistance
         fields["duration"] = duration
@@ -139,7 +138,7 @@ struct LongPress: ParsableCommand {
     @Option(help: "Hold duration in seconds, 0.5...5; default 0.8.") var duration: Double = 0.8
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields
+        var fields = screenGuard.fields()
         fields["reference"] = reference; fields["x"] = column; fields["y"] = row
         fields["duration"] = duration
         try outputAction(
@@ -215,7 +214,7 @@ struct Swipe: ParsableCommand {
     @Option(help: "Seconds to hold at the end BEFORE lifting; 0...5, default 0.") var holdDuration: Double?
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields
+        var fields = screenGuard.fields()
         fields["reference"] = reference; fields["direction"] = direction
         fields["fromX"] = fromX; fields["fromY"] = fromY; fields["toX"] = toX; fields["toY"] = toY
         fields["velocity"] = velocity; fields["pressDuration"] = pressDuration

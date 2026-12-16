@@ -15,6 +15,7 @@ struct DeviceAction {
     let coordinate: Bool
     let guardPolicy: ScreenGuard.Policy
     let explicitGlobalGuard: Bool
+    let explicitRegionGuard: Bool
     let protectedReferences: [ObservationReference]
     let swipeMotion: SwipeMotion?
     let textRegion: ScreenRect?
@@ -57,6 +58,7 @@ struct DeviceAction {
         }
         guardPolicy = policy
         explicitGlobalGuard = request["maxScreenChange"] != nil
+        explicitRegionGuard = request["maxRegionChange"] != nil
         protectedReferences = protected
         self.fields = fields
     }
@@ -68,6 +70,7 @@ struct ObservedTarget {
     // Root through target, with each child's position within its captured parent.
     let path: [[String: Any]]
     var gesture: CoordinateGesture?
+    var tapSource: CapturedObservation?
     var textGuard: ScreenGuard?
     var textFieldGuard: NativeTextFieldGuard?
     var textCaretGuard: NativeBoundCaretGuard?

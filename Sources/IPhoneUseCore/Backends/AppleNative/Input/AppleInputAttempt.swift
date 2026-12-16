@@ -86,7 +86,18 @@ final class AppleInputAttempt {
         if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
         try prepareControls()
         let check = try checkBeforeInput()
-        var result = try dispatch(onInputStarted: onInputStarted)
+        do {
+            return inputReceipt(try dispatch(onInputStarted: onInputStarted), check: check)
+        } catch let failure as ActionFailure where check["tapRecheck"] != nil {
+            throw ActionFailure(
+                code: failure.code, description: failure.description, possiblyExecuted: failure.possiblyExecuted,
+                requiresObservation: failure.requiresObservation,
+                result: inputReceipt(failure.result ?? [:], check: check), rejectedCapture: failure.rejectedCapture)
+        }
+    }
+
+    private func inputReceipt(_ facts: [String: Any], check: [String: Any]) -> [String: Any] {
+        var result = facts
         result["sourceObservationID"] = action.reference.observation
         result["inputTiming"] = timing.result
         result["displayRotation"] = rotation

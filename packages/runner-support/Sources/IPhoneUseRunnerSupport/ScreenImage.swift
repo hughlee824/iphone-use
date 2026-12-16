@@ -35,14 +35,27 @@ public struct ScreenImage {
         }
     }
 
-    // Deterministic box averages for the coarse, unmasked global bands only.
-    // Keep native field pixels and protected-region comparison unchanged.
-    public func areaRGB(rect: ScreenRect, screen: ScreenRect, columns: Int, rows: Int) throws -> Data {
+    private func pixelRect(_ rect: ScreenRect, screen: ScreenRect) -> CGRect {
         let scaleX = Double(image.width) / screen.width, scaleY = Double(image.height) / screen.height
-        let pixels = CGRect(
+        return CGRect(
             x: (rect.originX - screen.originX) * scaleX, y: (rect.originY - screen.originY) * scaleY,
             width: rect.width * scaleX, height: rect.height * scaleY
         ).integral
+    }
+
+    // Map the actual integral crop back to screen points, including fractional tap coordinates.
+    public func sampledRect(_ rect: ScreenRect, screen: ScreenRect) -> ScreenRect {
+        let pixels = pixelRect(rect, screen: screen).intersection(
+            CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let scaleX = screen.width / Double(image.width), scaleY = screen.height / Double(image.height)
+        return ScreenRect(CGRect(x: screen.originX + pixels.minX * scaleX, y: screen.originY + pixels.minY * scaleY,
+                                 width: pixels.width * scaleX, height: pixels.height * scaleY))
+    }
+
+    // Deterministic box averages for the coarse, unmasked global bands only.
+    // Keep native field pixels and protected-region comparison unchanged.
+    public func areaRGB(rect: ScreenRect, screen: ScreenRect, columns: Int, rows: Int) throws -> Data {
+        let pixels = pixelRect(rect, screen: screen)
         guard let crop = image.cropping(to: pixels), columns > 0, rows > 0,
             columns <= crop.width, rows <= crop.height,
             crop.width <= 16_000_000 / crop.height
@@ -77,11 +90,7 @@ public struct ScreenImage {
     }
 
     public func rgb(rect: ScreenRect, screen: ScreenRect, columns: Int, rows: Int) throws -> Data {
-        let scaleX = Double(image.width) / screen.width, scaleY = Double(image.height) / screen.height
-        let pixels = CGRect(
-            x: (rect.originX - screen.originX) * scaleX, y: (rect.originY - screen.originY) * scaleY,
-            width: rect.width * scaleX, height: rect.height * scaleY
-        ).integral
+        let pixels = pixelRect(rect, screen: screen)
         guard let crop = image.cropping(to: pixels), let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)
         else {
             throw ScreenGuard.Failure.invalidImage
