@@ -114,6 +114,9 @@ enum CompactAX {
         if let focus = node.attributes["keyboardFocus"] as? Bool {
             line += " keyboard_focus=\(focus)"
         }
+        if input, let state = node.attributes["textState"] as? String {
+            line += " text_state=\(incomplete ? "unknown" : state)"
+        }
         if let layout, let rect = PresentedAX.rect(node.attributes["frame"]) {
             line += " @" + StandardCompactAX.coordinates(rect)
             if let clip = layout.clips[node.index] {

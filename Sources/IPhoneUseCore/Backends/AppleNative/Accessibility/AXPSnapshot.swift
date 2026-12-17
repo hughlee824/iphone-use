@@ -36,6 +36,21 @@ struct AXPSnapshot {
             let rootAttributes = root["attributes"] as? [String: Any],
             let bundle = rootAttributes["3003"] as? String, !bundle.isEmpty
         else { throw invalid() }
+        var nodes = try decodeTree(root, pid: pid)
+        let aliases = markTextResponder(payload, pid: pid, nodes: &nodes)
+        var collection = try appendSupplements(payload, pid: pid, nodes: &nodes)
+        annotateEditors(&nodes, screen: screen, collection: collection)
+        collection["responderAliases"] = aliases
+        collection["focusHit"] = payload["focusHit"]
+        collection["receiveBudget"] = payload["receiveBudget"]
+        appendTimingFacts(payload, to: &collection)
+        return AXPSnapshot(
+            nodes: nodes, bundle: bundle, screen: screen, displayID: numericDisplayID,
+            displayUniqueID: display["displayUniqueID"] as? String, started: started, finished: finished,
+            cleanup: cleanup, collection: collection)
+    }
+
+    private static func decodeTree(_ root: [String: Any], pid: Int) throws -> [AXNode] {
         var nodes: [AXNode] = []
         var pending = [Entry(record: root, parent: nil, depth: 0)]
         while let entry = pending.popLast() {
@@ -61,16 +76,7 @@ struct AXPSnapshot {
             nodes.append(AXNode(index: index, parent: entry.parent, role: role(native), attributes: fields))
             pending += children.reversed().map { Entry(record: $0, parent: index, depth: entry.depth + 1) }
         }
-        let aliases = markTextResponder(payload, pid: pid, nodes: &nodes)
-        var collection = try appendSupplements(payload, pid: pid, nodes: &nodes)
-        collection["responderAliases"] = aliases
-        collection["focusHit"] = payload["focusHit"]
-        collection["receiveBudget"] = payload["receiveBudget"]
-        appendTimingFacts(payload, to: &collection)
-        return AXPSnapshot(
-            nodes: nodes, bundle: bundle, screen: screen, displayID: numericDisplayID,
-            displayUniqueID: display["displayUniqueID"] as? String, started: started, finished: finished,
-            cleanup: cleanup, collection: collection)
+        return nodes
     }
 
     // Preserve every path. Only a focused insert can resolve equivalent paths later.
