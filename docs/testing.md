@@ -26,7 +26,8 @@ This is also the entry point for CI and release checks. It checks documentation 
 CI always runs `quick` on Linux. Pull requests and pushes to `main` share [one path selector](../scripts/checks/ci-scope.py). It counts both sides of renames and combines the checks for all changed files.
 
 - For PRs, CI verifies the merge commit and both parents, then compares the merge tree with the base parent.
-- For pushes to `main`, CI verifies the checked-out tip and compares the trees at the event’s `before` and `after` commits, including multi-commit pushes. Only `quick` fetches full history. CI runs every group for a new branch, a forced push or a base that is missing or unrelated.
+- For pushes to `main`, `quick` verifies the checked-out tip and compares its tree with the nearest ancestor whose latest `main` push run of this repository’s `ci.yml` succeeded. This includes changes still present from earlier failed, cancelled or unfinished pushes. For example, if a Swift change fails CI and the next push edits only the README, the next run still checks `native`.
+- Only `quick` fetches full history. New branches, forced pushes, unavailable run history and missing or untrusted baselines trigger all groups.
 - A newer PR run supersedes the previous one. Each push and manual run has its own concurrency group so a docs change cannot cancel an earlier native check.
 
 The required `test` gate runs even after upstream failures. It requires a successful `quick` job and success for each selected job. Only explicitly excluded groups can report `skipped` on PRs and `main` pushes.
@@ -60,9 +61,11 @@ The macOS `brand` job installs the pinned [brand dependencies](../scripts/brand/
 
 ### CI before publication
 
-Draft releases still run the full `python3 scripts/check.py` command before packaging. The [publication check](../scripts/release/require-ci.py) requires the latest push CI on the exact `main` commit to succeed. If that run skipped any group, run **CI → Run workflow** on `main` and wait for all six jobs to pass on that same commit. Rerunning the push uses the same path selection.
+For the CLI release and both npm packages, the [publication check](../scripts/release/require-ci.py) requires the latest `main` push run of `ci.yml` for the exact release SHA to pass. All six jobs must be present in the same attempt. The `quick` and `test` jobs must succeed. The gate accepts a skipped group only when `test` confirms that path selection excluded it.
 
-One full run covers the CLI, skill and plugin publications for that commit. A failed push must pass on retry even if manual CI succeeds. If GitHub returns an incomplete job list, use **Re-run all jobs** on the affected run. The npm `verify_only` option retains the push requirement and skips publication.
+Use **CI → Run workflow** for an optional full check. A successful manual run cannot replace a failed push run. If GitHub returns an incomplete job list, use **Re-run all jobs** on the affected push run.
+
+Draft releases still run `python3 scripts/check.py` before packaging. Each release workflow keeps its own package checks. The npm `verify_only` option still requires a successful push and skips publication.
 
 ## Prepare a physical test
 

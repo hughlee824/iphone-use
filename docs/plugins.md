@@ -107,7 +107,7 @@ dsh --profile desktop --dump-config
 
 ### DeepSeek Harness npm 发布
 
-维护者在功能分支修改，经 PR 与必需 CI 合入 main，再等待同一 main 提交的推送 CI 成功。若有检查被跳过，确认同一提交已通过[手动全量 CI](testing.md#ci-before-publication)。在 GitHub Actions 手动运行 **Publish DeepSeek Harness plugin**（`publish-dsh.yml`），输入根 `package.json` 的新版本。该流程独立于通用 skill 的 npm 发布，不重新发布 `iphone-use-skill`。
+维护者在功能分支修改，经 PR 与必需 CI 合入 `main`，再等待该提交的[最新推送 CI](testing.md#ci-before-publication) 通过。按路径排除的检查无需手动补跑。在 GitHub Actions 手动运行 **Publish DeepSeek Harness plugin**（`publish-dsh.yml`），输入根 `package.json` 的新版本。该流程独立于通用 skill 的 npm 发布，不重新发布 `iphone-use-skill`。
 
 Trusted Publisher 配置为 npm 包 `dsh-iphone-use`、仓库 `hughlee824/iphone-use`、工作流 `publish-dsh.yml`、环境 `npm`，允许 publish。GitHub 的 `npm` 环境仅允许 main，job 使用 `id-token: write`，无需 npm 写入 token。配置方法见 [npm 官方文档](https://docs.npmjs.com/trusted-publishers/)。
 

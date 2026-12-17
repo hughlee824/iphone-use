@@ -19,6 +19,9 @@ jobs:
   quick:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     outputs:
       native: ${{ steps.scope.outputs.native }}
       plugin: ${{ steps.scope.outputs.plugin }}
@@ -28,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # A main push can span multiple commits. Only quick needs the previous tip.
+          # Only quick needs the history of main to find a verified baseline.
           fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
       - name: Select checks for the tested revision
         id: scope
@@ -38,6 +41,7 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.event.after }}
           PUSH_FORCED: ${{ toJSON(github.event.forced) }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -50,11 +54,22 @@ jobs:
             test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
             test "$PUSH_AFTER" = "$GITHUB_SHA"
             # New refs, rewritten history and unavailable bases require every check.
-            if [[ "$PUSH_FORCED" == false && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ && ! "$PUSH_BEFORE" =~ ^0{40}$ ]] &&
+            if [[ "$PUSH_FORCED" == false && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ &&
+                  ! "$PUSH_BEFORE" =~ ^0{40}$ && "$PUSH_BEFORE" != "$GITHUB_SHA" ]] &&
                git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
-              base=$PUSH_BEFORE
+              # Include unfinished and failed runs so an older success for the same SHA cannot win.
+              # Walk from the previous tip in Git order, independent of CI completion order.
+              if passed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+                  -f branch=main -f event=push -f per_page=100 |
+                  jq -r '.workflow_runs | map(select(.event == "push" and .head_branch == "main"))
+                    | group_by(.head_sha)[] | max_by([.run_number, .run_attempt])
+                    | select(.status == "completed" and .conclusion == "success") | .head_sha'); then
+                base=$(git rev-list --first-parent "$PUSH_BEFORE" | grep -Fx -e "$passed" | sed -n '1p') || base=
+              fi
+              echo "Main CI baseline: ${base:-unavailable, running all checks}"
             fi
           fi
+          unset GH_TOKEN
           if [[ -n "$base" ]]; then
             # A new or modified selector must never decide its own coverage.
             selector=scripts/checks/ci-scope.py

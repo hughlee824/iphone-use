@@ -1,6 +1,7 @@
 """Exercise the CI selector and the protected gate with real Git trees."""
 import importlib.util
 import itertools
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,11 +22,29 @@ JOBS = CI["jobs"]
 GROUPS = {"brand": "brand", "native": "native", "plugin": "plugin", "artifact": "artifact-transfer"}
 
 
+def push_run(sha, number=1, **changes):
+    return {"head_sha": sha, "event": "push", "head_branch": "main", "run_number": number,
+            "run_attempt": 1, "status": "completed", "conclusion": "success", **changes}
+
+
 class ScopeTests(unittest.TestCase):
     def setUp(self):
         # Keep Git fixtures separate even when invoked from a hook or an alternate index.
         self.env = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "GITHUB_"))}
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        # Exercise the actual workflow and Git history with an offline Actions API.
+        tools = tempfile.TemporaryDirectory()
+        self.addCleanup(tools.cleanup)
+        gh = Path(tools.name) / "gh"
+        gh.write_text("""#!/bin/sh
+set -eu
+test "$GH_TOKEN" = fixture
+test "$*" = "api --method GET repos/owner/repo/actions/workflows/ci.yml/runs -f branch=main -f event=push -f per_page=100"
+printf '%s' "$HISTORY"
+exit "$GH_EXIT"
+""")
+        gh.chmod(0o755)
+        self.env.update(PATH=tools.name + os.pathsep + self.env["PATH"], GITHUB_REPOSITORY="owner/repo")
 
     def git(self, repo, *args):
         return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
@@ -67,12 +86,16 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(scope.select(["README.md", path]), set(GROUPS))
 
-    def invoke(self, cwd, event, **refs):
+    def invoke(self, cwd, event, *, runs=None, **refs):
         output = Path(cwd) / "outputs"
         output.write_text("")
         command = JOBS["quick"]["steps"][1]["run"]
+        if runs is None:
+            runs = [push_run(refs.get("PUSH_BEFORE"))]
+        history = dict(GH_TOKEN="fixture" if event == "push" else "", GH_EXIT="0",
+                       HISTORY=json.dumps({"workflow_runs": runs}))
         subprocess.run(["/bin/bash", "-c", command], cwd=cwd, check=True, capture_output=True,
-                       env={**self.env, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output), **refs})
+                       env={**self.env, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output), **history, **refs})
         return dict(line.split("=") for line in output.read_text().splitlines())
 
     def test_manual_dispatch_always_runs_every_group_without_history(self):
@@ -110,6 +133,10 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(push(base), dict(native="true", plugin="true", brand="false", artifact="false"))
 
             full = dict.fromkeys(GROUPS, "true")
+            self.assertEqual(push(plugin, runs=[]), full)
+            self.assertEqual(push(plugin, runs=[push_run(docs), push_run(plugin, conclusion="failure")]), full)
+            self.assertEqual(push(plugin, GH_EXIT="1"), full)
+            self.assertEqual(push(plugin, HISTORY="bad response"), full)
             for before in ("", "0" * 40, "a" * 40, "HEAD^", docs):
                 with self.subTest(before=before):
                     self.assertEqual(push(before), full)
@@ -122,9 +149,49 @@ class ScopeTests(unittest.TestCase):
             self.git(repo, "checkout", "-qb", "other", base)
             other = commit("docs/other.md")
             self.assertEqual(push(docs), full)  # The prior tip exists but is not an ancestor.
-            commit(selector, "raise SystemExit('must not run')\n")
+            changed = commit(selector, "raise SystemExit('must not run')\n")
             commit("README.md")
             self.assertEqual(push(other), full)
+            self.assertEqual(push(changed, runs=[push_run(other), push_run(changed, 2, conclusion="failure")]), full)
+
+    def test_main_push_covers_pending_and_failed_changes_in_git_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.git(repo, "init", "-q")
+            selector = repo / SCRIPT.relative_to(ROOT)
+            selector.parent.mkdir(parents=True)
+            selector.write_text("import os\nassert 'GH_TOKEN' not in os.environ\n" + SCRIPT.read_text())
+            commits = []
+            for path in (selector, repo / "Sources/a.swift", repo / "skills/editor.md", repo / "README.md"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+                self.git(repo, "add", "--", path.relative_to(repo))
+                self.git(repo, "commit", "-qm", path.name)
+                commits.append(self.git(repo, "rev-parse", "HEAD"))
+            base, native, plugin, docs = commits
+
+            def route(*runs):
+                return self.invoke(repo, "push", runs=runs, GITHUB_REF="refs/heads/main", GITHUB_SHA=docs,
+                                   PUSH_AFTER=docs, PUSH_BEFORE=plugin, PUSH_FORCED="false")
+
+            # A manual check, another branch or the current SHA cannot cover the gap.
+            unrelated = [push_run(plugin, 5, event="workflow_dispatch"), push_run(plugin, 6, event="pull_request"),
+                         push_run(plugin, 7, head_branch="feature"), push_run(docs, 8)]
+            green = [push_run(base), push_run(native, 2), push_run(plugin, 3)]
+            for state, result in [("completed", "failure"), ("completed", "cancelled"),
+                                  ("queued", None), ("in_progress", None)]:
+                with self.subTest(state=state, result=result):
+                    latest = push_run(plugin, 4, status=state, conclusion=result)
+                    self.assertEqual(route(latest, *green, *unrelated),
+                                     dict(native="false", plugin="true", brand="false", artifact="false"))
+
+            # Two outstanding pushes, then the same docs push after both finish.
+            pending = push_run(native, 2, run_attempt=2, status="in_progress", conclusion=None)
+            failed = push_run(plugin, 4, conclusion="failure")
+            both = dict(native="true", plugin="true", brand="false", artifact="false")
+            self.assertEqual(route(*green, pending, failed, *unrelated), both)
+            self.assertEqual(route(push_run(base)), both)
+            self.assertEqual(route(push_run(base, 9), push_run(plugin, 3)), dict.fromkeys(GROUPS, "false"))
 
     def test_shallow_merge_deletions_renames_and_unusual_names(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -198,8 +265,10 @@ class GateTests(unittest.TestCase):
             "PUSH_BEFORE": "${{ github.event.before }}",
             "PUSH_AFTER": "${{ github.event.after }}",
             "PUSH_FORCED": "${{ toJSON(github.event.forced) }}",
+            "GH_TOKEN": "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.token || '' }}",
         })
         self.assertEqual(CI["permissions"], {"contents": "read"})
+        self.assertEqual(quick["permissions"], {"contents": "read", "actions": "read"})
         self.assertEqual(CI["on"]["push"]["branches"], ["main"])
         self.assertEqual(set(CI["on"]["push"]), {"branches"})
         self.assertIn("workflow_dispatch", CI["on"])
