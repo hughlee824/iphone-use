@@ -5,7 +5,7 @@
 ## 发布顺序
 
 1. 在功能分支修改唯一 skill 源及安装器，通过 PR 审阅合入 main。发布前用 `python3 scripts/plugin/set-plugin-version.py X.Y.Z` 联动更新分发版本并同步副本；递增规则见 [CONTRIBUTING.md](../CONTRIBUTING.md#versions-and-release-notes)。
-2. 等待该 main 提交的推送 CI 成功。若有检查被跳过，确认同一提交已通过[手动全量 CI](testing.md#ci-before-publication)。完成并记录相应的本地真机验收；云端安装测试不能替代真机证据。
+2. 等待该 `main` 提交的[最新推送 CI](testing.md#ci-before-publication) 通过。按路径排除的检查无需手动补跑。另行完成并记录本地真机验收。
 3. 在 GitHub Actions 选择 **Publish portable skill**，选择 main，输入源文件中已有的新版本。不允许从 PR/其他分支发布，也不在每次普通合并时自动发布。
 4. 工作流校验相同 SHA 的 main CI、版本、registry 未占用、生成文件同步和安装器测试；生成完整 tgz，测试该 tgz，然后通过 OIDC 发布，并等待 registry 提供相同 integrity 的包。
 5. 工作流以全新缓存按公开版本安装 Cursor/OpenCode，检查重复安装、托管状态、卸载与残留。成功结果关联 GitHub Actions 源提交及 npm provenance。真机范围独立记录。

@@ -27,11 +27,11 @@ class PublicationCITests(unittest.TestCase):
     sha = 'a' * 40
     push = {'event': 'push', 'head_branch': 'main', 'head_sha': sha, 'status': 'completed',
             'conclusion': 'success', 'id': 17, 'run_attempt': 2}
-    manual = {**push, 'event': 'workflow_dispatch', 'id': 21, 'run_attempt': 3}
 
     def jobs(self, **outcomes):
         return {'total_count': len(ci.JOBS), 'jobs': [
-            {'name': name, 'head_sha': self.sha, 'status': 'completed', 'conclusion': outcomes.get(name, 'success')}
+            {'name': name, 'head_sha': self.sha, 'run_id': self.push['id'], 'run_attempt': self.push['run_attempt'],
+             'status': 'completed', 'conclusion': outcomes.get(name, 'success')}
             for name in sorted(ci.JOBS)]}
 
     def check(self, *responses, verify_only=False):
@@ -42,48 +42,42 @@ class PublicationCITests(unittest.TestCase):
             ci.main()
         return [call.args[0] for call in gh.call_args_list]
 
-    def test_full_push_or_one_full_manual_attempt_for_the_same_commit(self):
+    def test_publish_accepts_full_and_routed_push_without_a_manual_run(self):
         push = {'workflow_runs': [self.push]}
-        manual = {'workflow_runs': [self.manual]}
         get = ['gh', 'api', '--method', 'GET']
         base = 'repos/owner/repo/actions/'
         runs = [*get, base + 'workflows/ci.yml/runs', '-f', 'branch=main', '-f', f'head_sha={self.sha}']
-        push_calls = [[*runs, '-f', 'event=push', '-f', 'per_page=1'],
-                      [*get, base + 'runs/17/attempts/2/jobs']]
-        self.assertEqual(self.check(push, verify_only=True), push_calls[:1])
-        self.assertEqual(self.check(push, self.jobs()), push_calls)
-        self.assertEqual(self.check(push, self.jobs(native='skipped'), manual, self.jobs()), [
-            *push_calls, [*runs, '-f', 'event=workflow_dispatch', '-f', 'per_page=1'],
-            [*get, base + 'runs/21/attempts/3/jobs']])
+        calls = [[*runs, '-f', 'event=push', '-f', 'per_page=1'],
+                 [*get, base + 'runs/17/attempts/2/jobs']]
+        self.assertEqual(self.check(push, verify_only=True), calls[:1])
+        self.assertEqual(self.check(push, self.jobs()), calls)
+        skipped = dict.fromkeys(ci.JOBS - {'quick', 'test'}, 'skipped')
+        self.assertEqual(self.check(push, self.jobs(**skipped)), calls)
+        self.assertEqual(self.check(push, self.jobs(**{**skipped, 'plugin': 'success'})), calls)
 
     def test_neither_an_older_success_nor_a_manual_run_can_bypass_a_bad_push(self):
-        partial = [{'workflow_runs': [self.push]}, self.jobs(plugin='skipped')]
-        for run, prefix, verify in [(self.push, [], False), (self.push, [], True), (self.manual, partial, False)]:
+        for verify in (False, True):
             for field, value in [('head_sha', 'c' * 40), ('head_branch', 'feature'), ('conclusion', 'failure'),
-                                 ('status', 'in_progress'), ('event', 'pull_request')]:
-                with self.subTest(run=run, field=field, verify=verify), self.assertRaises(SystemExit):
-                    self.check(*prefix, {'workflow_runs': [{**run, field: value}, run]}, verify_only=verify)
+                                 ('status', 'in_progress'), ('event', 'pull_request'), ('event', 'workflow_dispatch')]:
+                with self.subTest(field=field, value=value, verify=verify), self.assertRaises(SystemExit):
+                    self.check({'workflow_runs': [{**self.push, field: value}, self.push]}, verify_only=verify)
             with self.assertRaises(SystemExit):
-                self.check(*prefix, {'workflow_runs': []}, verify_only=verify)
+                self.check({'workflow_runs': []}, verify_only=verify)
 
-    def test_rejects_incomplete_or_inconsistent_push_and_manual_jobs(self):
+    def test_rejects_incomplete_or_inconsistent_push_jobs(self):
         push = {'workflow_runs': [self.push]}
-        # A manual run missing a different job must not fill the gap by combining runs.
-        manual = [push, self.jobs(native='skipped'), {'workflow_runs': [self.manual]}]
-        for prefix in ([push], manual):
-            for change in ({'name': 'test'}, {'head_sha': 'c' * 40}, {'status': 'queued'},
-                           {'conclusion': 'failure'}, {'conclusion': 'cancelled'}):
-                jobs = self.jobs()
-                jobs['jobs'][0].update(change)
-                with self.subTest(prefix=prefix, change=change), self.assertRaises(SystemExit):
-                    self.check(*prefix, jobs)
-            missing = self.jobs()
-            missing['jobs'].pop()
-            for jobs in [missing, self.jobs(quick='skipped'), self.jobs(test='skipped')]:
-                with self.assertRaises(SystemExit):
-                    self.check(*prefix, jobs)
-        with self.assertRaises(SystemExit):
-            self.check(*manual, self.jobs(plugin='skipped'))
+        for change in ({'name': 'test'}, {'head_sha': 'c' * 40}, {'status': 'queued'},
+                       {'run_id': 18}, {'run_attempt': 1}, {'conclusion': 'failure'}, {'conclusion': 'cancelled'}):
+            jobs = self.jobs(native='skipped')
+            jobs['jobs'][0].update(change)
+            with self.subTest(change=change), self.assertRaises(SystemExit):
+                self.check(push, jobs)
+        missing = self.jobs()
+        missing['jobs'].pop()
+        for jobs in [missing, {**self.jobs(), 'total_count': 7}, self.jobs(quick='skipped'),
+                     self.jobs(test='skipped'), self.jobs(native='skipped', test='failure')]:
+            with self.assertRaises(SystemExit):
+                self.check(push, jobs)
 
     def test_all_publishers_require_ci_before_publishing(self):
         workflow = yaml.load((WORKFLOWS / 'ci.yml').read_text(), Loader=yaml.BaseLoader)
