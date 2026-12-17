@@ -22,6 +22,103 @@ static void Check(BOOL value) { if(!value)abort(); }
 static void Reject(void (^block)(void)) {
     BOOL rejected=NO;@try{block();}@catch(NSException *e){rejected=YES;}Check(rejected);
 }
+static NSDictionary *Editor(id token, NSString *type, id traits, id range) {
+    NSDictionary *node = Node(token, type, @[], nil);
+    NSMutableDictionary *fields = node[@"UIAccessibilitySnapshotKeyAttributes"];
+    fields[@5004] = type;
+    fields[@2004] = traits;
+    fields[@2216] = range;
+    fields[@2005] = [NSValue valueWithRange:NSMakeRange(0, 0)];
+    fields[@2006] = @"Search";
+    fields[@5043] = [[NSAttributedString alloc] initWithString:@"Search"];
+    return node;
+}
+static void CheckPlaceholder(id value, id placeholder, BOOL matches) {
+    id root = Token(1), field = Token(2);
+    NSDictionary *editor = Editor(field, @"UITextField", @0, [NSValue valueWithRange:NSMakeRange(0, 0)]);
+    editor[@"UIAccessibilitySnapshotKeyAttributes"][@2006] = value;
+    editor[@"UIAccessibilitySnapshotKeyAttributes"][@5043] = placeholder;
+    __block NSUInteger reads = 0;
+    NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
+        reads++;
+        if (attr == 52 && token == root) return Node(root, @"UIApplication", @[editor], nil);
+        if (attr == 63 && token == root && [params[@"parameter"] isEqual:@3015]) return @[field];
+        Check(attr == 63 && token == field && [params[@"parameter"] isEqual:@2025]);
+        return @YES;
+    });
+    Check(reads == 3);
+    NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
+    Check(json && [NSJSONSerialization JSONObjectWithData:json options:0 error:NULL]);
+    NSDictionary *fields = result[@"tree"][@"children"][0][@"attributes"];
+    Check(fields[@"2216"] && !fields[@"5043"] && !fields[@5043]);
+    Check(value ? [fields[@"2006"] isEqual:value] : !fields[@"2006"]);
+    Check(fields[@"valueMatchesPlaceholder"] == (matches ? (__bridge id)kCFBooleanTrue : nil));
+}
+static void CheckPlaceholderEvidence(void) {
+    unichar surrogate = 0xD800;
+    CheckPlaceholder(@"x", [NSString stringWithCharacters:&surrogate length:1], NO);
+    CheckPlaceholder(@"x", [@"" stringByPaddingToLength:1024 * 1024 withString:@"x" startingAtIndex:0], NO);
+    CheckPlaceholder(@" e\u0301 ", @" e\u0301 ", YES);
+    CheckPlaceholder(@" e\u0301 ", @"e\u0301", NO);
+    CheckPlaceholder(@"\u212B", @"\u00C5", NO); // Canonically equivalent, different UTF-16 units.
+    NSAttributedString *hint = [[NSAttributedString alloc] initWithString:@"e\u0301"];
+    CheckPlaceholder(@"e\u0301", hint, YES);
+    CheckPlaceholder(@"\u00E9", hint, NO);
+    CheckPlaceholder(@"", @"", NO);
+    CheckPlaceholder(nil, @"Search", NO);
+    CheckPlaceholder(@"Search", nil, NO);
+    CheckPlaceholder(@1, @"1", NO);
+}
+static void CheckEditorEvidence(void) {
+    id root = Token(1), empty = [NSValue valueWithRange:NSMakeRange(0, 0)];
+    NSDictionary *scrolled = Editor(Token(3), @"UITextView", @0, [NSValue valueWithRange:NSMakeRange(46, 178)]);
+    scrolled[@"UIAccessibilitySnapshotKeyAttributes"][@2005] = @"bad selection";
+    scrolled[@"UIAccessibilitySnapshotKeyAttributes"][@5043] = @1;
+    NSMutableArray *nodes = [@[
+        Editor(Token(2), @"UISearchBarTextField", @0, empty), scrolled,
+        Editor(Token(4), @"UITextField", @0x2201040000, empty), // Secure input.
+        Editor(Token(5), @"UITextField", @0, empty), // Visible is false.
+        Editor(Token(6), @"UITextField", @0, empty), // Visibility is unknown.
+        Editor(Token(7), @"UILabel", @0, empty),
+        Editor(Token(8), @"UITextField", nil, empty),
+        Editor(Token(9), @"UITextField", @NO, empty),
+        Editor(Token(10), @"UITextField", @0.0, empty),
+        Editor(Token(11), @"UITextField", @(-0x2000000), empty)
+    ] mutableCopy];
+    for (id invalid in @[NSNull.null, @0, @"", [NSValue valueWithRect:NSZeroRect],
+                         [NSValue valueWithRange:NSMakeRange(INT_MAX, 0)],
+                         [NSValue valueWithRange:NSMakeRange(NSNotFound, 0)],
+                         [NSValue valueWithRange:NSMakeRange(1, NSUIntegerMax)]])
+        [nodes addObject:Editor(Token((unsigned)nodes.count + 2), @"UITextField", @0, invalid)];
+    NSArray *tokens = [nodes valueForKey:@"UIAccessibilitySnapshotKeyElement"];
+    __block NSUInteger reads = 0;
+    NSDictionary *result = ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
+        reads++;
+        if (attr == 52) {
+            Check(reads == 1 && token == root && [stage isEqual:@"ax.structure_read"]);
+            NSArray *keys = params[@"parameter"][@"attributes"];
+            Check([keys containsObject:@2216] && [keys containsObject:@2005] && [keys containsObject:@5043]);
+            return Node(root, @"UIApplication", nodes, nil);
+        }
+        Check(attr == 63);
+        if (token == root) { Check([params[@"parameter"] isEqual:@3015]); return tokens; }
+        Check([params[@"parameter"] isEqual:@2025]);
+        return token == tokens[3] ? @NO : token == tokens[4] ? nil : @YES;
+    });
+    Check(reads == tokens.count + 2 && [result[@"visibilityCoverage"] isEqual:@"semantic_candidates"]);
+    Check([NSJSONSerialization isValidJSONObject:result]);
+    NSArray *children = result[@"tree"][@"children"];
+    NSDictionary *first = children[0][@"attributes"], *second = children[1][@"attributes"];
+    Check([first[@"2216"] isEqual:@{@"location": @0, @"length": @0}]);
+    Check([first[@"2005"] isEqual:first[@"2216"]] && [first[@"2006"] isEqual:@"Search"]);
+    Check(!first[@"5043"] && first[@"valueMatchesPlaceholder"] == (__bridge id)kCFBooleanTrue);
+    Check([second[@"2216"] isEqual:@{@"location": @46, @"length": @178}]);
+    Check(second[@"2005"] == NSNull.null && !second[@"5043"] && !second[@"valueMatchesPlaceholder"]);
+    for (NSUInteger i = 2; i < nodes.count; i++) {
+        NSDictionary *fields = children[i][@"attributes"];
+        Check(!fields[@"2216"] && !fields[@"2005"] && !fields[@"5043"] && !fields[@"valueMatchesPlaceholder"]);
+    }
+}
 static void CheckCandidateReply(id reply, NSString *expectedFailure) {
     id root = Token(1);
     __block NSUInteger reads = 0;
@@ -40,7 +137,8 @@ static void CheckCandidateReply(id reply, NSString *expectedFailure) {
 }
 static void CheckStructureOnly(NSArray *reply, NSString *reason) {
     id root = Token(1);
-    NSDictionary *field = Node(Token(3), @"UITextField", @[], @YES);
+    NSDictionary *field = Editor(Token(3), @"UITextField", @0, [NSValue valueWithRange:NSMakeRange(0, 0)]);
+    field[@"UIAccessibilitySnapshotKeyAttributes"][@2025] = @YES;
     NSDictionary *key = Node(Token(5), @"UIAccessibilityElementKBKey", @[], @YES);
     NSDictionary *keyboard = Node(Token(4), @"UIKeyboardLayoutStar", @[key], nil);
     NSDictionary *tree = Node(root, @"UIApplication", @[Node(Token(2), @"UIView", @[field], @NO), keyboard], NSNull.null);
@@ -58,6 +156,7 @@ static void CheckStructureOnly(NSArray *reply, NSString *reason) {
     Check(partial[@"collectionTimingsMs"][@"ax.candidates"] && !partial[@"collectionTimingsMs"][@"ax.candidate_visibility"]);
     NSDictionary *app = partial[@"tree"], *group = app[@"children"][0], *editor = group[@"children"][0];
     Check(!app[@"attributes"][@"2025"] && !group[@"attributes"][@"2025"] && !editor[@"attributes"][@"2025"]);
+    Check(!editor[@"attributes"][@"2216"] && !editor[@"attributes"][@"valueMatchesPlaceholder"]);
     Check(!group[@"structurallyHidden"]);
     Check(!app[@"children"][1][@"children"][0][@"attributes"][@"2025"]);
     Check([editor[@"attributes"][@"5003"] isEqual:@"UITextField"] && [editor[@"element"][@"objectID"] isEqual:@"3"]);
@@ -119,11 +218,12 @@ static void CheckCandidateDiagnostics(void) {
 }
 static void CheckDeduplicatedCandidates(void) {
     id root = Token(1), field = Token(3), row = Token(4), other = Token(5);
-    NSDictionary *editor = Node(field, @"UITextField", @[], nil);
+    NSDictionary *editor = Editor(field, @"UITextField", @0, [NSValue valueWithRange:NSMakeRange(0, 0)]);
+    editor[@"UIAccessibilitySnapshotKeyAttributes"][@5043] = @"Other";
     NSDictionary *tree = Node(root, @"Application", @[
         Node(Token(2), @"UIView", @[editor], @YES),
-        Node(Token(6), @"UIView", @[Node(Token(3), @"UITextField", @[], nil)], @NO),
-        Node(other, @"UITextField", @[], nil)], nil);
+        Node(Token(6), @"UIView", @[Editor(Token(3), @"UITextField", @0, [NSValue valueWithRange:NSMakeRange(0, 1)])], @NO),
+        Editor(other, @"UITextField", @0, [NSValue valueWithRange:NSMakeRange(0, 0)])], nil);
     // Separate token instances can identify one object, and distinct objects can have identical attributes.
     NSArray *candidates = @[field, row, Token(3), other, row, field];
     for (NSNumber *visible in @[@YES, @NO]) {
@@ -148,8 +248,11 @@ static void CheckDeduplicatedCandidates(void) {
         // Unqueried parents are not candidates. Only a negative answer can veto a path.
         Check(!branches[0][@"attributes"][@"2025"] && !branches[0][@"structurallyHidden"]);
         Check(!branches[1][@"attributes"][@"2025"] && [branches[1][@"structurallyHidden"] isEqual:@YES]);
-        for (NSUInteger i = 0; i < 2; i++)
+        for (NSUInteger i = 0; i < 2; i++) {
             Check([branches[i][@"children"][0][@"attributes"][@"2025"] isEqual:visible]);
+            Check(!branches[i][@"children"][0][@"attributes"][@"2216"]);
+            Check(!branches[i][@"children"][0][@"attributes"][@"valueMatchesPlaceholder"]);
+        }
         Check(branches[2][@"attributes"][@"2025"] == NSNull.null);
         Check([result[@"supplementalElements"] count] == 1);
         Check([result[@"supplementalElements"][0][@"attributes"][@"2025"] isEqual:visible]);
@@ -294,6 +397,8 @@ static void CheckTapHit(void) {
         NSDictionary *options = params[@"parameter"];
         Check(token == button && attr == 52 && [stage isEqual:@"ax.tap_snapshot"]);
         Check([options[@"maxDepth"] isEqual:@0] && [options[@"attributes"] containsObject:@2025]);
+        Check(![options[@"attributes"] containsObject:@2216] && ![options[@"attributes"] containsObject:@2005]
+              && ![options[@"attributes"] containsObject:@5043]);
         return snapshot;
     };
     Check(!ASAXCollectTapHit(nil, point, read) && !ASAXCollectTapHit(Token(1), point, read) && !calls);
@@ -314,6 +419,8 @@ static void CheckTapHit(void) {
     Reject(^{ ASAXCollectTapHit(button, point, read); });
 }
 int main(void) { @autoreleasepool {
+    CheckPlaceholderEvidence();
+    CheckEditorEvidence();
     CheckTapHit();
     CheckCandidateDiagnostics();
     CheckDeduplicatedCandidates();
@@ -344,6 +451,8 @@ int main(void) { @autoreleasepool {
         }
         Check(attribute==52);NSDictionary *options=parameters[@"parameter"];
         if(token==root){Check(![options[@"attributes"] containsObject:@2025]);return tree;}
+        Check(![options[@"attributes"] containsObject:@2216] && ![options[@"attributes"] containsObject:@2005]
+              && ![options[@"attributes"] containsObject:@5043]);
         if(token==keyboard){Check([options[@"attributes"] isEqual:@[@2025]]);return Node(keyboard,@"",@[
             Node(letter,@"",@[],@NO),Node(next,@"",@[],@YES)],@YES);}
         Check(token==extra && [options[@"maxDepth"] isEqual:@0]);

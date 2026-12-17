@@ -127,7 +127,7 @@ extension AXPSnapshot {
         return "\(pid)/\(identifier)"
     }
 
-    private static func integer(_ value: Any?, maximum: Int) -> Int? {
+    static func integer(_ value: Any?, maximum: Int) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
             let integer = Int(number.stringValue), integer >= 0, integer <= maximum else { return nil }
         return integer

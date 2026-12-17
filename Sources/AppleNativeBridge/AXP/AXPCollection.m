@@ -92,12 +92,43 @@ static void CollectIdentities(NSDictionary *tree, NSMutableSet *identities) {
     [identities addObject:ExportIdentity(tree[@"element"])];
     for (NSDictionary *child in tree[@"children"]) CollectIdentities(child,identities);
 }
-static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullable visibility,
+static NSDictionary *ExportTextRange(id value) {
+    if (![value isKindOfClass:NSValue.class] || strcmp([value objCType], @encode(NSRange))) return nil;
+    NSRange range = [value rangeValue];
+    // Unsupported ranges can use INT_MAX or NSNotFound, both with zero length.
+    if (range.location >= INT_MAX || range.length >= INT_MAX - range.location) return nil;
+    return @{@"location": @(range.location), @"length": @(range.length)};
+}
+static void AddEditorEvidence(NSMutableDictionary *fields, NSDictionary *record) {
+    if (![@[@"UITextField", @"UITextView", @"UISearchBarTextField"] containsObject:fields[@"5004"]]) return;
+    NSNumber *traits = fields[@"2004"];
+    const uint64_t secureTextField = 0x1000000;
+    if (![traits isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)traits) == CFBooleanGetTypeID()
+        || CFNumberIsFloatType((__bridge CFNumberRef)traits) || traits.doubleValue < 0
+        || (traits.unsignedLongLongValue & secureTextField)) return;
+    NSDictionary *native = record[@"UIAccessibilitySnapshotKeyAttributes"];
+    NSDictionary *visible = ExportTextRange(native[@2216]);
+    if (!visible) return;
+    fields[@"2216"] = visible;
+    // An invalid selection must not look like an omitted one when inferring emptiness.
+    if (native[@2005]) fields[@"2005"] = ExportTextRange(native[@2005]) ?: NSNull.null;
+    // Only the exact match matters. A malformed or oversized hint must stay out of JSON.
+    NSString *value = fields[@"2006"];
+    if (![value isKindOfClass:NSString.class] || !value.length) return;
+    id placeholder = native[@5043];
+    if ([placeholder isKindOfClass:NSAttributedString.class]) placeholder = [placeholder string];
+    if ([placeholder isKindOfClass:NSString.class] && [value isEqualToString:placeholder])
+        fields[@"valueMatchesPlaceholder"] = @YES;
+}
+// Export preserves child order. Join optional editor evidence only after candidate
+// checks so it cannot affect subtree equality or upgrade a degraded observation.
+static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullable record, NSDictionary * _Nullable visibility,
                                      BOOL discardUnqueried, NSUInteger *matched) {
     NSMutableDictionary *copy=[tree mutableCopy];
     id value=visibility[ExportIdentity(tree[@"element"])];
     if (value) {
         NSMutableDictionary *fields=[tree[@"attributes"] mutableCopy];
+        if (record && [value isEqual:@YES]) AddEditorEvidence(fields, record);
         fields[@"2025"]=value;copy[@"attributes"]=fields;(*matched)++;
     } else if (discardUnqueried && tree[@"attributes"][@"2025"]) {
         // Keep hidden ancestry as a veto without treating the parent as a queried candidate.
@@ -107,8 +138,9 @@ static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullabl
         copy[@"attributes"] = fields;
     }
     NSMutableArray *children=[NSMutableArray new];
+    NSArray *records = record[@"UIAccessibilitySnapshotKeyChildren"];
     for (NSDictionary *child in tree[@"children"])
-        [children addObject:MergeVisibility(child, visibility, discardUnqueried, matched)];
+        [children addObject:MergeVisibility(child, records[children.count], visibility, discardUnqueried, matched)];
     copy[@"children"]=children;
     return copy;
 }
@@ -247,7 +279,7 @@ static NSDictionary *Supplement(NSDictionary *element, NSDictionary *fields, NSN
 
 static NSDictionary *StructureOnly(NSDictionary *tree, NSDictionary *timings, NSString *reason) {
     NSUInteger ignored = 0;
-    return @{@"tree": MergeVisibility(tree, nil, YES, &ignored), @"supplementalElements": @[],
+    return @{@"tree": MergeVisibility(tree, nil, nil, YES, &ignored), @"supplementalElements": @[],
         @"collectionTimingsMs": timings, @"collectionStrategy": @"full_tree_candidate_visibility_keyboard_batch_v1",
         @"visibilityCoverage": @"unavailable", @"reason": reason,
         @"candidateCount": NSNull.null, @"keyboardBatchedCandidateCount": @0};
@@ -259,7 +291,9 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
         @"maxArrayCount": @512, @"traverseFromParentsToChildren": @YES, @"snapshotKeyHonorModalViews": @NO};
     NSMutableDictionary *timings = [NSMutableDictionary new];
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
-    id tree = read(52, @{@"parameter": options}, root, @"ax.structure_read");
+    NSMutableDictionary *structure = [options mutableCopy];
+    structure[@"attributes"] = [attributes arrayByAddingObjectsFromArray:@[@2216, @2005, @5043]];
+    id tree = read(52, @{@"parameter": structure}, root, @"ax.structure_read");
     NSTimeInterval received = ASNativeTimingCollect(timings, @"ax.structure_read", mark);
     if (![tree isKindOfClass:NSDictionary.class] || !ASAXSame(tree[@"UIAccessibilitySnapshotKeyElement"], root))
         ASAXFail(@"AX root mismatch");
@@ -356,7 +390,7 @@ NSDictionary *ASAXCollect(id root, ASAXCollectionRead read) {
     }
     ASNativeTimingCollect(timings, @"ax.candidate_visibility", mark);
     NSUInteger matched = 0;
-    NSDictionary *merged = MergeVisibility(exported, visibility, duplicates > 0, &matched);
+    NSDictionary *merged = MergeVisibility(exported, duplicates ? nil : tree, visibility, duplicates > 0, &matched);
     if (matched + supplements.count + omitted < tokens.count) ASAXFail(@"AX candidate coverage incomplete");
     NSMutableDictionary *result = [@{@"tree": merged, @"supplementalElements": supplements,
         @"collectionTimingsMs": timings, @"collectionStrategy": @"full_tree_candidate_visibility_keyboard_batch_v1",

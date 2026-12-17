@@ -57,7 +57,7 @@ extension AXPObservationTests {
         XCTAssertEqual(output["axStatus"] as? String, "partial")
         XCTAssertTrue(text.contains("ax=partial reason=\(reason) visibility=unknown refs=inspect_only"))
         XCTAssertTrue(text.contains("[e2?] text_field"))
-        XCTAssertTrue(text.contains("ax_value=\"测\" keyboard_focus=true"))
+        XCTAssertTrue(text.contains("ax_value=\"测\" keyboard_focus=true text_state=unknown"))
         XCTAssertTrue(text.contains("screenshot="))
         XCTAssertFalse(text.contains("Background content"))
         XCTAssertFalse(text.contains("Keyboard layout"))
