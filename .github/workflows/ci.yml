@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A later push may select different checks. Only supersede older runs of the same PR.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -27,23 +28,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Select checks for the tested merge
+          # A main push can span multiple commits. Only quick needs the previous tip.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+      - name: Select checks for the tested revision
         id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+          PUSH_FORCED: ${{ toJSON(github.event.forced) }}
         shell: bash
         run: |
           set -euo pipefail
+          base=
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             parents=$(git rev-list --parents -1 HEAD)
             test "$parents" = "$GITHUB_SHA $BASE_SHA $HEAD_SHA"
+            base=$BASE_SHA
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$PUSH_AFTER" = "$GITHUB_SHA"
+            # New refs, rewritten history and unavailable bases require every check.
+            if [[ "$PUSH_FORCED" == false && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ && ! "$PUSH_BEFORE" =~ ^0{40}$ ]] &&
+               git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
+              base=$PUSH_BEFORE
+            fi
+          fi
+          if [[ -n "$base" ]]; then
             # A new or modified selector must never decide its own coverage.
             selector=scripts/checks/ci-scope.py
-            changed=$(git diff --no-renames --name-only HEAD^1 HEAD -- "$selector")
+            changed=$(git diff --no-renames --name-only "$base" HEAD -- "$selector")
             if [[ -z "$changed" ]]; then
-              git diff --no-renames --name-only --ignore-submodules=none -z HEAD^1 HEAD -- |
+              git diff --no-renames --name-only --ignore-submodules=none -z "$base" HEAD -- |
                 python3 -I "$selector"
               exit 0
             fi
@@ -188,7 +205,11 @@ jobs:
             echo "$1 required=$2 result=$3"
             case "$2:$3" in
               true:success) ;;
-              false:skipped) test "$GITHUB_EVENT_NAME" = pull_request ;;
+              false:skipped)
+                case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+                  pull_request:*|push:refs/heads/main) ;;
+                  *) exit 1 ;;
+                esac ;;
               *) exit 1 ;;
             esac
           }

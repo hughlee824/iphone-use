@@ -44,21 +44,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - name: Require successful main CI for this exact source commit
-        run: |
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f head_sha="$GITHUB_SHA" -f event=push -f per_page=1 > "$RUNNER_TEMP/ci.json"
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          runs = json.loads((Path(os.environ['RUNNER_TEMP']) / 'ci.json').read_text())['workflow_runs']
-          if not runs or not all((
-              runs[0]['head_sha'] == os.environ['GITHUB_SHA'],
-              runs[0]['head_branch'] == 'main',
-              runs[0]['status'] == 'completed',
-              runs[0]['conclusion'] == 'success',
-          )):
-              raise SystemExit('The latest push CI for this main commit must finish successfully before publishing.')
-          PY
+        run: python3 scripts/release/require-ci.py ${{ inputs.verify_only && '--verify-only' || '' }}
       - name: Validate version and publication mode
         run: |
           if [ "$VERIFY_ONLY" = true ]; then
