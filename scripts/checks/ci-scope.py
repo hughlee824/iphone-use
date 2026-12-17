@@ -1,4 +1,4 @@
-"""Select additional checks from the exact merge tree tested by pull_request CI."""
+"""Select additional checks for a verified PR merge or main push diff."""
 import os
 from pathlib import Path
 import sys

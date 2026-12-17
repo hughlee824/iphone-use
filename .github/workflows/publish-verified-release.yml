@@ -52,20 +52,17 @@ jobs:
           if not os.environ['ACCEPTANCE_SUMMARY'].strip():
               raise SystemExit('Device acceptance must be recorded before publication.')
           PY
-      - name: Require successful main CI and the existing draft
+      - name: Require successful main CI for this exact source commit
+        run: python3 scripts/release/require-ci.py
+      - name: Require the existing draft for this exact source commit
         run: |
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f head_sha="$GITHUB_SHA" -f event=push -f per_page=1 > "$RUNNER_TEMP/ci.json"
           gh release view "v$VERSION" --json isDraft,targetCommitish,body > "$RUNNER_TEMP/draft.json"
           git ls-remote --tags origin "refs/tags/v$VERSION" "refs/tags/v$VERSION^{}" > "$RUNNER_TEMP/tag-refs.txt"
           python3 - <<'PY'
           import json, os
           from pathlib import Path
           root = Path(os.environ['RUNNER_TEMP'])
-          runs = json.loads((root / 'ci.json').read_text())['workflow_runs']
           draft = json.loads((root / 'draft.json').read_text())
-          if not runs or runs[0]['head_sha'] != os.environ['GITHUB_SHA'] or runs[0]['head_branch'] != 'main' or runs[0]['conclusion'] != 'success':
-              raise SystemExit('This main commit must have successful push CI.')
           refs = dict(line.split()[::-1] for line in (root / 'tag-refs.txt').read_text().splitlines())
           tag = 'refs/tags/v' + os.environ['VERSION']
           tag_sha = refs.get(tag + '^{}', refs.get(tag))

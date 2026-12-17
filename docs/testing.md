@@ -23,9 +23,15 @@ The isolated test environment installs the pinned dependencies in [scripts/tests
 
 This is also the entry point for CI and release checks. It checks documentation links, runs strict SwiftLint, builds the CLI, runs the shared-package and Core Swift suites, Objective-C runtime doubles, Python integration tests and Node template tests, builds the unsigned iOS Runner, and checks/packages the plugin. `--jobs 2` is the default build concurrency. Missing tools or the required CLI fail the check. Root `swift test` alone does not run the dependency package's tests.
 
-CI always runs `quick` on Linux. For pull requests, [the selector](../scripts/checks/ci-scope.py) compares the checked-out merge tree with its verified base parent. It uses both paths of renames and combines the checks for every changed file. The required `test` gate checks the selection against actual job results, including after upstream failures. Only explicitly excluded PR jobs can skip.
+CI always runs `quick` on Linux. Pull requests and pushes to `main` share [one path selector](../scripts/checks/ci-scope.py). It counts both sides of renames and combines the checks for all changed files.
 
-| Changed paths | Additional PR jobs |
+- For PRs, CI verifies the merge commit and both parents, then compares the merge tree with the base parent.
+- For pushes to `main`, CI verifies the checked-out tip and compares the trees at the event’s `before` and `after` commits, including multi-commit pushes. Only `quick` fetches full history. CI runs every group for a new branch, a forced push or a base that is missing or unrelated.
+- A newer PR run supersedes the previous one. Each push and manual run has its own concurrency group so a docs change cannot cancel an earlier native check.
+
+The required `test` gate runs even after upstream failures. It requires a successful `quick` job and success for each selected job. Only explicitly excluded groups can report `skipped` on PRs and `main` pushes.
+
+| Changed paths | Additional PR and main jobs |
 | --- | --- |
 | Root READMEs and Markdown under `docs/` except the packaged `docs/install.md` | None |
 | Plugin and skill trees, marketplace manifests, portable installer, root npm manifest, plugin tools and their Python integration tests | `plugin` |
@@ -35,7 +41,7 @@ CI always runs `quick` on Linux. For pull requests, [the selector](../scripts/ch
 | Shared brand assets including plugin artwork and the native preview favicon | `brand`, `plugin`, `native` |
 | CI, shared checks, release tooling, installation guide, unknown paths or an empty diff | All groups including `artifact-transfer` |
 
-Changes to the selector itself force all groups without running the modified selector for routing. A checkout or comparison error fails `quick`. Main pushes and manual CI always run all groups. Draft releases continue to run the full `python3 scripts/check.py` command. Locally, `--suite plugin` runs the Python plugin, skill, adapter and distribution tests with synthetic CLI responses. Full Python discovery in `native` also runs these tests. See [contribution rules](../CONTRIBUTING.md#development-and-validation).
+Changes to the selector itself force all groups without running the modified selector for routing. A checkout mismatch or diff error fails `quick`. Manual CI always runs all groups. Locally, `--suite plugin` runs the Python plugin, skill, adapter and distribution tests with synthetic CLI responses. Full Python discovery in `native` also runs these tests. See [contribution rules](../CONTRIBUTING.md#development-and-validation).
 
 When selected, the artifact transfer check uploads deterministic, non-installable release-shaped fixtures from a hidden `.build/releases` directory and downloads them in a separate job using the same pinned artifact actions as the draft-release workflow. The download must preserve the exact five-file inventory, directory layout and SHA-256 values; GitHub artifact digest mismatches also fail. The verifier regenerates its expectations independently, outside the downloaded tree. The required `test` gate includes this `artifact-transfer` job. Local quick checks cover missing, extra, renamed, nested, corrupted and symlinked files, but only the cloud job exercises GitHub's upload/download service. This check never creates a tag, Release, npm publication or installable CLI package, and does not replace release-package or physical-device acceptance.
 
@@ -51,6 +57,12 @@ The link checker checks local Markdown destinations, heading anchors and HTML re
 The quick suite runs checksum-pinned Actionlint on the main and Homebrew template workflows. Embedded shell/Python lint integrations are disabled explicitly; this is workflow syntax and expression validation. The native suite also builds NativeTextProbe without signing and compiles ContactFaultHost against the current debug Core/RunnerSupport/bridge objects, then runs its fake-transport `--self-test`. None of these checks connects to a device.
 
 The macOS `brand` job installs the pinned [brand dependencies](../scripts/brand/README.md) and runs `.build/brand-venv/bin/python scripts/brand/check.py`. It copies only source inputs into a temporary directory and regenerates all outputs without seeding existing assets. Manifest outputs must be Git-tracked; missing or undeclared tracked/generated files fail. Rebuilt assets and the Runner icon must match their separate baselines byte for byte. Brand-tool, artwork and dependency changes should run this separate command locally too; `scripts/check.py` covers the checker’s regression tests but does not install or require Sharp/Pillow. Automated reports never establish manual visual acceptance.
+
+### CI before publication
+
+Draft releases still run the full `python3 scripts/check.py` command before packaging. The [publication check](../scripts/release/require-ci.py) requires the latest push CI on the exact `main` commit to succeed. If that run skipped any group, run **CI → Run workflow** on `main` and wait for all six jobs to pass on that same commit. Rerunning the push uses the same path selection.
+
+One full run covers the CLI, skill and plugin publications for that commit. A failed push must pass on retry even if manual CI succeeds. If GitHub returns an incomplete job list, use **Re-run all jobs** on the affected run. The npm `verify_only` option retains the push requirement and skips publication.
 
 ## Prepare a physical test
 

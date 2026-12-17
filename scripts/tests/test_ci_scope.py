@@ -1,4 +1,4 @@
-"""Check routing against Git merge trees and execute the actual protected gate."""
+"""Exercise the CI selector and the protected gate with real Git trees."""
 import importlib.util
 import itertools
 import os
@@ -24,9 +24,12 @@ GROUPS = {"brand": "brand", "native": "native", "plugin": "plugin", "artifact": 
 class ScopeTests(unittest.TestCase):
     def setUp(self):
         # Keep Git fixtures separate even when invoked from a hook or an alternate index.
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "GITHUB_"))}
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
+    def git(self, repo, *args):
+        return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                        "-c", "commit.gpgsign=false", *args], cwd=repo, env=self.env, text=True).strip()
 
     def test_plugin_tests_route_with_their_sources(self):
         spec = importlib.util.spec_from_file_location("check", ROOT / "scripts/check.py")
@@ -47,9 +50,12 @@ class ScopeTests(unittest.TestCase):
             ([".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", "scripts/plugin/sync-plugin.py"],
              {"plugin"}),
             (["Runner/Test.swift", "Tests/X.swift", "packages/runner-support/Package.swift"], {"native"}),
+            (["Sources/AppleNativeBridge/AXP/AXPCollection.m", "Tests/NativeTransport/AXPCollectionTests.m",
+              "docs/standard-ax.md"], {"native"}),
             (["scripts/brand/package-lock.json"], {"brand"}),
             (["assets/brand/favicon-64.png"], {"native", "plugin", "brand"}),
             (["Runner/Assets.xcassets/AppIcon.appiconset/AppIcon.png"], {"native", "brand"}),
+            (["Runner/AppIcon.icon/icon.json", "plugins/iphone-use/codex/server.py"], {"brand", "native", "plugin"}),
             (["docs/guide.md", "Sources/a.swift", "skills/iphone-use/scripts/preflight.sh"], {"native", "plugin"}),
         ]:
             with self.subTest(paths=paths):
@@ -69,10 +75,56 @@ class ScopeTests(unittest.TestCase):
                        env={**self.env, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output), **refs})
         return dict(line.split("=") for line in output.read_text().splitlines())
 
-    def test_non_pr_always_runs_every_group_without_history(self):
+    def test_manual_dispatch_always_runs_every_group_without_history(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for event in ("push", "workflow_dispatch"):
-                self.assertEqual(self.invoke(tmp, event), dict.fromkeys(GROUPS, "true"))
+            self.assertEqual(self.invoke(tmp, "workflow_dispatch", GITHUB_REF="refs/heads/main"),
+                             dict.fromkeys(GROUPS, "true"))
+
+    def test_main_push_uses_the_entire_range_and_verifies_the_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def commit(path, content="fixture"):
+                file = repo / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(content)
+                self.git(repo, "add", "--", path)
+                self.git(repo, "commit", "-qm", "fixture")
+                return self.git(repo, "rev-parse", "HEAD")
+
+            def push(before, **overrides):
+                head = self.git(repo, "rev-parse", "HEAD")
+                refs = dict(GITHUB_REF="refs/heads/main", GITHUB_SHA=head, PUSH_AFTER=head,
+                            PUSH_BEFORE=before, PUSH_FORCED="false")
+                return self.invoke(repo, "push", **{**refs, **overrides})
+
+            self.git(repo, "init", "-q")
+            selector = SCRIPT.relative_to(ROOT)
+            base = commit(selector, SCRIPT.read_text())
+            native = commit("Sources/Editor.swift")
+            self.assertEqual(push(base), dict(native="true", plugin="false", brand="false", artifact="false"))
+            plugin = commit("skills/iphone-use/SKILL.md")
+            docs = commit("docs/testing.md")
+            self.assertEqual(push(plugin), dict.fromkeys(GROUPS, "false"))
+            self.assertEqual(push(native), dict(native="false", plugin="true", brand="false", artifact="false"))
+            self.assertEqual(push(base), dict(native="true", plugin="true", brand="false", artifact="false"))
+
+            full = dict.fromkeys(GROUPS, "true")
+            for before in ("", "0" * 40, "a" * 40, "HEAD^", docs):
+                with self.subTest(before=before):
+                    self.assertEqual(push(before), full)
+            self.assertEqual(push(plugin, PUSH_FORCED="true"), full)
+            self.assertEqual(push(plugin, GITHUB_REF="refs/heads/other"), full)
+            for override in (dict(PUSH_AFTER=plugin), dict(PUSH_AFTER=plugin, GITHUB_SHA=plugin)):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    push(plugin, **override)
+
+            self.git(repo, "checkout", "-qb", "other", base)
+            other = commit("docs/other.md")
+            self.assertEqual(push(docs), full)  # The prior tip exists but is not an ancestor.
+            commit(selector, "raise SystemExit('must not run')\n")
+            commit("README.md")
+            self.assertEqual(push(other), full)
 
     def test_shallow_merge_deletions_renames_and_unusual_names(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -81,8 +133,7 @@ class ScopeTests(unittest.TestCase):
             repo.mkdir()
 
             def git(*args):
-                return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                                                "-c", "commit.gpgsign=false", *args], cwd=repo, env=self.env, text=True).strip()
+                return self.git(repo, *args)
 
             git("init", "-q")
             selector = repo / SCRIPT.relative_to(ROOT)
@@ -110,8 +161,10 @@ class ScopeTests(unittest.TestCase):
             clone = root / "checkout"
             git("clone", "-q", "--depth=2", repo.as_uri(), str(clone))
             refs = dict(GITHUB_SHA=merge, BASE_SHA=base, HEAD_SHA=head)
-            self.assertEqual(self.invoke(clone, "pull_request", **refs),
-                             dict(native="true", plugin="true", brand="false", artifact="false"))
+            expected = dict(native="true", plugin="true", brand="false", artifact="false")
+            self.assertEqual(self.invoke(clone, "pull_request", **refs), expected)
+            self.assertEqual(self.invoke(repo, "push", GITHUB_REF="refs/heads/main", GITHUB_SHA=merge,
+                                         PUSH_AFTER=merge, PUSH_BEFORE=base, PUSH_FORCED="false"), expected)
             for key in refs:
                 with self.subTest(key=key), self.assertRaises(subprocess.CalledProcessError):
                     self.invoke(clone, "pull_request", **{**refs, key: "0" * 40})
@@ -133,12 +186,18 @@ class GateTests(unittest.TestCase):
     def test_workflow_wires_each_output_and_result_to_its_own_job(self):
         quick = JOBS["quick"]
         self.assertNotIn("if", quick)
-        self.assertEqual(quick["steps"][0]["with"]["fetch-depth"], "2")
+        self.assertEqual(quick["steps"][0]["with"]["fetch-depth"],
+                         "${{ github.event_name == 'push' && '0' || '2' }}")
+        self.assertEqual(CI["concurrency"]["group"],
+                         "ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}")
         self.assertEqual(quick["steps"][1]["id"], "scope")
         self.assertEqual(quick["steps"][1]["shell"], "bash")
         self.assertEqual(quick["steps"][1]["env"], {
             "BASE_SHA": "${{ github.event.pull_request.base.sha }}",
             "HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
+            "PUSH_BEFORE": "${{ github.event.before }}",
+            "PUSH_AFTER": "${{ github.event.after }}",
+            "PUSH_FORCED": "${{ toJSON(github.event.forced) }}",
         })
         self.assertEqual(CI["permissions"], {"contents": "read"})
         self.assertEqual(CI["on"]["push"]["branches"], ["main"])
@@ -169,20 +228,21 @@ class GateTests(unittest.TestCase):
         return subprocess.run(["/bin/bash", "-e", "-c", JOBS["test"]["steps"][0]["run"]],
                               capture_output=True, env=env).returncode == 0
 
-    def test_only_explicitly_unneeded_pr_jobs_can_skip(self):
+    def test_only_explicit_exclusions_on_pr_and_main_push_can_skip(self):
         for flags in itertools.product((True, False), repeat=len(GROUPS)):
-            env = dict(GITHUB_EVENT_NAME="pull_request", QUICK_RESULT="success")
+            env = dict(QUICK_RESULT="success")
             for key, required in zip(GROUPS, flags):
                 env[key.upper() + "_REQUIRED"] = str(required).lower()
                 env[key.upper() + "_RESULT"] = "success" if required else "skipped"
-            self.assertTrue(self.gate(**env))
-            for event in ("push", "workflow_dispatch"):
-                self.assertEqual(self.gate(**{**env, "GITHUB_EVENT_NAME": event}), all(flags))
-            for key, expected in env.items():
-                if key == "GITHUB_EVENT_NAME":
-                    continue
-                invalid = ("", "invalid") if key.endswith("_REQUIRED") else ("failure", "cancelled", "skipped", "success")
-                for value in invalid:
-                    if value != expected:
-                        with self.subTest(flags=flags, key=key, value=value):
-                            self.assertFalse(self.gate(**{**env, key: value}))
+            for event, ref in (("push", "refs/heads/other"), ("workflow_dispatch", "refs/heads/main")):
+                self.assertEqual(self.gate(GITHUB_EVENT_NAME=event, GITHUB_REF=ref, **env), all(flags))
+            for event, ref in (("pull_request", "refs/pull/1/merge"), ("push", "refs/heads/main")):
+                context = dict(GITHUB_EVENT_NAME=event, GITHUB_REF=ref)
+                self.assertTrue(self.gate(**context, **env))
+                for key, expected in env.items():
+                    invalid = (("", "invalid") if key.endswith("_REQUIRED")
+                               else ("", "failure", "cancelled", "abandoned", "skipped", "success"))
+                    for value in invalid:
+                        if value != expected:
+                            with self.subTest(event=event, flags=flags, key=key, value=value):
+                                self.assertFalse(self.gate(**context, **{**env, key: value}))
