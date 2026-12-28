@@ -1,5 +1,9 @@
 # DeepSeek Harness adapter
 
+For a new authorized Standard app route, check preflight and `devices`. With **Standard local start: available** and a single selected paired USB iPhone, use [continuous execution](task.md) via `start-local --device UDID --stdin --agent-output`. Supply the app, goal and full known read-only route. Keep separate startup steps if required. Use the returned session for follow-up and disconnect it when finished.
+
+In an existing session with **Standard continuous: available**, submit the JSON intent to `run-local oN --session SESSION --stdin --observe --agent-output`. Use `resume-local` for a returned ticket. Leave delegation off unless the user explicitly chooses it.
+
 The `dsh-iphone-use` bundle registers the shared `iphone-use` skill. Use Harness's **bash**, **job_output**, **read**, and **read_image** tools; use the actual exposed schemas if the composition differs. The shell executor must run on the Mac connected to the iPhone, and the filesystem/image reader must access that same Mac's CLI output. A remote or container-only executor is not a local device connection.
 
 When preflight reports **Managed modes: standard and runner**, prefix each shell `connect` and authorized `setup` with `IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1` in both terminals and pipes. Use `1` and `0` respectively for a hidden window or a specific browser. For no preview, or for `connect` on older CLIs, use `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. Preserve this choice on reconnect. Older CLIs ignore unsupported environment variables.

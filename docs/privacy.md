@@ -4,6 +4,10 @@ Device control runs on your Mac and connected iPhone. Your AI client reads scree
 
 [简体中文](privacy.zh-CN.md)
 
+Standard local plans run on the Mac and use Apple Vision for text recognition. The caller receives results and may send them to its model. The Codex adapter requests the current image plus up to four earlier read-only screenshots from the same local run. CLI users can request these with `--include-history`. Local execution does not start another model. Explicit Codex delegation or automatic fallback with permission can also send the task goal, screenshot, compact AX, progress, receipts and collected evidence through the local Codex CLI using the existing ChatGPT login. It opens a separate ephemeral thread per task. This can consume account usage. An ephemeral thread does not determine server retention. Without this option the executor makes no planner request. Requested evidence archives include intermediate frames and the full action receipts.
+
+Continuous search may temporarily use the iPhone clipboard for non-ASCII text and for ASCII queries containing spaces or a mix of letters, numbers or punctuation when the visible keyboard groups letters on single keys. The executor checks ownership before restoring the clipboard. If the result or ownership is uncertain, stop and review the receipt. Use explicit single-step typing when clipboard access is unsuitable.
+
 ## What runs where?
 
 | Component | Responsibility | Data to consider |

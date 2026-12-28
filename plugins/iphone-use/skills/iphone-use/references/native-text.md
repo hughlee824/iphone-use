@@ -1,5 +1,7 @@
 # Standard-mode text
 
+For approved single-line edits to known native fields, prefer [checked steps](batch.md) when available. They check the expected field value against live AX, verify the resulting value and finish a matching clipboard transaction locally. Inspect the final screenshot. The individual commands below apply when the next step needs a decision or a batch cannot establish the required evidence.
+
 Read this once before native text input. Reuse the established executable, execution context, session, keyboard readiness, latest inspected observation and any pending clipboard transaction.
 
 Standard mode registers its USB/RSD keyboard on the first keyboard-backed `type`, `press` or
@@ -45,7 +47,7 @@ To clear the whole field, prefer empty-string replacement. In Codex, pass `mode=
 
 ## Verify and finish
 
-Inspect the returned PNG and AX even when the HID outcome is `unknown`. If a paste permission dialog appears, resolve it within the user's authorization and inspect the result. Permission approval alone cannot establish that text reached the field. If the editor closed or the text is hidden, use bounded UI recovery to reopen the same draft and verify it without typing again or submitting to test the result.
+Inspect the returned PNG and AX even when the HID outcome is `unknown`. The virtual keyboard sends Command-V for clipboard input. An app can also request clipboard access later, even after the original contents have been restored. If a paste permission dialog appears, resolve it within the user's authorization and inspect the result. Permission approval alone cannot establish that text reached the field. If the editor closed or the text is hidden, use bounded UI recovery to reopen the same draft and verify it without typing again or submitting to test the result.
 
 Unicode and multiline auto input use a clipboard transaction. Never discard unbacked content without explicit permission. When `action.result.pasteboard.restorePending=true` (under `result` without `--observe`), use `text-finish oN --transaction TRANSACTION_ID --agent-output` with the current observation and returned transaction ID **only after seeing the intended text**. This asserts caller verification and restores the transaction. Inspect its new observation before submitting or editing again. If verification remains impossible, report the uncertainty and disconnect an owned session for pending clipboard cleanup.
 
