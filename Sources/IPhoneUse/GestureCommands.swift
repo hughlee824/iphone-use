@@ -42,10 +42,11 @@ struct ScreenGuardOptions: ParsableArguments {
             """
     ) var dynamicAnchor: String?
 
-    func fields(coordinateTap: Bool = false) -> [String: Any] {
+    func fields(preserveDefault: Bool = false) -> [String: Any] {
         var value: [String: Any] = ["protect": protect]
-        // Only coordinate taps distinguish a default check from an explicit zero.
-        value["maxRegionChange"] = coordinateTap ? maxRegionChange : (maxRegionChange ?? 0)
+        // Coordinate taps and ordinary swipes keep an explicit zero distinct from
+        // the default. The host still starts with a zero local change threshold.
+        value["maxRegionChange"] = preserveDefault ? maxRegionChange : (maxRegionChange ?? 0)
         value["maxScreenChange"] = maxScreenChange
         value["ignoreRect"] = ignoreRect
         value["dynamicTarget"] = dynamicTarget; value["dynamicAnchor"] = dynamicAnchor
@@ -64,7 +65,7 @@ struct Tap: ParsableCommand {
     @Option(name: .customLong("y"), help: "Vertical screen point coordinate.") var row: Double?
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields(coordinateTap: column != nil && row != nil)
+        var fields = screenGuard.fields(preserveDefault: column != nil && row != nil)
         fields["reference"] = reference
         fields["x"] = column; fields["y"] = row
         try outputAction(
@@ -206,7 +207,8 @@ struct Swipe: ParsableCommand {
         help:
             """
             Speed in XCTest pixels/second, or original screenshot pixels/second for apple-native; 0 < value <=\
-             10000, default 500.
+             10000. Default 500. Standard swipes of at least 120 points with no motion options target 0.4 s\
+             at 500 to 2500 pixels/second. Set 500 for the original speed.
             """
     ) var velocity: Double?
     @Option(help: "Seconds to hold at the start BEFORE moving, not drag duration; 0...5, default 0.")
@@ -214,7 +216,9 @@ struct Swipe: ParsableCommand {
     @Option(help: "Seconds to hold at the end BEFORE lifting; 0...5, default 0.") var holdDuration: Double?
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields()
+        let ordinary = fromX != nil && screenGuard.protect.isEmpty && screenGuard.ignoreRect == nil
+            && velocity == nil && pressDuration == nil && holdDuration == nil
+        var fields = screenGuard.fields(preserveDefault: ordinary)
         fields["reference"] = reference; fields["direction"] = direction
         fields["fromX"] = fromX; fields["fromY"] = fromY; fields["toX"] = toX; fields["toY"] = toY
         fields["velocity"] = velocity; fields["pressDuration"] = pressDuration
