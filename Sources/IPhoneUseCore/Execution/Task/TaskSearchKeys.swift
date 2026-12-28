@@ -1,7 +1,6 @@
 import Foundation
-import CoreFoundation
 
-/// Keystrokes are private to a single delegated query. The route, completion
+/// Keystrokes are private to a single query. The route, completion
 /// proof and user-visible answer always refer to the requested literal text.
 enum TaskSearchKeys: Equatable {
     case marked(String)
@@ -14,7 +13,7 @@ enum TaskSearchKeys: Equatable {
         }
     }
 
-    static func plan(_ text: String, keyboard: TaskKeyboard?) -> Self? {
+    static func plan(_ text: String, keyboard: SystemKeyboard?) -> Self? {
         guard let keyboard, keyboard.pinyin, keyboard.choices.isEmpty else { return nil }
         if let syllables = transcription(text) { return .marked(syllables) }
         // Space would choose the highlighted conversion, which can be a
@@ -49,28 +48,9 @@ enum TaskSearchKeys: Equatable {
     /// Word-level transcription keeps polyphonic readings in context. The
     /// local tokenizer never sends user text to a separate language service.
     static func transcription(_ text: String) -> String? {
-        guard !text.isEmpty, text.utf16.count <= 24,
-              text.unicodeScalars.allSatisfy({ (0x3400...0x4dbf).contains($0.value)
-                  || (0x4e00...0x9fff).contains($0.value) }) else { return nil }
-        let range = CFRangeMake(0, text.utf16.count)
-        guard let tokenizer = CFStringTokenizerCreate(nil, text as CFString, range, kCFStringTokenizerUnitWord,
-                                                      Locale(identifier: "zh_CN") as CFLocale) else { return nil }
-        var end = 0
-        var result = ""
-        while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
-            let span = CFStringTokenizerGetCurrentTokenRange(tokenizer)
-            let attribute = kCFStringTokenizerAttributeLatinTranscription
-            guard span.location == end, span.length > 0,
-                  let word = CFStringTokenizerCopyCurrentTokenAttribute(tokenizer, attribute) as? String,
-                  !word.isEmpty else { return nil }
-            let plain = word.decomposedStringWithCanonicalMapping
-                .replacingOccurrences(of: "u\u{308}", with: "v")
-                .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
-            result += plain
-            end += span.length
-        }
-        guard end == range.length, !result.isEmpty, result.utf8.count <= NativeKeyboard.maximumCharacters,
-              result.utf8.allSatisfy({ (97...122).contains($0) }) else { return nil }
+        guard text.utf16.count <= 24, let words = KeyboardSpelling.words(text) else { return nil }
+        let result = words.map(\.keys).joined()
+        guard result.utf8.count <= NativeKeyboard.maximumCharacters else { return nil }
         return result
     }
 

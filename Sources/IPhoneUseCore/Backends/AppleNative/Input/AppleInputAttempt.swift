@@ -88,6 +88,7 @@ final class AppleInputAttempt {
     func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
         try prepareControls()
+        if let plan = keyboardTextPlan() { textInput = .composition(plan) }
         let check = try checkBeforeInput()
         do {
             return inputReceipt(try dispatch(onInputStarted: onInputStarted), check: check)

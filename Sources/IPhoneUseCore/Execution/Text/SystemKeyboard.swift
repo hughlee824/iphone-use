@@ -3,7 +3,22 @@ import IPhoneUseRunnerSupport
 
 /// Only recognize the system keyboard in the current responder's AX snapshot.
 /// App suggestions, row positions and the user's locale are not input methods.
-struct TaskKeyboard: Codable {
+struct SystemKeyboard: Codable {
+    static let submitKeys: Set<String> = ["send", "post", "发送", "傳送", "送出", "发布", "發佈", "submit"]
+    static let navigationKeys = submitKeys.union(["go", "done", "next", "完成", "前往", "下一项", "下一項"])
+    static let newlineKeys: Set<String> = ["return", "换行", "換行", "newline"]
+
+    struct Layout {
+        let pinyin: Bool
+        let lineBreak: Bool
+
+        init(keys: Set<String>, role: String) {
+            pinyin = !keys.isDisjoint(with: ["选拼音", "選拼音", "拼音", "Pinyin"])
+            lineBreak = role == "text_view" && keys.contains { newlineKeys.contains($0.lowercased()) }
+                && !keys.contains { TaskTarget.isSearch($0) || navigationKeys.contains($0.lowercased()) }
+        }
+    }
+
     struct Choice: Codable, Equatable {
         let key: String
         let word: String
@@ -20,28 +35,32 @@ struct TaskKeyboard: Codable {
     }
     var cells: [Cell]?
     var expand: ScreenRect?
+    var grid: ScreenRect?
     var numbered: Bool { choices.contains { $0.key != " " } }
+
+    static func keyLabels(_ nodes: [AXNode], owner pid: Int) -> Set<String> {
+        Set(nodes.compactMap { node in
+            guard node.role == "key", node.enabled != false, node.confirmedLocalProcessID == pid,
+                  elementClass(node) == "UIAccessibilityElementKBKey",
+                  node.attributes["hidden"] as? Bool != true else { return nil }
+            return node.label.filter { !$0.isWhitespace }
+        })
+    }
 
     static func project(_ nodes: [AXNode], screen: CGRect, png: Data? = nil) -> Self? {
         guard let input = AXNode.keyboardFocus(in: nodes), let pid = input.confirmedLocalProcessID,
               ["search_field", "text_field", "text_view"].contains(input.role) else { return nil }
-        var keys = Set<String>()
-        var cells = [AXNode]()
-        for node in nodes where node.role == "key" || node.role == "cell" {
-            guard node.enabled != false, node.confirmedLocalProcessID == pid else { continue }
-            switch elementClass(node) {
-            case "UIAccessibilityElementKBKey" where node.role == "key" && node.attributes["hidden"] as? Bool != true:
-                keys.insert(node.label.filter { !$0.isWhitespace })
-            case "TUICandidateCell" where node.role == "cell":
-                guard node.attributes["visible"] as? Bool == true, node.attributes["hidden"] as? Bool != true,
-                      let box = NativeTextResponder.rect(node), !box.isEmpty, screen.contains(box) else { continue }
-                cells.append(node)
-            default: continue
-            }
+        let keys = keyLabels(nodes, owner: pid)
+        let cells = nodes.filter { node in
+            guard node.role == "cell", node.enabled != false, node.confirmedLocalProcessID == pid,
+                  elementClass(node) == "TUICandidateCell", node.attributes["visible"] as? Bool == true,
+                  node.attributes["hidden"] as? Bool != true, let box = NativeTextResponder.rect(node),
+                  !box.isEmpty, screen.contains(box) else { return false }
+            return true
         }
         // The soft keys move below the screen once hardware attaches. They
         // can identify a layout but never supply a touch coordinate.
-        let pinyin = !keys.isDisjoint(with: ["选拼音", "選拼音", "拼音", "Pinyin"])
+        let pinyin = Layout(keys: keys, role: input.role).pinyin
         let search = keys.contains(where: TaskTarget.isSearch) && !keys.contains {
             otherActions.contains(TaskString.key($0))
         }
@@ -58,11 +77,26 @@ struct TaskKeyboard: Codable {
 
     private mutating func attachStrip(_ visible: [AXNode], nodes: [AXNode], pid: Int, screen: CGRect) {
         guard !visible.isEmpty else { return }
+        grid = Self.collection(visible, nodes: nodes, owner: pid, screen: screen)
+        let bounds = grid?.cgRect ?? screen
         cells = visible.compactMap { item in
             guard !item.identifier.isEmpty, let rect = NativeTextResponder.rect(item) else { return nil }
-            return Cell(word: item.identifier, rect: ScreenRect(rect))
+            let clipped = rect.intersection(bounds)
+            return clipped.isEmpty ? nil : Cell(word: item.identifier, rect: ScreenRect(clipped))
         }
         expand = Self.expander(nodes, owner: pid, screen: screen)
+    }
+
+    // The expanded keyboard can contain many more rows than AX publishes.
+    // Only scroll the actual visible collection enclosing the candidate cells.
+    private static func collection(_ cells: [AXNode], nodes: [AXNode], owner pid: Int, screen: CGRect) -> ScreenRect? {
+        guard let first = cells.first, let index = first.parent, nodes.indices.contains(index),
+              let cell = NativeTextResponder.rect(first), cells.allSatisfy({ $0.parent == index }) else { return nil }
+        let view = nodes[index]
+        guard elementClass(view) == "TUICandidateCollectionView", view.confirmedLocalProcessID == pid,
+              view.attributes["hidden"] as? Bool != true, let rect = NativeTextResponder.rect(view),
+              rect.height > cell.height * 1.5, screen.contains(rect), rect.intersects(cell) else { return nil }
+        return ScreenRect(rect)
     }
 
     private static func expander(_ nodes: [AXNode], owner pid: Int, screen: CGRect) -> ScreenRect? {
@@ -77,12 +111,10 @@ struct TaskKeyboard: Codable {
         return arrows.count == 1 ? arrows.first : nil
     }
 
-    private static let otherActions = TaskSearchAccessory.conflictingKeys.union([
-        "done", "return", "go", "next", "完成", "换行", "換行", "前往", "下一项", "下一項"
-    ])
+    private static let otherActions = navigationKeys.union(newlineKeys)
 
     private static func elementClass(_ node: AXNode) -> String? {
-        (node.attributes["nativeAttributes"] as? TaskReply)?["5003"] as? String
+        (node.attributes["nativeAttributes"] as? [String: Any])?["5003"] as? String
     }
 
     /// Read the number actually rendered by iOS. A cropped or reordered

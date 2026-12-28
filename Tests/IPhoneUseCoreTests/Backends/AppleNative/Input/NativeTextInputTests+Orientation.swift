@@ -71,7 +71,7 @@ extension NativeTextInputTests {
         XCTAssertThrowsError(try NativeTextInput(text: "abc\t", mode: "insert", method: "paste"))
     }
 
-    func testMultilinePastePreservesBytesAndNeverSynthesizesReturn() throws {
+    func testMultilineWithoutKeyboardContextPreservesBytesForLiteralPaste() throws {
         for text in ["one\ntwo\n", "第一行🙂\n\n末行", "one\r\ntwo", "one\rtwo"] {
             for mode in ["insert", "replace", "append"] {
                 for method in ["auto", "paste"] {
@@ -86,7 +86,7 @@ extension NativeTextInputTests {
                         case .pasteboard(let value) = try NativeTextInput(
                             text: payload, mode: mode, method: method)
                     else {
-                        return XCTFail("Line breaks must never generate keyboard Return reports")
+                        return XCTFail("Without a multiline editor and a newline key, keep literal paste")
                     }
                     XCTAssertEqual(Array(value.utf8), Array(text.utf8))
                 }

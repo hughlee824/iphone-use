@@ -50,7 +50,7 @@ struct TaskFrame: Codable {
     var axLease: String?
     var readingQuiet = false
     var deferredSearchEditor = false
-    var inputKeyboard: TaskKeyboard?
+    var inputKeyboard: SystemKeyboard?
     var keyboard = false
     var interrupted = false
     var applicationSheet: Bool?
@@ -107,7 +107,7 @@ struct TaskFrame: Codable {
                 throw IPhoneUseError("task_frame_missing", "The reading frame is no longer bound to this display")
             }
         }
-        result.inputKeyboard = TaskKeyboard.project(capture.nodes, screen: context.screen.cgRect,
+        result.inputKeyboard = SystemKeyboard.project(capture.nodes, screen: context.screen.cgRect,
                                                     png: capture.screenshot)
         result.keyboard = context.keyboardCount > 0
         if result.bundle == "com.apple.springboard" {

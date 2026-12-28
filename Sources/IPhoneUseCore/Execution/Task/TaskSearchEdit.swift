@@ -43,8 +43,12 @@ struct TaskSearchEdit {
             && focusedBefore && !before.utf8.elementsEqual(text.utf8)
         guard let raw = facts["pasteboard"] else {
             let typed = keystrokes ?? text
-            releasedEdit = released && facts["textInputMethod"] as? String == "ascii-hid"
-                && typed.utf8.allSatisfy { $0 < 128 } && facts["charactersQueued"] as? Int == typed.utf8.count
+            let method = facts["textInputMethod"] as? String
+            let ascii = method == "ascii-hid" && typed.utf8.allSatisfy { $0 < 128 }
+                && facts["charactersQueued"] as? Int == typed.utf8.count
+            let composed = method == "ime-hid" && keystrokes == nil && (facts["charactersQueued"] as? Int ?? 0) > 0
+                && (facts["composition"] as? [String: Int])?["segments"] ?? 0 > 0
+            releasedEdit = released && (ascii || composed)
                 && facts["pasteShortcutQueued"] == nil
                 && (before.isEmpty || facts["editingShortcutQueued"] as? Bool == true)
                 && facts["textMode"] as? String == (before.isEmpty ? "insert" : "replace")

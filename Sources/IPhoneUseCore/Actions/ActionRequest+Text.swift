@@ -28,7 +28,7 @@ extension ActionRequest {
         request["taskSearchRefinement"] as? Bool == true && request["toolbarSearchText"] is String
     }
 
-    func candidateSelection(_ reference: ObservationReference) throws -> TaskKeyboard.Choice? {
+    func candidateSelection(_ reference: ObservationReference) throws -> SystemKeyboard.Choice? {
         guard let raw = request["taskSearchCandidate"] else { return nil }
         guard delegatedSearchEdit, request["textMethod"] as? String == "keys",
               request["mode"] as? String == "insert", request["fieldRect"] == nil,
@@ -37,7 +37,7 @@ extension ActionRequest {
               let marked = (request["expectedText"] ?? request["toolbarSearchText"]) as? String,
               !marked.isEmpty, (request["toolbarSearchText"] != nil) == (reference.node == nil)
         else { throw TaskPlan.invalid }
-        return TaskKeyboard.Choice(key: key, word: word)
+        return SystemKeyboard.Choice(key: key, word: word)
     }
 
     func toolbarValue(_ reference: ObservationReference, touchPaste: Bool) throws -> String? {

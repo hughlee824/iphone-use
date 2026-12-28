@@ -7,7 +7,7 @@ struct TaskPendingComposition {
     let edit: TaskSearchEdit
     let spelling: String
     var committed = ""
-    var expanded = false
+    var pages = KeyboardPages()
     var reviewedValue: String?
     var awaitingClear = false
     var corrections = Set<String>()

@@ -16,7 +16,7 @@ struct DeviceAction {
     let taskSearchEdit: Bool
     let taskSearchSpelling: Bool
     let taskSearchRefinement: Bool
-    let taskSearchCandidate: TaskKeyboard.Choice?
+    let taskSearchCandidate: SystemKeyboard.Choice?
     var touchPaste: Bool { kind == "type" && fields["textMethod"] as? String == "touch-paste" }
     var isKeyboardTextEdit: Bool {
         (kind == "type" && !touchPaste) || (kind == "press" && fields["key"] as? String == "backspace")

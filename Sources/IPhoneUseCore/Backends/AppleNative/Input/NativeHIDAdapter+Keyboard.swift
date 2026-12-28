@@ -95,7 +95,7 @@ extension NativeHIDAdapter {
                 try pauseKeyboard(checkHealth: checkHealth)
                 try sendKeys([]); keysDown = false
                 if index < editingKeys.count { editingQueued = true } else { completed += 1 }
-                try releaseGap(composing && completed < keySets.count, typed: completed, health: checkHealth)
+                try releaseGap(composing, typed: completed, total: keySets.count, health: checkHealth)
             }
             return [
                 "transportStatus": "sent", "verificationStatus": "not_checked", "charactersQueued": completed,
@@ -120,10 +120,11 @@ extension NativeHIDAdapter {
         }
     }
 
-    // Let the IME install its marked range and move the caret before
-    // the next letter. Never extend key-down or pace candidate keys.
-    private func releaseGap(_ composing: Bool, typed: Int, health: () throws -> Void) throws {
-        let gap = composing ? (typed <= 1 ? 0.090 : 0.050) : 0.025
+    // The first letter opens the marked range. The last one can reorder
+    // the candidate strip before the next AX request. Give both the same
+    // key-up interval. Literal keys and selection shortcuts keep their cadence.
+    private func releaseGap(_ composing: Bool, typed: Int, total: Int, health: () throws -> Void) throws {
+        let gap = composing ? (typed <= 1 || typed == total ? 0.090 : 0.050) : 0.025
         try pauseKeyboard(gap, checkHealth: health)
     }
 

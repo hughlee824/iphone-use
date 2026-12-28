@@ -25,9 +25,9 @@ extension AppleDeviceBackend {
                 text: validatedValue(action.fields["text"], as: String.self),
                 mode: validatedValue(action.fields["mode"], as: String.self),
                 method: action.fields["textMethod"] as? String ?? "auto") : nil
-        defer { if textInput?.usesPasteboard == true { pasteboard?.endInputAttempt() } }
-        return try AppleInputAttempt(backend: self, action: action, target: target, textInput: textInput)
-            .run(onInputStarted: onInputStarted)
+        let attempt = try AppleInputAttempt(backend: self, action: action, target: target, textInput: textInput)
+        defer { if attempt.textInput?.usesPasteboard == true { pasteboard?.endInputAttempt() } }
+        return try attempt.run(onInputStarted: onInputStarted)
     }
 
     func requireHID() throws -> NativeHIDAdapter {

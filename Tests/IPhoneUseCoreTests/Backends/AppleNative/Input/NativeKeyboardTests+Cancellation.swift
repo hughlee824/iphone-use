@@ -4,7 +4,7 @@ import AppleNativeBridge
 
 extension NativeKeyboardTests {
 
-    func testCompositionChangesOnlyTheInterKeyGapAndKeepsReportsInOrder() throws {
+    func testCompositionSpacesReleasesThroughTheLastLetterAndKeepsReportsInOrder() throws {
         let keys = try NativeKeyboard.keys(for: "chuntian", mode: "insert")
         func send(_ composing: Bool) throws -> ([Data], [Double]) {
             let transport = KeyboardTransport()
@@ -17,12 +17,15 @@ extension NativeKeyboardTests {
             let facts = try hid.type(keys, composing: composing)
             XCTAssertEqual(facts["charactersQueued"] as? Int, keys.count)
             XCTAssertTrue(facts["keyboardReleaseQueued"] as? Bool == true)
-            return (transport.reports.map { $0.prefix(31) }, times)
+            // The caller requests candidates as soon as type returns.
+            return (transport.reports.map { $0.prefix(31) }, times + [now])
         }
         let normal = try send(false)
         let marked = try send(true)
         XCTAssertEqual(normal.0, marked.0)
         XCTAssertEqual(normal.0.count, keys.count * 2)
+        let end = keys.count * 2
+        XCTAssertEqual(marked.1[end] - marked.1[end - 1], marked.1[2] - marked.1[1], accuracy: 0.001)
         for (index, pair) in zip(normal.1, marked.1).enumerated().dropFirst() {
             let ordinary = pair.0 - normal.1[index - 1], composing = pair.1 - marked.1[index - 1]
             if index.isMultiple(of: 2) {

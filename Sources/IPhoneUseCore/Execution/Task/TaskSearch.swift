@@ -199,8 +199,8 @@ extension TaskExecution {
         var proof = TaskSearchEdit(source: source, field: target, before: before, text: step.text)
         let transaction = try proof.transaction(lastFacts, keystrokes: keyboard?.keys)
         // Some layouts identify themselves only after the first keys.
-        let inline = source.delegated && transaction == nil && edited.frame.inputKeyboard?.numbered == true &&
-            TaskSearchKeys.singleWord(step.text) && proof.markedEditor(on: edited) != nil
+        let inline = source.delegated && lastFacts["composition"] == nil && transaction == nil &&
+            needsLiteralChoice(step.text, proof: proof, page: edited)
         if let spelling = keyboard?.composition ?? (inline ? step.text : nil) {
             let input = TaskPendingComposition(step: step, edit: proof, spelling: spelling)
             let finished = try finishComposition(input, on: edited)
@@ -235,6 +235,11 @@ extension TaskExecution {
         return finished
     }
 
+    private func needsLiteralChoice(_ text: String, proof: TaskSearchEdit, page: TaskPage) -> Bool {
+        page.frame.inputKeyboard?.numbered == true && TaskSearchKeys.singleWord(text)
+            && proof.markedEditor(on: page) != nil
+    }
+
     private func rememberSearchOrigin(on page: TaskPage, editor: TaskElement) {
         guard page.delegated, editor.value == "", !page.frame.visual, !page.frame.interrupted else { return }
         memory.emptySearch(on: page.frame.observation)
@@ -254,7 +259,8 @@ extension TaskExecution {
             if case .marked = input { fields["taskSearchSpelling"] = true }
             fields["text"] = input.keys
             fields["textMethod"] = "keys"
-        } else if controller != nil, field.focused, page.frame.needsLiteralSearchPaste(step.text),
+        } else if controller != nil, field.focused, page.frame.inputKeyboard?.pinyin != true,
+                  page.frame.needsLiteralSearchPaste(step.text),
            !preferSearchKeys(step, field: field, on: page) {
             fields["textMethod"] = "paste"
         }

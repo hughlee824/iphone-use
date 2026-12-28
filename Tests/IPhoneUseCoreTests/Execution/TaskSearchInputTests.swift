@@ -31,6 +31,41 @@ final class TaskSearchInputTests: XCTestCase {
         XCTAssertFalse(host.frame(3, rows).needsLiteralSearchPaste(phrase))
     }
 
+    func testPinyinLayoutKeepsMixedQueriesOnAutomaticInputForBothEntries() throws {
+        try assertAutomaticQuery("side B7", reports: 9, segments: 4)
+        try assertAutomaticQuery("海Blue7", reports: 10, segments: 3)
+    }
+
+    private func assertAutomaticQuery(_ phrase: String, reports: Int, segments: Int) throws {
+        for delegated in [true, false] {
+            let host = try TaskHarness()
+            var start = page(host, 1, value: "", keys: ["ABC", "DEF", "GHI"])
+            start.inputKeyboard = SystemKeyboard(pinyin: true, choices: [])
+            let final = page(host, 2, value: phrase)
+            let input = try host.reply(final, source: "o1", facts: [
+                "keyboardReleaseQueued": true, "textInputMethod": "ime-hid", "textMode": "insert",
+                "charactersQueued": reports, "composition": ["segments": segments, "selections": 2]
+            ])
+            host.replies = try [host.reply(start), input]
+            if delegated {
+                let control = try TaskController(entry: .delegated, fields: ["goal": "Find " + phrase])
+                let route = try TaskRoute(["queries": [phrase], "live": true])
+                control.routeReady = PreparedRoute(stop: {}, prepare: { route })
+                let planner = TaskPlannerStub()
+                planner.decisions = [TaskDecision(steps: [], note: "Reviewed", outcome: .answer)]
+                _ = try host.continuous(control, planner: planner)
+            } else {
+                let control = try TaskController(entry: .local, fields: [
+                    "goal": "Find", "queries": [phrase], "live": true
+                ])
+                _ = try host.continuous(control)
+            }
+            XCTAssertEqual(host.calls, ["batch-inspect", "type"])
+            XCTAssertEqual(host.fields.last?["text"] as? String, phrase)
+            XCTAssertNil(host.fields.last?["textMethod"])
+        }
+    }
+
     func testOnePasteRestoresOnlyItsTransactionAfterVerifyingTheSearchText() throws {
         let host = try TaskHarness()
         let transaction = UUID().uuidString

@@ -91,6 +91,25 @@ final class NativeEditorFocusTests: XCTestCase {
         XCTAssertFalse(target.matchesFocus(current, source: source, screen: screen.insetBy(dx: 1, dy: 1)))
     }
 
+    func testCoveredFocusOnlyBindsIdentityUntilKeyboardRegistration() throws {
+        let covered = field(["visible": false, "externalProcessReference": false])
+        let key = AXNode(index: 1, parent: nil, role: "key", attributes: [
+            "nativeAttributes": ["5003": "UIAccessibilityElementKBKey"], "label": "A",
+            "externalProcessReference": false, "nativeElement": ["pid": 4]
+        ])
+        let capture = CapturedObservation(nodes: [covered, key], metadata: [
+            "axStatus": "available", "axApplicationBundleId": "test.app",
+            "axCleanup": ["connectionLease": ["generation": lease]]
+        ], screenshot: Data())
+        XCTAssertNil(NativeTextResponder(capture))
+        XCTAssertNil(NativeTextResponder(capture, selecting: covered, preparingKeyboard: true))
+        let bound = try XCTUnwrap(NativeTextResponder(capture, preparingKeyboard: true))
+        XCTAssertFalse(bound.matchesFocus(snapshot([covered, key]), source: source, screen: screen))
+        let other = field(["nativeElement": ["pid": 4, "objectID": "22"]])
+        XCTAssertFalse(bound.matchesFocus(snapshot([other]), source: source, screen: screen))
+        XCTAssertTrue(bound.matchesFocus(snapshot([field()]), source: source, screen: screen))
+    }
+
     func testExpiredFocusReadPreservesDispatchDeadline() {
         let budget = NativeCaptureBudget(requestDeadline: 0)
         XCTAssertThrowsError(try NativeInputFrames.focusPayload({

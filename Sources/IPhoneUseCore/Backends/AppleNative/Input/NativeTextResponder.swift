@@ -12,12 +12,21 @@ struct NativeTextResponder: Equatable {
     let field: ScreenRect
     let insertAlias: InsertAlias?
 
-    init?(_ capture: CapturedObservation, selecting selected: AXNode? = nil) {
+    init?(_ capture: CapturedObservation, selecting selected: AXNode? = nil, preparingKeyboard: Bool = false) {
         let metadata = capture.metadata
         guard metadata["axStatus"] as? String == "available", metadata["sourceTruncated"] as? Bool != true,
             let cleanup = metadata["axCleanup"] as? [String: Any],
             let bundle = metadata["axApplicationBundleId"] as? String else { return nil }
-        self.init(nodes: capture.nodes, cleanup: cleanup, bundle: bundle, selecting: selected)
+        // The software keyboard can mark the focused editor as covered. Bind
+        // only its identity here. The existing live read after registration
+        // still requires that same editor to be visible before sending a key.
+        if preparingKeyboard, selected == nil, let node = AXNode.keyboardFocus(in: capture.nodes),
+           node.attributes["visible"] as? Bool == false, node.attributes["hidden"] as? Bool != true,
+           let pid = node.confirmedLocalProcessID, !SystemKeyboard.keyLabels(capture.nodes, owner: pid).isEmpty {
+            self.init(node: node, cleanup: cleanup, bundle: bundle, insertAlias: nil, coveredByKeyboard: true)
+        } else {
+            self.init(nodes: capture.nodes, cleanup: cleanup, bundle: bundle, selecting: selected)
+        }
     }
 
     private init?(nodes: [AXNode], cleanup: [String: Any], bundle: String, selecting selected: AXNode?) {
@@ -36,12 +45,13 @@ struct NativeTextResponder: Equatable {
         self.init(node: node, cleanup: cleanup, bundle: bundle, insertAlias: nil)
     }
 
-    init?(node: AXNode, cleanup: [String: Any], bundle: String, insertAlias: InsertAlias?) {
+    init?(node: AXNode, cleanup: [String: Any], bundle: String, insertAlias: InsertAlias?,
+          coveredByKeyboard: Bool = false) {
         guard !bundle.isEmpty, let connection = cleanup["connectionLease"] as? [String: Any],
             let lease = connection["generation"] as? String, UUID(uuidString: lease) != nil,
             ["text_field", "search_field", "text_view"].contains(node.role),
             node.attributes["externalProcessReference"] as? Bool != true, node.enabled != false,
-            node.attributes["visible"] as? Bool != false,
+            coveredByKeyboard || node.attributes["visible"] as? Bool != false,
             let element = node.attributes["nativeElement"] as? [String: Any],
             let pid = element["pid"] as? Int, pid > 0, let objectID = element["objectID"] as? String,
             let number = UInt64(objectID), number > 0, let field = Self.rect(node) else { return nil }

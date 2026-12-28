@@ -17,12 +17,12 @@ extension TaskSearchValueTests {
         if index == 1 {
             page.searchHint = TaskSearchAccessory.project(indirect(), screen: screen, allowSuggestions: true)
             page.keyboard = true
-            page.inputKeyboard = TaskKeyboard(pinyin: true, choices: [])
+            page.inputKeyboard = SystemKeyboard(pinyin: true, choices: [])
         } else {
             let nodes = indirect(value: value.isEmpty && index == 3 ? nil : value, keys: false)
             page.searchEcho = TaskSearchAccessory.project(nodes, screen: screen, allowSuggestions: true)
             if suggestion { page.searchEcho?.suggestions = [TaskSuggestion(text: "天气", box: ScreenRect(box))] }
-            page.inputKeyboard = TaskKeyboard(pinyin: true, choices: [.init(key: "1", word: "天启")])
+            page.inputKeyboard = SystemKeyboard(pinyin: true, choices: [.init(key: "1", word: "天启")])
         }
         return page
     }
@@ -59,7 +59,7 @@ extension TaskSearchValueTests {
 
     private func exact(_ host: TaskHarness, _ index: Int) -> TaskFrame {
         var choice = toolbarPage(host, index: index, suggestion: true, rendered: true)
-        choice.inputKeyboard = TaskKeyboard(pinyin: true, choices: [.init(key: "4", word: "天气")])
+        choice.inputKeyboard = SystemKeyboard(pinyin: true, choices: [.init(key: "4", word: "天气")])
         return choice
     }
 
