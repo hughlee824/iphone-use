@@ -33,6 +33,7 @@ final class HostRequest {
     }
 
     private static func resolve(_ requestedOperation: String) -> String {
+        if requestedOperation == "task-open" { return "open" }
         if requestedOperation == "preview-start-current" { return "preview-start" }
         return
             ["type-with-method", "type-with-caret"].contains(requestedOperation)
@@ -65,7 +66,7 @@ final class HostRequest {
             !id.isEmpty,
             ([
                 "status", "apps", "open", "terminate", "relaunch", "observe", "inspect", "disconnect",
-                "text-finish", "upgrade-check", "upgrade-disconnect",
+                "text-finish", "batch-inspect", "upgrade-check", "upgrade-disconnect",
                 "viewer-show", "viewer-hide",
                 "text-prepare", "record-start", "record-stop", "preview-start", "preview-stop"
             ] + DeviceAction.operations).contains(operation)
@@ -76,6 +77,14 @@ final class HostRequest {
         return true
     }
     func validateApp() -> Bool {
+        if requestedOperation == "task-open" {
+            guard config.backend == "apple-native", request["includeTaskFrame"] as? Bool == true,
+                  request["reference"] is String, TaskPlan.text(request["app"], max: 255) != nil else {
+                reject("invalid_app_query", "Use the current Standard observation and exact app name or ID")
+                return false
+            }
+            return true
+        }
         if appAction {
             guard let bundle = request["bundleId"] as? String,
                 bundle.range(of: "^[A-Za-z0-9][A-Za-z0-9.-]{0,254}\\z", options: .regularExpression) != nil

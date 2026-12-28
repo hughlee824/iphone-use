@@ -8,7 +8,8 @@ final class HostRequestExecution {
     let admission: HostRequest
     var response: [String: Any]
     var automaticPreview: PreparedActionPreview?
-    var previousObservation: String?
+    var sourceEditor: NativeTextResponder?
+    let engine: DeviceExecution
     var effective: Bool
     var textObservationOptions: NativeTextObservationOptions?
     var postActionSourceContext: ScreenContext?
@@ -29,6 +30,7 @@ final class HostRequestExecution {
     init(host: SessionHost, admission: HostRequest) {
         self.host = host
         self.admission = admission
+        engine = DeviceExecution(observations: host.observations)
         diagnosticID = UUID(uuidString: admission.id)?.uuidString ?? UUID().uuidString
         response = ["id": admission.id, "session": host.config.session, "ok": true]
         effective = admission.appAction
@@ -45,17 +47,25 @@ final class HostRequestExecution {
         }
         defer { native?.diagnosticGuardFrame = nil }
         do {
+            try host.taskControl.admit(self)
             try checkPendingPaste()
             try dispatch()
         } catch {
             recordFailure(error)
         }
         captureAfterAction()
+        attachBatchFrame()
+        attachTaskFrame()
         enrichRecovery()
+        host.taskControl.noteLoss(self)
         recordEvent(elapsedMs: (ProcessInfo.processInfo.systemUptime - started) * 1000, guardPNG: guardPNG)
     }
 
     func checkPendingPaste() throws {
+        if action?.expectedText != nil, let status = (backend as? AppleDeviceBackend)?.pasteboard?.status,
+            status["restorePending"] as? Bool == true || status["writeUncertain"] as? Bool == true {
+            throw IPhoneUseError("native_pasteboard_pending", "Resolve the existing clipboard transaction first")
+        }
         if touchPaste.pending,
             appAction || operation == "text-prepare" || ["focus", "clear", "type", "press"].contains(operation) {
             throw IPhoneUseError(
@@ -76,6 +86,7 @@ final class HostRequestExecution {
             "relaunch": appLifecycle,
             "observe": observe,
             "inspect": inspect,
+            "batch-inspect": inspectBatch,
             "preview-start": preview,
             "preview-stop": preview,
             "viewer-show": viewer,

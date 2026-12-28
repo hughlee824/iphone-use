@@ -5,6 +5,8 @@ import AppleNativeBridge
 
 private final class RegistrationTransport: NativeTransport {
     var services: [[String: Any]] = []
+    var inventoryCount = 0
+    var nextInventory: [[String: Any]]?
     var creations = 0, removals = 0
     var reports: [Data] = []
     var destinations: [UInt64] = []
@@ -21,7 +23,11 @@ private final class RegistrationTransport: NativeTransport {
     func request(_ message: [String: Any], timeout: TimeInterval) throws -> [String: Any] {
         guard !closed else { throw RegisteredKeyboard.invalid }
         let payload = try XCTUnwrap(message["payload"] as? [String: Any])
-        if payload["connectedServices"] != nil { return ["connectedServices": services] }
+        if payload["connectedServices"] != nil {
+            inventoryCount += 1
+            defer { if let nextInventory { services = nextInventory } }
+            return ["connectedServices": services]
+        }
         let create = try XCTUnwrap(payload["createService"] as? [String: Any])
         let service = try XCTUnwrap(create["_0"] as? [String: Any])
         let id = try XCTUnwrap(service["_ServiceID"] as? ASNativeUnsigned).value
@@ -51,6 +57,75 @@ private final class RegistrationTransport: NativeTransport {
 }
 
 final class RegisteredKeyboardTests: XCTestCase {
+    private func prepared(_ old: RegistrationTransport) throws -> NativeHIDAdapter {
+        old.services = KeyboardTransport().services
+        let input = NativeHIDAdapter(transport: old, cancellation: NativeCancellation())
+        try input.prepare()
+        input.registeredKeyboard = RegisteredKeyboard(transport: old)
+        try input.prepareKeyboard()
+        old.closed = true
+        return input
+    }
+
+    func testTerminalHIDWithKeyboardChecksTwiceAndRegistersOnlyOnFutureDemand() throws {
+        let old = RegistrationTransport(), fresh = RegistrationTransport()
+        let input = try prepared(old)
+        fresh.services = KeyboardTransport().services
+        let replacement = try NativeHIDRecovery.replace(input, display: nil) { fresh }
+        XCTAssertEqual(replacement.facts["previousKeyboard"] as? String, "absent_in_new_inventories")
+        XCTAssertEqual(fresh.inventoryCount, 2)
+        XCTAssertFalse(replacement.adapter.keyboardReady)
+        XCTAssertEqual(fresh.creations, 0)
+        XCTAssertTrue(fresh.reports.isEmpty && old.reports.isEmpty)
+        XCTAssertEqual(fresh.removals + old.removals, 0)
+        try replacement.adapter.prepareKeyboard()
+        XCTAssertEqual(fresh.creations, 1)
+        XCTAssertEqual(old.creations, 1)
+        XCTAssertTrue(replacement.adapter.keyboardReady)
+    }
+
+    func testAmbiguousOrChangedInventoryClosesCandidateWithoutCleanupOrTyping() throws {
+        let ordinary = KeyboardTransport().services
+        let old = RegistrationTransport()
+        let input = try prepared(old)
+        var renamed = try XCTUnwrap(old.services.last)
+        renamed["_ServiceID"] = 54321
+        var changed = ordinary
+        changed[0]["_ServiceID"] = 333
+        for bad in [old.services, ordinary + [renamed], ordinary + [[:]], ordinary + [ordinary[1]], changed] {
+            let fresh = RegistrationTransport()
+            fresh.services = ordinary
+            fresh.nextInventory = bad
+            XCTAssertThrowsError(try NativeHIDRecovery.replace(input, display: nil) { fresh })
+            XCTAssertTrue(fresh.closed)
+            XCTAssertEqual(fresh.creations + fresh.removals + old.removals, 0)
+            XCTAssertTrue(fresh.reports.isEmpty)
+        }
+    }
+
+    func testRecoveryCannotMaskAmbiguousRegistrationCancellationOrUnreleasedInput() throws {
+        let old = RegistrationTransport()
+        let input = try prepared(old)
+        let mutations: [(NativeHIDAdapter) -> Void] = [
+            { $0.keysDown = true }, { $0.contact = (5, 8) }, { $0.inputUncertain = true },
+            { $0.releaseUncertain = true }, { $0.keyboardID = nil }, { $0.cancellation.cancel() }
+        ]
+        for change in mutations {
+            let channel = RegistrationTransport(), candidate = try prepared(channel)
+            change(candidate)
+            XCTAssertThrowsError(try NativeHIDRecovery.replace(candidate, display: nil) {
+                XCTFail("Unsafe replacement")
+                return RegistrationTransport()
+            })
+        }
+        old.closed = false
+        XCTAssertThrowsError(try NativeHIDRecovery.replace(input, display: nil) {
+            XCTFail("Healthy control should remain untouched")
+            return RegistrationTransport()
+        })
+        XCTAssertFalse(old.closed)
+    }
+
     func testPreparationReportsOnlyTheCurrentRegistrationAttempt() throws {
         for warm in [true, false] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

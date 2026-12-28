@@ -172,7 +172,7 @@ struct NativeInputPreflight {
             else { throw ScreenGuard.Failure.contextChanged }
         }
         context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
-        let image = try ScreenImage(png: frame.screenshot)
+        let image = try frame.decodedInputImage ?? ScreenImage(png: frame.screenshot)
         let comparisonImage: ScreenImage
         if let fieldGuard, let caretGuard {
             comparisonImage = try fieldGuard.screenComparisonImage(image, caret: caretGuard, context: context)

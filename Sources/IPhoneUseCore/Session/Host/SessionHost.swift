@@ -7,6 +7,7 @@ final class SessionHost {
     let config: HostConfiguration
     let backend: SessionBackend
     let touchPaste: TouchPasteSession
+    let taskControl = TaskControlSession()
     let observations: ObservationCache
     private let upgrade = HostUpgrade()
     private let control = DispatchQueue(label: "iphone-use.host.control")

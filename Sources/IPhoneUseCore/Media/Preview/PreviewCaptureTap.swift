@@ -20,7 +20,11 @@ extension PreparedPreviewFrame {
               let decision = receipt["decision"] as? Double, let times = receipt["completed"] as? [Double]
         else { throw PreviewSampleClient.unavailable }
         let sample = try JSONDecoder().decode(PreviewFrameDescriptor.self, from: jsonData(selection))
-        guard stability["algorithm"] as? String == NativePostActionStability.Policy.previewWindow.algorithm,
+        let algorithm = stability["algorithm"] as? String
+        let reader = request.readerPair == true && request.validFloor
+            && ((algorithm == PreviewReadingPair.algorithm && times.count >= 2)
+                || PreviewReadingWindow.qualifies(stability, count: times.count))
+        guard algorithm == NativePostActionStability.Policy.previewWindow.algorithm || reader,
             sample.firstPacket >= request.earliestFirstPacket, sample.rotation == request.rotation,
             times.last == sample.completed,
             times.count == stability["samples"] as? Int, sample.completed <= decision else {
@@ -45,18 +49,21 @@ extension NativePreview {
             send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return
         }
         publishTapPin(connection) { expected in
-            try self.settleTap(request, generation: expected, connection: connection)
+            if request.readerPair == true {
+                return try self.settleReader(request, generation: expected, connection: connection)
+            }
+            return try self.settleTap(request, generation: expected, connection: connection)
         }
     }
 
     func publishTapPin(_ connection: NWConnection,
                        make: @escaping (String) throws -> (pin: PreviewPinnedFrame, receipt: Data)) {
-        selectionPending = true
+        selectionConnection = ObjectIdentifier(connection)
         let expected = generation, geometryEpoch = observationGeometryEpoch
         encoderQueue.async { [self] in
             let result = try? make(expected)
             queue.async { [self] in
-                selectionPending = false
+                selectionConnection = nil
                 guard !closed, generation == expected, observationGeometryEpoch == geometryEpoch,
                     receiver?.health()["healthy"] as? Bool == true,
                     let result, result.pin.binding == bindingGeneration,
@@ -64,7 +71,7 @@ extension NativePreview {
                     send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return
                 }
                 pinnedFrame = result.pin
-                if result.pin.tapReference?.homeGuard != nil {
+                if result.pin.tapReference?.transitionGuard != nil {
                     let id = result.pin.id
                     queue.asyncAfter(deadline: .now() + 2) { [weak self] in
                         if self?.pinnedFrame?.id == id { self?.pinnedFrame = nil }
@@ -78,6 +85,7 @@ extension NativePreview {
     private func settleTap(_ request: PreviewTapRequest, generation: String, connection: NWConnection) throws
         -> (pin: PreviewPinnedFrame, receipt: Data) {
         var latest: Candidate?, completed: [Double] = []
+        var navigationPackets: [Double] = []
         var lastRead = request.release
         let context = try jsonObject(JSONEncoder().encode(request.context))
         let region = queue.sync {
@@ -86,26 +94,32 @@ extension NativePreview {
         }
         let baseline = try queue.sync { try self.takeHomeGuard(request, generation: generation) }
         var awaitingChange = baseline
+        let started = ProcessInfo.processInfo.systemUptime
         let frame = try NativePostActionStability.capture(policy: .previewWindow, previewGeneration: generation,
-            earliestFirstPacket: request.earliestFirstPacket, ignoring: request.ignoring,
+            reading: request.reading == true, earliestFirstPacket: request.earliestFirstPacket,
+            ignoring: request.ignoring,
             sourceContext: request.context, persistentRegion: region, homeChanged: baseline?.changed,
             checkCancellation: {}, sample: { cutoff in
-                while ProcessInfo.processInfo.systemUptime < cutoff {
-                    if let candidate = try self.queue.sync(execute: {
-                        try self.tapCandidate(request, generation: generation, after: &lastRead,
-                                              connection: connection)
-                    }) {
-                        try baseline?.verifyOrientation(of: candidate.sample)
-                        let pixels = try self.decodedTapPixels(candidate, generation: generation, context: context)
-                        if let baseline = awaitingChange {
-                            guard try baseline.changed(to: pixels.fingerprint()) else { continue }
-                            awaitingChange = nil
-                        }
-                        completed.append(candidate.sample.completed)
-                        latest = candidate
-                        return pixels
+                let deadline = request.candidateDeadline(started: started, cutoff: cutoff, hasFrame: latest != nil,
+                                                         times: navigationPackets)
+                while let candidate = try self.nextTapCandidate(request, generation: generation, after: &lastRead,
+                                                                 connection: connection, until: deadline) {
+                    try baseline?.verifyOrientation(of: candidate.sample)
+                    let pixels = try self.decodedTapPixels(candidate, generation: generation, context: context)
+                    if let baseline = awaitingChange {
+                        guard try baseline.changed(to: pixels.fingerprint()) else { continue }
+                        awaitingChange = nil
                     }
-                    Thread.sleep(forTimeInterval: 0.004)
+                    if request.navigationReceipt == true {
+                        if let prior = latest?.sample, !candidate.sample.succeeds(prior)
+                            || prior.decoderOrientationEpoch != candidate.sample.decoderOrientationEpoch {
+                            navigationPackets.removeAll(keepingCapacity: true)
+                        }
+                        navigationPackets.append(candidate.sample.firstPacket)
+                    }
+                    completed.append(candidate.sample.completed)
+                    latest = candidate
+                    return pixels
                 }
                 throw IPhoneUseError("capture_timeout", "No distinct post-release decoded frame before the deadline")
             })
@@ -114,9 +128,18 @@ extension NativePreview {
             let stability = frame.metadata["postActionStability"] else { throw PreviewSampleClient.unavailable }
         var pin = latest.pin
         pin.tapReference = try PreviewTapReference(request: request, sample: latest.sample,
-                                                   pixels: frame.fingerprint(), homeGuard: baseline)
+                                                   pixels: frame.fingerprint(), transitionGuard: baseline)
         return (pin, try jsonData(["selected": jsonObject(JSONEncoder().encode(latest.sample)),
                                      "completed": completed, "stability": stability, "decision": decision]))
+    }
+
+    func nextTapCandidate(_ request: PreviewTapRequest, generation: String, after lastRead: inout Double,
+                          connection: NWConnection, until deadline: Double) throws -> Candidate? {
+        try frameEvents.wait(until: deadline) { _ in
+            try queue.sync {
+                try tapCandidate(request, generation: generation, after: &lastRead, connection: connection)
+            }
+        }
     }
 
     // Called on the preview queue. The immutable candidate can be rendered off-queue.

@@ -12,11 +12,16 @@ extension AppleDeviceBackend {
         try observeTextOrScreen(options)
     }
     func observeAfterTextEdit(_ options: NativeTextObservationOptions?) throws -> CapturedObservation {
+        try observeEdit(options, overlapping: false)
+    }
+
+    func observeEdit(_ options: NativeTextObservationOptions?, overlapping: Bool) throws -> CapturedObservation {
         let started = ProcessInfo.processInfo.systemUptime
         let diagnostics = NativePostActionDiagnostics.fromEnvironment()
         do {
-            let frame = try observeWithPreview(options: options, axFirst: true) {
-                try self.captureAXP(textOptions: options, deadline: started + 30, axFirst: true)
+            let frame = try observeWithPreview(options: options, axFirst: true, overlapEditor: overlapping) {
+                try self.captureAXP(textOptions: options, deadline: started + 30, axFirst: true,
+                                    overlapEditor: overlapping)
             }
             diagnostics?.record(frame, phase: "finalObservation", started: started)
             return diagnostics?.complete(frame) ?? frame
@@ -30,16 +35,23 @@ extension AppleDeviceBackend {
         actionKind: String?,
         textOptions: NativeTextObservationOptions?, ignoring: ScreenRect?, sourceContext: ScreenContext?
     ) throws -> CapturedObservation {
+        try observeNativeAction(actionKind: actionKind, textOptions: textOptions, ignoring: ignoring,
+                                sourceContext: sourceContext, demand: .full)
+    }
+
+    func observeNativeAction(actionKind: String?, textOptions: NativeTextObservationOptions?, ignoring: ScreenRect?,
+                             sourceContext: ScreenContext?, demand: AXDemand) throws -> CapturedObservation {
         let deadline = ProcessInfo.processInfo.systemUptime + 30
         let diagnostics = NativePostActionDiagnostics.fromEnvironment()
-        let adjacentTap = actionKind == "tap"
+        let policy = NativePostActionStability.Policy.native(for: actionKind, adaptive: adaptiveExecution)
+        let selected = policy != .conventional
         let tapDisplay = NativeTapFrameWorker.DisplayHistory()
         do {
             let captured = try NativePostActionStability.capture(
-                policy: adjacentTap ? .adjacentTap : .conventional,
+                policy: policy,
                 ignoring: ignoring, sourceContext: sourceContext, checkCancellation: { try self.cancellation.check() },
                 sample: { cutoff in
-                    if adjacentTap {
+                    if selected {
                         return try tapDisplay.sample { noteDisplay in
                             try self.stabilitySample(until: deadline, startBefore: cutoff, noteDisplay: noteDisplay,
                                 textOptions: textOptions, diagnostics: diagnostics)
@@ -49,8 +61,9 @@ extension AppleDeviceBackend {
                         textOptions: textOptions, diagnostics: diagnostics)
                 })
             diagnostics?.stability = captured.metadata["postActionStability"]
-            if adjacentTap {
-                let result = try captureAXP(selected: captured, textOptions: textOptions, deadline: deadline)
+            if selected {
+                let result = try captureAXP(selected: captured, textOptions: textOptions, deadline: deadline,
+                                            refreshAfterReconnect: true, demand: demand)
                 return diagnostics?.complete(result) ?? result
             }
             let started = ProcessInfo.processInfo.systemUptime
@@ -95,14 +108,16 @@ extension AppleDeviceBackend {
         return frame
     }
 
-    func accessibilityRead(device: String, deadline: TimeInterval, hit point: CGPoint? = nil)
+    func accessibilityRead(device: String, deadline: TimeInterval, hit point: CGPoint? = nil,
+                           demand: AXDemand = .full)
         -> (() -> Bool) throws -> [String: Any] {
         let reader = axpReader, cancellation = cancellation
+        let policy: AXDemand = adaptiveExecution && point == nil ? demand : .full
         return { cancelled in
             guard let reader else {
                 throw IPhoneUseError("axp_runtime_unavailable", "Native AXP reader unavailable; use the screenshot")
             }
-            return try reader.read(device: device, focusPoint: point, cancelled: {
+            return try reader.read(device: device, focusPoint: point, demand: policy, cancelled: {
                 cancelled() || cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline
             })
         }
@@ -111,21 +126,24 @@ extension AppleDeviceBackend {
     func captureAXP(
         previous: CapturedObservation? = nil, selected: CapturedObservation? = nil,
         textOptions: NativeTextObservationOptions?, deadline: TimeInterval, hit point: CGPoint? = nil,
-        axFirst: Bool = false
+        axFirst: Bool = false, overlapEditor: Bool = false, refreshAfterReconnect: Bool = false,
+        demand: AXDemand = .full
     ) throws -> CapturedObservation {
         guard let cli else { throw IPhoneUseError("backend_unavailable", "Native backend not started") }
         let cancellation = cancellation
-        let read = accessibilityRead(device: cli.device, deadline: deadline, hit: point)
+        let read = accessibilityRead(device: cli.device, deadline: deadline, hit: point, demand: demand)
+        let screen = {
+            try self.capture(textOptions: textOptions,
+                             budget: NativeCaptureBudget(requestDeadline: deadline, purpose: .observation))
+        }
         if let selected {
             return try AXPObservation.captureSelected(selected, device: cli.device, generation: generation,
-                read: { try read { false } }, checkCancellation: { try cancellation.check() })
+                refresh: refreshAfterReconnect ? screen : nil, read: { try read { false } },
+                checkCancellation: { try cancellation.check() })
         }
-        return try AXPObservation.capture(
-            device: cli.device, generation: generation, previous: previous, axFirst: axFirst, read: read, screenshot: {
-                return try self.capture(
-                    textOptions: textOptions,
-                    budget: NativeCaptureBudget(requestDeadline: deadline, purpose: .observation))
-            }, checkCancellation: { try self.cancellation.check() })
+        return try AXPObservation.capture(device: cli.device, generation: generation, previous: previous,
+            axFirst: axFirst, overlapTransition: overlapEditor, read: read, screenshot: screen,
+            checkCancellation: { try cancellation.check() })
     }
     func capture(
         textOptions: NativeTextObservationOptions? = nil, budget: NativeCaptureBudget? = nil

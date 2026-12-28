@@ -74,6 +74,7 @@ extension NativePreviewTests {
                             preview: NativePreview, prepared: PreparedPreviewFrame, started: Double) throws {
         XCTAssertEqual(guarded.metadata["captureStartedUptime"] as? Double, newer.firstPacketAt)
         XCTAssertEqual(guarded.validatedPixels?.hash, try FrameFingerprint(png: guarded.screenshot).hash)
+        XCTAssertNotNil(guarded.decodedInputImage)
         preview.queue.sync { preview.jpeg = Data([1]); preview.jpegRotation = "rot0" }
         XCTAssertNoThrow(try prepared.verifyGuardFrame(guarded, deadline: started + 1.5))
         XCTAssertThrowsError(try prepared.verifyGuardFrame(guarded, deadline: started))

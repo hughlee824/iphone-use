@@ -207,6 +207,9 @@ public enum SessionClient {
                 "id": id, "session": session, "ok": false,
                 "error": ["code": "session_unavailable", "message": String(describing: error)]
             ]
+            if !uncertain, !FileManager.default.fileExists(atPath: paths.socket) {
+                response["hint"] = "Compare --session exactly with this task's connect receipt before continuing."
+            }
             if disconnect && uncertain {
                 response["cleanupConfirmed"] = false
                 response["outcome"] = "unknown"
@@ -214,7 +217,7 @@ public enum SessionClient {
                 response["outcome"] = "not_dispatched"
             }
             if [
-                "open", "terminate", "relaunch", "text-finish", "text-prepare", "text-prepare-scoped",
+                "open", "task-open", "terminate", "relaunch", "text-finish", "text-prepare", "text-prepare-scoped",
                 "text-prepare-rsd",
                 "type-with-method", "record-start", "record-stop", "preview-start",
                 "preview-start-current", "preview-stop", "viewer-show", "viewer-hide"

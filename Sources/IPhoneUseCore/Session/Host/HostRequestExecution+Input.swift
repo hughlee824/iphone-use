@@ -5,10 +5,8 @@ extension HostRequestExecution {
     func prepareText() throws {
         // Bind preparation to a fresh observation, even when the selected
         // keyboard is already ready. Preparation does not focus a field.
-        previousObservation = observations.beginAction()
         effective = true
-        response["result"] = try backend.prepareText()
-        observations.finishAction(previous: previousObservation, dispatched: true)
+        response["result"] = try engine.dispatch { try backend.prepareText() }
         response["outcome"] = "completed"
         response["requiresObservation"] = true
     }
@@ -23,16 +21,18 @@ extension HostRequestExecution {
         let transaction = validatedValue(request["transaction"], as: String.self)
         let result: [String: Any]
         if touchPaste.pending || touchPaste.owns(transaction) {
-            result = try touchPaste.finish(
-                transaction: transaction,
-                observedAt: validatedValue(metadata["hostStoredAtUptime"], as: Double.self))
+            result = try engine.dispatch {
+                try touchPaste.finish(
+                    transaction: transaction,
+                    observedAt: validatedValue(metadata["hostStoredAtUptime"], as: Double.self))
+            }
         } else {
             guard config.backend == "apple-native" else {
                 throw IPhoneUseError(
                     "invalid_text_transaction",
                     "No matching touch-paste transaction exists in this Runner session")
             }
-            result = try backend.finishText(transaction: transaction, observation: metadata)
+            result = try engine.dispatch { try backend.finishText(transaction: transaction, observation: metadata) }
         }
         response["result"] = result
         effective = true
@@ -63,33 +63,33 @@ extension HostRequestExecution {
                     "native_pasteboard_pending",
                     "Finish the existing native clipboard transaction before touch-paste")
             }
-            previousObservation = observations.beginAction()
             effective = true
-            response["result"] = try touchPaste.stage(
-                validatedValue(action!.fields["text"], as: String.self),
-                observation: action!.reference.observation)
-            observations.finishAction(previous: previousObservation, dispatched: true)
+            response["result"] = try engine.dispatch {
+                try touchPaste.stage(validatedValue(action!.fields["text"], as: String.self),
+                                     observation: action!.reference.observation)
+            }
             response["outcome"] = "prepared"
             response["requiresObservation"] = true
             return
         }
-        let target = try observations.resolveTarget(for: action!)
+        var target = try observations.resolveTarget(for: action!, readingLease: readingLease)
+        target.delegatedTap = host.taskControl.ownsNavigation(self, action: action!)
         try prepareActionPreview(target)
+        sourceEditor = target.textEditor
         if ["type", "press"].contains(action!.kind), let field = action!.textRegion {
             textObservationOptions = NativeTextObservationOptions(
                 field: field, ignoring: action!.ignoredScreenRect)
         }
-        previousObservation = observations.beginAction()
         effective = true
         let previewGesture = NativePreviewGesture(
             action: action!, target: target,
             previewRotation: backend.previewGestureRotation)
-        response["result"] = try backend.perform(action!, target: target) { [backend] in
-            // The backend signals only after validation, at input dispatch.
-            // A later failure must not delay or replay this visual receipt.
-            if let gesture = previewGesture { backend.showPreviewGesture(gesture) }
+        response["result"] = try engine.dispatch {
+            try backend.perform(action!, target: target) { [backend] in
+                // Only the backend can signal the actual dispatch boundary.
+                if let gesture = previewGesture { backend.showPreviewGesture(gesture) }
+            }
         }
-        observations.finishAction(previous: previousObservation, dispatched: true)
         response["outcome"] = "completed"
         if config.backend == "apple-native",
             (response["result"] as? [String: Any])?["transportStatus"] as? String == "sent" {
@@ -129,6 +129,16 @@ extension HostRequestExecution {
             automaticPreview = PreparedActionPreview(frame: frame, rotation: rotation, kind: kind,
                                                       protectedBounds: bounds,
                                                       homeGuardLease: kind == .home ? lease : nil)
+            if let action, kind != .home {
+                automaticPreview?.demand = AXDemand.afterGesture(action, gesture: target.gesture,
+                    requireFull: request["includeBatchFrame"] as? Bool == true)
+                automaticPreview?.taskNavigationReceipt = kind == .tap && action.ignoredScreenRect == nil
+                    && request["includeTaskFrame"] as? Bool == true && request["taskNavigationReceipt"] as? Bool == true
+                if automaticPreview?.demand == .reading, request["visualReceipt"] as? Bool == true {
+                    automaticPreview?.readingLease = readingLease
+                    automaticPreview?.delegatedReading = target.delegatedSwipe && readingLease != nil
+                }
+            }
         }
         response["tapPreviewWarmup"] = warmup.reportedStatus
     }

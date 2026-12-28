@@ -141,3 +141,32 @@ extension AgentOutputTests {
         XCTAssertEqual(try jsonData(fallback), try jsonData(source))
     }
 }
+
+extension AgentOutputTests {
+    func testOnlyStableMatchingPostInputEvidenceCanExplainAnUnacknowledgedSend() throws {
+        let action: [String: Any] = [
+            "mode": "standard", "outcome": "unknown", "requiresObservation": true, "ok": false,
+            "error": ["code": "native_input_unacknowledged"],
+            "result": ["afterObservationID": "o3", "transportStatus": "sent"]
+        ]
+        var fresh = observation
+        fresh.removeValue(forKey: "phase")
+        fresh["stability"] = ["stable": true]
+        func hint(_ frame: [String: Any]) throws -> String {
+            let compact = AgentOutput.summarize(["action": action, "observation": frame])
+            let summary = try XCTUnwrap(compact["agentSummary"] as? [String: Any])
+            XCTAssertEqual(summary["automaticReplayAllowed"] as? Bool, false)
+            XCTAssertEqual(summary["outcome"] as? String, "unknown")
+            XCTAssertEqual((compact["action"] as? [String: Any])?["requiresObservation"] as? Bool, true)
+            return summary["recoveryHint"] as? String ?? ""
+        }
+        XCTAssertTrue(try hint(fresh).contains("observation o3"))
+        for change: [String: Any] in [
+            ["phase": "pre_input_rejection"], ["ok": false], ["stability": ["stable": false]],
+            ["result": ["observation": "o2", "screenshot": "p", "text": "x", "refs": "current"]],
+            ["result": ["observation": "o3", "text": "x", "refs": "current"]]
+        ] {
+            XCTAssertFalse(try hint(fresh.merging(change) { $1 }).contains("observation o3"))
+        }
+    }
+}

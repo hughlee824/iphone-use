@@ -65,7 +65,9 @@ extension AppleInputAttempt {
         if !focused {
             guard let check = try editor.focusTapCheck(
                 in: frame, selecting: selected, guard: requireVisualGuard(), context: screenContext,
-                switchingFrom: editorContext
+                switchingFrom: editorContext,
+                allowLocalSearch: backend.adaptiveExecution && !action.explicitGlobalGuard
+                    && !action.explicitRegionGuard
             ) else {
                 throw focusFailure("The focus point no longer matches the observed editor", frame)
             }
@@ -83,11 +85,15 @@ extension AppleInputAttempt {
     }
 
     func confirmTextFocus(stage: String, budget: NativeCaptureBudget) throws -> [String: Any] {
-        // Registering a hardware keyboard can asynchronously hide the software keyboard and
-        // change the responder. Require two independent matches before the first side effect.
         try budget.beginValidation(source: NativeCaptureBudget.focusSource)
-        return try Self.checkEditorStages(stage, registered: registeredKeyboardDuringInput) {
-            try self.checkEditorFocus(stage: $0, budget: budget)
+        let plan = editorCheck
+        // This is the final live focus read, including the expected search
+        // value, after registration. No intermediate action needs a second read.
+        let joinSearch = stage == "before_clipboard" || stage == "before_input"
+        let joined = registeredKeyboardDuringInput
+            && ((joinSearch && focusedTaskSearch) || plan?.joinsRegistration(stage: stage, input: textInput) == true)
+        return try Self.checkEditorStages(stage, registered: registeredKeyboardDuringInput && !joined) {
+            try self.checkEditorFocus(stage: $0, budget: budget, plan: plan, joined: joined)
         }
     }
 
@@ -96,13 +102,26 @@ extension AppleInputAttempt {
         return try check(stage)
     }
 
-    private func checkEditorFocus(stage: String, budget: NativeCaptureBudget) throws -> [String: Any] {
+    private func checkEditorFocus(stage: String, budget: NativeCaptureBudget,
+                                  plan: NativeEditorCheck?, joined: Bool) throws -> [String: Any] {
         guard let editor = target.textEditor, let cli = backend.cli, let reader = backend.axpReader else {
             throw NativeInputFrames.stale
         }
+        let started = ProcessInfo.processInfo.systemUptime
+        // A delegated Return uses one live read of the focused editor on
+        // its own lease, just like a direct keyboard composition.
+        let submission = action.searchSubmission && backend.adaptiveExecution && target.focusedTextContext != nil
+        let search = searchValueOnEditor
+        // HID registration may hide the software keyboard and move the field.
+        // The live AX read already supplies its empty value and active responder.
+        // A second element snapshot would also require identical layout.
+        let insert = search && plan?.empty == true && stage == "before_input" && textInput?.usesPasteboard == false
+        let confirmEditor = action.expectedText != nil && !(submission && action.taskSearchReturn) && !insert
+        let lease = submission || search ? editor.lease : plan?.lease
         var checkedAt: Double?
         let payload = try NativeInputFrames.focusPayload({
-            try reader.readFocus(device: cli.device, point: nil, frame: {
+            try reader.readFocus(device: cli.device, point: nil, confirmEditor: confirmEditor,
+                                 editorLease: lease, frame: {
                 try self.checkEditorDisplay(budget)
                 checkedAt = ProcessInfo.processInfo.systemUptime
             }, cancelled: {
@@ -119,10 +138,19 @@ extension AppleInputAttempt {
             throw focusFailure("Cannot verify the current foreground editor")
         }
         let confirmed = editor.matchesFocus(snapshot, source: target.context, screen: screenContext.screen.cgRect)
+            && (!confirmEditor || payload["editorConfirmed"] as? Bool == true)
+            && action.matchesEditorValue(snapshot.nodes, editor: editor, empty: plan?.empty == true)
         let comparison = editorContext?.compare(snapshot.nodes, collection: snapshot.collection)
         var facts: [String: Any] = ["stage": stage, "sameTextResponderConfirmed": confirmed,
                                     "validation": "foreground_text_responder"]
         facts["editorContext"] = comparison?.result
+        facts["focusValidationMs"] = (ProcessInfo.processInfo.systemUptime - started) * 1000
+        facts["focusReadAgeMs"] = (ProcessInfo.processInfo.systemUptime - cutoff) * 1000
+        facts["joinedRegistration"] = joined
+        facts["liveEditorConfirmed"] = confirmEditor ? payload["editorConfirmed"] : nil
+        facts["selectiveEditorRead"] = lease != nil
+        facts["emptyInsertion"] = plan?.empty
+        facts["deferredVisibilityCount"] = snapshot.collection["deferredVisibilityCount"]
         preInputChecks.append(facts)
         guard confirmed else { throw focusFailure("The original editor no longer has confirmed keyboard focus") }
         guard comparison?.accepted != false else {

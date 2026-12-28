@@ -2,7 +2,14 @@ import Foundation
 import IPhoneUseRunnerSupport
 
 enum PreviewActionKind: String, Codable {
-    case tap, swipe, keyboard, home
+    case tap, swipe, keyboard, home, doubleTap = "double-tap", longPress = "long-press", pinch
+
+    var waitsForTransition: Bool {
+        switch self {
+        case .tap, .doubleTap, .longPress, .home: true
+        case .swipe, .pinch, .keyboard: false
+        }
+    }
 }
 
 struct PreparedActionPreview {
@@ -11,16 +18,35 @@ struct PreparedActionPreview {
     let kind: PreviewActionKind
     let protectedBounds: [ScreenRect]
     var homeGuardLease: String?
+    var demand = AXDemand.full
+    var readingLease: String?
+    var taskNavigationReceipt = false
+    var delegatedReading = false
+
+    func configure(_ request: inout PreviewTapRequest, adaptive: Bool) {
+        if request.reading == true, readingLease != nil, request.context.keyboardCount == 0 {
+            request.readerPair = true
+        }
+        if adaptive, taskNavigationReceipt, kind == .tap, demand == .receipt, request.ignoring == nil {
+            request.navigationReceipt = true
+        }
+    }
 }
 
 struct PreviewTapRequest: Codable {
-    private static let tapFloor: Double = 0.400
+    static let tapFloor: Double = 0.400
 
     // Optional on the wire for older capture clients, which only sent ordinary taps.
     let kind: PreviewActionKind?
     let homeGuardID: UUID?
     let motionBaselineBefore: Double?
     let protectedBounds: [ScreenRect]?
+    // Optional on the wire. A reading scroll needs time for momentum before selecting a frame.
+    var reading: Bool?
+    var readerPair: Bool?
+    var navigationReceipt: Bool?
+    var searchReceipt: Bool?
+    var resultSurface: Bool?
     let release: Double
     let earliestFirstPacket: Double
     let rotation: String
@@ -33,10 +59,13 @@ struct PreviewTapRequest: Codable {
     }
 
     init?(actionResult: [String: Any]?, rotation: String, context: ScreenContext, ignoring: ScreenRect?,
-          kind: PreviewActionKind = .tap, protectedBounds: [ScreenRect]? = nil) {
+          kind: PreviewActionKind = .tap, protectedBounds: [ScreenRect]? = nil, reading: Bool = false) {
         let released = kind == .home ? Self.homeReleased(actionResult) : actionResult?["contactReleaseQueued"] as? Bool
         guard kind != .keyboard, released == true,
-            let release = actionResult?["hostCompletedUptime"] as? Double, release.isFinite else { return nil }
+            actionResult?["transportStatus"] == nil || actionResult?["transportStatus"] as? String == "sent",
+            let release = actionResult?["hostCompletedUptime"] as? Double, release.isFinite, release > 0 else {
+            return nil
+        }
         if kind == .home {
             guard let value = actionResult?["homeBaselineID"] as? String,
                 let id = UUID(uuidString: value) else { return nil }
@@ -56,7 +85,8 @@ struct PreviewTapRequest: Codable {
             $0.isFinite && $0 > 0 && $0 < release ? $0 : nil
         }
         self.release = release
-        earliestFirstPacket = kind == .swipe ? release : release + Self.tapFloor
+        self.reading = kind == .swipe && reading ? true : nil
+        earliestFirstPacket = Self.floor(kind, reading: self.reading, release: release)
         self.rotation = rotation
         self.context = context
         self.ignoring = ignoring
@@ -64,7 +94,7 @@ struct PreviewTapRequest: Codable {
 
     // Keyboard preparation has no finger release. Start a new window after registration.
     init?(keyboardAt start: Double, binding: PreviewObservationBinding, ignoring: ScreenRect?,
-          sourceContext: ScreenContext? = nil) {
+          sourceContext: ScreenContext? = nil, resultSurface: Bool = false) {
         guard start.isFinite, start > 0, let context = binding.context, context.valid,
             let rotation = binding.rotation, ["rot0", "rot90", "rot180", "rot270"].contains(rotation)
         else { return nil }
@@ -73,7 +103,13 @@ struct PreviewTapRequest: Codable {
         motionBaselineBefore = nil
         protectedBounds = nil
         release = start
-        earliestFirstPacket = start
+        // A submitted search can leave the old suggestion list motionless
+        // for the first few samples. Use the navigation window for its destination.
+        if resultSurface {
+            self.resultSurface = true
+            searchReceipt = true
+        }
+        earliestFirstPacket = resultSurface ? start + Self.tapFloor : start
         self.rotation = rotation
         self.context = context
         self.ignoring = sourceContext?.matches(context) == false ? nil : ignoring
@@ -81,7 +117,38 @@ struct PreviewTapRequest: Codable {
 
     var validFloor: Bool {
         (kind == .home) == (homeGuardID != nil)
-            && earliestFirstPacket == (kind == .swipe || kind == .keyboard ? release : release + Self.tapFloor)
+            && (navigationReceipt == nil || (navigationReceipt == true && kind == .tap && ignoring == nil))
+            && (reading == nil || (kind == .swipe && reading == true))
+            && (readerPair == nil || (reading == true && readerPair == true && context.keyboardCount == 0))
+            && (resultSurface == nil || (resultSurface == true && searchReceipt == true
+                && kind == .keyboard && ignoring == nil))
+            && earliestFirstPacket == Self.floor(resultSurface == true ? .tap : kind ?? .tap,
+                                                reading: reading, release: release)
+    }
+
+    // A delegated tap verifies the destination independently. Once the
+    // sampler has had an entire post-transition window, it may return
+    // moving evidence earlier. This never turns motion into stability.
+    func candidateDeadline(started: Double, cutoff: Double, hasFrame: Bool, times: [Double] = []) -> Double {
+        // A submitted search can switch to a fresh native observation
+        // even when an early transition packet was followed by silence.
+        if searchReceipt == true, kind == .keyboard, ignoring == nil, validFloor {
+            return min(cutoff, started + TaskNavigationFallback.firstFrameBudget)
+        }
+        guard navigationReceipt == true, validFloor else { return cutoff }
+        if !hasFrame { return min(cutoff, started + TaskNavigationFallback.firstFrameBudget) }
+        // Capture starts at release. Early packets are useful for detecting
+        // motion, but neither count towards nor invalidate the later window.
+        let eligible = times.drop(while: { $0 < earliestFirstPacket })
+        guard eligible.count >= 3, let first = eligible.first, let last = eligible.last,
+              first >= earliestFirstPacket, last - first >= NativePostActionStability.Policy.previewWindow.span
+        else { return cutoff }
+        return min(cutoff, started + TaskNavigationFallback.firstFrameBudget)
+    }
+
+    private static func floor(_ kind: PreviewActionKind, reading: Bool?, release: Double) -> Double {
+        if reading == true { return release + 0.32 }
+        return kind.waitsForTransition ? release + tapFloor : release
     }
 
     // Only observation may use this region; input guards keep their original pixels.

@@ -167,7 +167,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         ])
     }
 
-    private func issue(_ host: SessionHost, _ operation: String, _ fields: [String: Any]) throws -> [String: Any] {
+    func issue(_ host: SessionHost, _ operation: String, _ fields: [String: Any]) throws -> [String: Any] {
         var payload: [String: Any] = [
             "id": UUID().uuidString, "op": operation, "version": 1, "session": host.config.session
         ]
@@ -179,8 +179,8 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         return execution.response
     }
 
-    private func makeHost(_ reader: NativeObservationWorker, clipboard: TouchPasteTestIO,
-                          transport: KeyboardTransport) throws -> SessionHost {
+    func makeHost(_ reader: NativeObservationWorker, clipboard: TouchPasteTestIO,
+                  transport: KeyboardTransport) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try SessionPaths.secureDirectory(root)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -211,7 +211,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         return SessionHost(config: config, paths: paths, backend: backend)
     }
 
-    private func editorWorker() throws -> NativeObservationWorker {
+    func editorWorker(search: Bool = false) throws -> NativeObservationWorker {
         // Keep both editors and the title's identity fixed. Only the staged write changes the title.
         try worker(startup: "responder = '1'", behavior: """
             def node(i, role, label, y):
@@ -221,6 +221,14 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
             staged = os.path.exists(__file__ + '.staged')
             children = [node('1', 'UITextField', 'From', 100), node('2', 'UITextField', 'To', 160),
                         node('3', 'UILabel', 'B' if staged else 'A', 40)]
+            if \(search ? "True" : "False"):
+                children[0]['attributes'].update({'5004':'UISearchBarTextField', '2004':0,
+                                                   '2216':dict(location=0, length=0)})
+                if os.path.exists(__file__ + '.changed'): responder = '2'
+                if os.path.exists(__file__ + '.moved'):
+                    children[0]['attributes']['2003']['y'] = 340
+                if os.path.exists(__file__ + '.filled'):
+                    children[0]['attributes'].update({'2006':'x','2216':dict(location=0,length=1)})
             tree = dict(element=dict(pid=4, objectID='4', application=True), attributes={'3003':'test.app'},
                         children=children, childCount=3)
             now = time.time()
@@ -241,6 +249,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
                 emit({'event':'focusFrame', 'id':command['id']})
                 assert json.loads(sys.stdin.readline())['op'] == 'focusReady'
                 value['focusCheckUptime'] = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+                value['editorConfirmed'] = command.get('confirmEditor', False)
             emit({'event':'result','id':command['id'],'value':value})
             continue
             """.replacingOccurrences(of: "\n", with: "\n    "))

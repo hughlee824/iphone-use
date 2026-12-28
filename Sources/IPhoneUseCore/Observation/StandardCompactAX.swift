@@ -71,7 +71,7 @@ enum StandardCompactAX {
         return fields
     }
 
-    static func lines(_ capture: CapturedObservation, id: String) -> [String] {
+    static func document(_ capture: CapturedObservation, id: String) -> (lines: [String], passages: [String]) {
         let projection = PresentedAX.project(capture)
         let tabs = AXTabOwnership(capture.nodes, selected: projection.indices)
         let nodes = presentationRoles(capture.nodes, tabs: tabs)
@@ -94,12 +94,12 @@ enum StandardCompactAX {
                 info += " focused_insert=\(responder)"
             }
         }
-        guard !nodes.isEmpty || capture.metadata["axStatus"] as? String == "available" else { return [info] }
+        guard !nodes.isEmpty || capture.metadata["axStatus"] as? String == "available" else { return ([info], []) }
 
         var root = "[app]"
         if let app = capture.metadata["axApplicationBundleId"] as? String, !app.isEmpty { root += " " + app }
         if let screen { root += " @" + coordinates(screen) }
-        return [info, root] + body.lines
+        return ([info, root] + body.lines, body.passages)
     }
 
     private static func presentationRoles(_ nodes: [AXNode], tabs: AXTabOwnership) -> [AXNode] {

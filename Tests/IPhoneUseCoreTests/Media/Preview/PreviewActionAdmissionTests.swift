@@ -49,6 +49,52 @@ final class PreviewActionAdmissionTests: XCTestCase {
         XCTAssertNil(make(.swipe))
     }
 
+    func testDelegatedNavigationKeepsTransitionFloorAndSparseFrameBudget() throws {
+        var receipt = try request(.tap)
+        let threshold = receipt.earliestFirstPacket
+        XCTAssertEqual(receipt.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 6.5)
+        receipt.navigationReceipt = true
+        let copy = try JSONDecoder().decode(PreviewTapRequest.self, from: JSONEncoder().encode(receipt))
+        XCTAssertTrue(copy.validFloor)
+        XCTAssertEqual(copy.earliestFirstPacket, threshold)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 5.9)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 5.65, hasFrame: false), 5.65)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 6.5)
+        for few in [[5.41, 5.42, 5.43], [5.41, 5.65], [5.2, 5.49, 5.68]] {
+            XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: few), 6.5)
+        }
+        let moving = [5.41, 5.48, 5.56]
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: moving), 5.9)
+        let early = [5.015, 5.04, 5.32, 5.38]
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: early + moving), 5.9)
+        for short in [[5.42, 5.67], [5.41, 5.43, 5.44]] {
+            XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: early + short), 6.5)
+        }
+        let ordinary = try request(.tap)
+        XCTAssertEqual(ordinary.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: moving), 6.5)
+        for var bad in try [request(.swipe), request(.tap, ignoring: video), request(.longPress)] {
+            bad.navigationReceipt = true
+            XCTAssertFalse(bad.validFloor)
+            XCTAssertEqual(bad.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: moving), 6.5)
+            XCTAssertEqual(bad.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 6.5)
+        }
+    }
+
+    func testSparseSearchPreviewCanSwitchToNativeWithoutShorteningOrdinaryKeyboardSampling() throws {
+        var binding = PreviewObservationBinding(identity: ("phone", "session"), previewGeneration: "preview",
+                                                geometry: "geometry", lease: "lease")
+        binding.context = screen
+        binding.rotation = "rot0"
+        var request = try XCTUnwrap(PreviewTapRequest(keyboardAt: 5, binding: binding, ignoring: nil))
+        XCTAssertEqual(request.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 6.5)
+        XCTAssertEqual(request.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 6.5)
+        request.searchReceipt = true
+        let copy = try JSONDecoder().decode(PreviewTapRequest.self, from: JSONEncoder().encode(request))
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 5.9)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 5.9)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 5.7, hasFrame: false), 5.7)
+    }
+
     func testKeyboardWindowRequiresCurrentDisplayAndRegistrationTime() throws {
         var binding = PreviewObservationBinding(identity: ("phone", "session"), previewGeneration: "preview",
                                                 geometry: "geometry", lease: "lease")
@@ -83,7 +129,7 @@ final class PreviewActionAdmissionTests: XCTestCase {
     }
 
     func testCaptureRejectsAlteredTapAndSwipeFloors() throws {
-        for kind: PreviewActionKind in [.tap, .swipe] {
+        for kind: PreviewActionKind in [.tap, .swipe, .longPress, .doubleTap, .pinch] {
             let original = try request(kind)
             var payload = try jsonObject(JSONEncoder().encode(original))
             for candidate in [original.earliestFirstPacket.nextDown, original.earliestFirstPacket.nextUp] {
@@ -95,12 +141,13 @@ final class PreviewActionAdmissionTests: XCTestCase {
     }
 
     func testSharesWindowButPreservesGestureFloorAndFreezesBeforeContact() throws {
-        for kind: PreviewActionKind in [.tap, .swipe] {
+        for kind: PreviewActionKind in [.tap, .swipe, .longPress, .doubleTap, .pinch] {
             let original = try request(kind)
             let decoded = try JSONDecoder().decode(PreviewTapRequest.self, from: JSONEncoder().encode(original))
             XCTAssertEqual(decoded.kind, kind)
             XCTAssertTrue(decoded.validFloor)
-            XCTAssertEqual(decoded.earliestFirstPacket, kind == .tap ? 5.4 : 5.0, accuracy: 0.000001)
+            let floor = [PreviewActionKind.tap, .doubleTap, .longPress].contains(kind) ? 5.4 : 5.0
+            XCTAssertEqual(decoded.earliestFirstPacket, floor, accuracy: 0.000001)
             XCTAssertEqual(decoded.regionForObservation { time in
                 XCTAssertEqual(time, 4.7)
                 return video
@@ -108,7 +155,24 @@ final class PreviewActionAdmissionTests: XCTestCase {
         }
         XCTAssertNil(try request(.tap, start: 5.1).regionForObservation(lookup: unexpectedRead))
         XCTAssertNil(try request(.swipe, start: nil).regionForObservation(lookup: unexpectedRead))
-        XCTAssertNil(PreviewActionKind(rawValue: "double-tap"))
+        XCTAssertEqual(PreviewActionKind(rawValue: "double-tap"), .doubleTap)
+        XCTAssertEqual(PreviewActionKind(rawValue: "long-press"), .longPress)
+        XCTAssertNil(PreviewActionKind(rawValue: "type"))
+    }
+
+    func testUncertainOrMissingReleaseCannotEnterPreviewSelection() {
+        let check: [String: Any] = ["captureSource": "preview_decoded_frame", "stage": "before_input",
+                                    "screenGuard": ["accepted": true], "inTime": true]
+        for kind: PreviewActionKind in [.tap, .swipe, .longPress, .doubleTap, .pinch] {
+            var facts: [String: Any] = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true,
+                                        "preInputChecks": [check], "transportStatus": "uncertain"]
+            XCTAssertNil(PreviewTapRequest(actionResult: facts, rotation: "rot0",
+                                          context: screen, ignoring: nil, kind: kind))
+            facts["transportStatus"] = "sent"
+            facts["contactReleaseQueued"] = false
+            XCTAssertNil(PreviewTapRequest(actionResult: facts, rotation: "rot0",
+                                          context: screen, ignoring: nil, kind: kind))
+        }
     }
 
     func testLearnedRegionCannotCoverGuardedTargetOrSwipePathOrCombineWithManualExclusion() throws {

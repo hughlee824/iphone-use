@@ -7,6 +7,7 @@ final class NativeInputFrames {
     struct Preview {
         let read: (Double) throws -> CapturedObservation
         let verify: (CapturedObservation, Double) throws -> Void
+        var observationBinding: ((Double) throws -> PreviewObservationBinding)?
         var checkDisplay: (NativeCaptureBudget) throws -> Void = { _ in }
     }
 
@@ -111,6 +112,27 @@ final class NativeInputFrames {
         try budget.check()
     }
 
+    // The task resolved this gesture on the active observation. Consult the
+    // live touch display and original preview owner without rereading pixels.
+    func gestureDisplay(_ source: [String: Any], kind: String, budget: NativeCaptureBudget,
+                        native: (NativeCaptureBudget) throws -> Void) throws -> [String: Any] {
+        try budget.beginValidation(source: "\(kind)_display")
+        if let preview {
+            do {
+                try preview.checkDisplay(budget)
+                guard let current = try preview.observationBinding?(budget.deadline),
+                      current.matches(source) else { throw Self.stale }
+            } catch {
+                try budget.check()
+                throw unavailable(error)
+            }
+        } else {
+            try native(budget)
+        }
+        try budget.check()
+        return ["validationScope": "native_\(kind)_display", "accepted": true, "pixelComparison": false]
+    }
+
     func checkLifetime(budget: NativeCaptureBudget) throws {
         try checkLifetime(budget: budget, focusCutoff: nil)
     }
@@ -181,6 +203,11 @@ final class NativeInputFrames {
                 try current()
                 try prepared.verifyGuardFrame(frame, deadline: deadline)
                 try current()
+            }, observationBinding: { deadline in
+                try current()
+                let binding = try prepared.observationBinding(identity: identity, deadline: deadline)
+                try current()
+                return binding
             }, checkDisplay: { budget in
                 try current()
                 try display(budget)

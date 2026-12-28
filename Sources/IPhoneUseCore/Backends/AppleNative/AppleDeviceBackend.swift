@@ -8,6 +8,8 @@ final class AppleDeviceBackend: SessionBackend {
     let paths: SessionPaths
     let cancellation = NativeCancellation()
     let generation = UUID().uuidString
+    // Host-scoped rollback for acquisition and input optimizations. No transport or tool changes.
+    let adaptiveExecution = ProcessInfo.processInfo.environment["IPHONE_USE_EXECUTION_POLICY"] != "conservative"
     var diagnosticGuardFrame: ((Data) -> Void)?
     let tapFrames = NativeTapFrameWorker()
     var cli: AppleDeviceCLI?
@@ -21,6 +23,7 @@ final class AppleDeviceBackend: SessionBackend {
     var buttonTransport: NativeTransport?
     var buttonError: NativeHomeServiceFailure?
     private var hidTransport: NativeTransport?
+    var openTaskHID: (() throws -> NativeTransport)?
     var hid: NativeHIDAdapter?
     var tunnel: ASPairedTunnel?
     var controlError: String?
@@ -28,6 +31,7 @@ final class AppleDeviceBackend: SessionBackend {
     private var cleanupFacts: [String: Any] = [:]
     var stopped = false
     var tapWarmup: TapPreviewWarmup?
+    var launchInventory: LaunchInventory?
     var independentMedia: PreviewCaptureClient?
     private var recordingSupported = false
 
@@ -68,6 +72,7 @@ final class AppleDeviceBackend: SessionBackend {
         deviceLock = try SessionDeviceLock(root: paths.directory.deletingLastPathComponent(), device: udid)
         cli = AppleDeviceCLI(device: udid, cancellation: cancellation)
         independentMedia = try PreviewCaptureClient(device: udid)
+        var prepared = false
         do {
             guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
                 (properties["osVersionNumber"] as? String)?.hasPrefix("27.") == true
@@ -83,30 +88,82 @@ final class AppleDeviceBackend: SessionBackend {
                 throw IPhoneUseError(
                     "native_device_mismatch", "Paired tunnel changed since device discovery; connect again explicitly")
             }
-            let inputTransport = try AppleServiceTransport(
-                tunnel: paired, service: "com.apple.coredevice.hid.universalhidservice")
-            hidTransport = inputTransport
-            let input = makeHID(inputTransport, cancellation)
-            let display = try NativeDisplay(cli!.read(["device", "info", "displays"]))
-            try input.prepare(displayUniqueID: display.uniqueID)
-            input.registeredKeyboard = RegisteredKeyboard(transport: input.transport)
-            hid = input
+            if adaptiveExecution, axpReader != nil {
+                prepared = true
+                try startTogether(paired, device: udid, hardware: hardware)
+            } else {
+                try prepareControl(paired)
+            }
         } catch { try recordStartupFailure(error) }
-        if axpReader != nil {
+        if axpReader != nil, axAutomation == nil {
             let automation = AXAutomation(device: udid, ownership: deviceLock)
             axAutomation = automation
             automation.start(cancelled: { self.cancellation.isCancelled })
         }
-        configureActionPreview(prewarm: config.prewarmPreview == true, showViewer: config.showPreviewViewer == true)
-        prepareObservations(hardware: hardware)
-        return try status()
+        if tapWarmup == nil {
+            configureActionPreview(prewarm: config.prewarmPreview == true, showViewer: config.showPreviewViewer == true)
+        }
+        if !prepared { prepareObservations(hardware: hardware) }
+        let initial = try status()
+        prepareLaunch(device: udid)
+        return initial
     }
+
+}
+
+extension AppleDeviceBackend {
+    private func prepareControl(_ paired: ASPairedTunnel) throws {
+        let open = { try AppleServiceTransport(
+            tunnel: paired, service: "com.apple.coredevice.hid.universalhidservice") }
+        let inputTransport = try open()
+        hidTransport = inputTransport
+        let input = makeHID(inputTransport, cancellation)
+        let display = try NativeDisplay(cli!.read(["device", "info", "displays"]))
+        try input.prepare(displayUniqueID: display.uniqueID)
+        input.registeredKeyboard = RegisteredKeyboard(transport: input.transport)
+        hid = input
+        openTaskHID = open
+    }
+
+    private final class PreparedScreen { var ready = false }
+
+    private func startTogether(_ paired: ASPairedTunnel, device: String, hardware: [String: Any]) throws {
+        let automation = AXAutomation(device: device, ownership: deviceLock)
+        axAutomation = automation
+        let screen = NativeScreenshotReader.supports(hardware) ? NativeScreenshotReader(device: device) : nil
+        let result = PreparedScreen()
+        defer {
+            if let screen {
+                if result.ready && !cancellation.isCancelled {
+                    cli?.nativeScreenshot = screen
+                } else {
+                    failedScreenshotPrewarm = screen.worker.close()
+                }
+            }
+        }
+        try NativeStartup.prepare(screen: { [cancellation] in
+            if let screen {
+                result.ready = (try? screen.worker.prewarm(cancelled: { cancellation.isCancelled })) != nil
+            }
+        }, automation: { [cancellation] in
+            automation.start(cancelled: { cancellation.isCancelled })
+        }, control: {
+            try prepareControl(paired)
+            if config.prewarmPreview == true, config.showPreviewViewer != true, !cancellation.isCancelled {
+                configureActionPreview(prewarm: true)
+                tapWarmup?.start()
+            }
+        })
+        try? axpReader?.prepare(device: device, cancelled: { self.cancellation.isCancelled })
+    }
+
     private func recordStartupFailure(_ error: Error) throws {
         controlError = (error as NSError).userInfo[NSLocalizedDescriptionKey] as? String ?? String(describing: error)
         controlErrorCode =
             (error as? IPhoneUseError)?.code ?? (error as NSError).userInfo["somaCode"] as? String
             ?? "native_control_unavailable"
         cleanupFacts = [:]
+        openTaskHID = nil
         hidTransport?.cancel()
         hid = nil
         cleanupFacts["tunnelReleaseAcknowledged"] =
@@ -182,7 +239,9 @@ final class AppleDeviceBackend: SessionBackend {
         return try AppCatalog(cli.read(["device", "info", "apps", "--include-all-apps"]))
     }
     func open(bundle: String) throws -> [String: Any] {
-        try apps().requireInstalled(bundle)
+        try openInstalled(launchBundle(bundle, exact: true))
+    }
+    func openInstalled(_ bundle: String) throws -> [String: Any] {
         guard let cli else { throw IPhoneUseError("backend_unavailable", "Native backend not started") }
         do {
             let result = try cli.read(["device", "process", "launch", "--activate"], trailingArguments: [bundle])
@@ -214,6 +273,8 @@ final class AppleDeviceBackend: SessionBackend {
         if stopped { return cleanupFacts }
         stopped = true
         cancellation.cancel()
+        launchInventory?.close()
+        launchInventory = nil
         var result = hid?.release() ?? ["releaseRequired": false, "releaseUncertain": false]
         let observations = closeObservations()
         result["observationConnections"] = observations
@@ -230,6 +291,7 @@ final class AppleDeviceBackend: SessionBackend {
         result.merge(cleanupFacts) { _, new in new }
         hidTransport?.cancel()
         buttonTransport?.cancel()
+        openTaskHID = nil
         buttonTransport = nil
         hid = nil
         result["tunnelReleaseAcknowledged"] =
@@ -252,5 +314,24 @@ final class AppleDeviceBackend: SessionBackend {
         result["backendStopped"] = true
         cleanupFacts = result
         return result
+    }
+}
+
+extension AppleDeviceBackend {
+    /// Only called on the host device queue. Keep the same device lock,
+    /// paired tunnel, display, observation reader and media ownership.
+    func recoverTaskHID(metadata: [String: Any]) throws -> [String: Any] {
+        try cancellation.check()
+        guard adaptiveExecution, !stopped, controlError == nil, let previous = hid, let openTaskHID,
+              let cli, metadata["deviceID"] as? String == cli.device,
+              metadata["sessionGeneration"] as? String == generation,
+              pasteboard == nil || pasteboard?.restored == true else { throw NativeHIDRecovery.unavailable }
+        self.openTaskHID = nil
+        let replacement = try NativeHIDRecovery.replace(
+            previous, display: metadata["displayUniqueID"] as? String, open: openTaskHID)
+        hidTransport = replacement.adapter.transport
+        hid = replacement.adapter
+        cleanupFacts["taskControlRecovery"] = replacement.facts
+        return replacement.facts
     }
 }

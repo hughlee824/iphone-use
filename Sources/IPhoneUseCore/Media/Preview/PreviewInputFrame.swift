@@ -38,7 +38,7 @@ extension NativePreview {
             rejectInput(connection, .binding); return
         }
         // Bound full-size encodes even when a viewer issues concurrent read requests.
-        selectionPending = true
+        selectionConnection = ObjectIdentifier(connection)
         let expected = generation
         let allowIdle = query?.contains(URLQueryItem(name: "idleTap", value: "1")) == true
         let baseline = query?.contains(URLQueryItem(name: "homeBaseline", value: "1")) == true
@@ -51,7 +51,7 @@ extension NativePreview {
                                       geometry: expectedGeometry, mode: mode)
             }
             queue.async { [self] in
-                selectionPending = false
+                selectionConnection = nil
                 guard generation == expected, connections[ObjectIdentifier(connection)] != nil else {
                     rejectInput(connection, .binding); return
                 }
@@ -106,13 +106,18 @@ extension NativePreview {
         let checked: Double?
     }
 
-    private func inputCandidate(start: Double, geometry: String, allowIdle: Bool) throws -> InputCandidate? {
+    private func inputCandidate(start: Double, geometry: String, allowIdle: Bool,
+                                wakeAt: inout Double) throws -> InputCandidate? {
         guard let display else { throw PreviewInputFailure.binding }
         let frame: NativeVideoSnapshot.Frame
         let checked: Double?
         do {
             let live = try liveInputFrame(geometry: geometry)
-            guard live.firstPacketAt >= start else { return nil }
+            guard live.firstPacketAt >= start else {
+                // A static display can become provably idle without delivering another frame.
+                if allowIdle { wakeAt = min(wakeAt, live.completedAt + 0.5) }
+                return nil
+            }
             frame = live
             checked = nil
         } catch PreviewInputFailure.noFreshFrame where allowIdle {
@@ -129,28 +134,24 @@ extension NativePreview {
 
     private func encodedInputFrame(_ connection: NWConnection, start: Double, generation expected: String,
                                    geometry: String, mode: InputMode) throws -> InputExport {
-        while ProcessInfo.processInfo.systemUptime < start + 0.5 {
-            let next: InputCandidate? = try queue.sync {
+        let next: InputCandidate? = try frameEvents.wait(until: start + 0.5) { wakeAt in
+            try queue.sync {
                 guard generation == expected, connections[ObjectIdentifier(connection)] != nil else {
                     throw PreviewInputFailure.binding
                 }
                 return try inputCandidate(start: mode == .homeBaseline ? 0 : start, geometry: geometry,
-                                          allowIdle: mode != .fresh)
+                                          allowIdle: mode != .fresh, wakeAt: &wakeAt)
             }
-            if let next {
-                let candidate = next.candidate
-                let pixels = try decodedTapPixels(candidate, generation: expected, context: [:]).fingerprint()
-                let proof = PreviewGuardProof(sample: candidate.sample, context: next.context, hash: pixels.hash,
-                                              idleCheckedAt: next.checked)
-                if mode == .homeBaseline { return InputExport(proof: proof, pixels: pixels, png: nil) }
-                guard let png = candidate.pin.png(), png.count <= 4 * 1024 * 1024 else {
-                    throw PreviewInputFailure.exportFailed
-                }
-                return InputExport(proof: proof, pixels: pixels, png: png)
-            }
-            if mode == .homeBaseline { throw PreviewInputFailure.noFreshFrame }
-            Thread.sleep(forTimeInterval: 0.004)
         }
-        throw PreviewInputFailure.timeout
+        guard let next else { throw PreviewInputFailure.timeout }
+        let candidate = next.candidate
+        let pixels = try decodedTapPixels(candidate, generation: expected, context: [:]).fingerprint()
+        let proof = PreviewGuardProof(sample: candidate.sample, context: next.context, hash: pixels.hash,
+                                      idleCheckedAt: next.checked)
+        if mode == .homeBaseline { return InputExport(proof: proof, pixels: pixels, png: nil) }
+        guard let png = candidate.pin.png(), png.count <= 4 * 1024 * 1024 else {
+            throw PreviewInputFailure.exportFailed
+        }
+        return InputExport(proof: proof, pixels: pixels, png: png)
     }
 }

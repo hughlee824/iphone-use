@@ -64,7 +64,7 @@ final class AppleCaptureAttempt {
             try budget?.beginValidation()
             try checkScreenshotStart()
             let png = try coreDevicePNG(before, destination: destination)
-            let fingerprint = try timed("appleImageValidation") { try validate(png, display: before) }
+            let image = try timed("appleImageValidation") { try validate(png, display: before) }
             let after = try timed("displayAfter") {
                 try NativeDisplay(read(["device", "info", "displays"], phase: "displayAfter"))
             }
@@ -76,7 +76,7 @@ final class AppleCaptureAttempt {
             }
             try budget?.check()
             timings["total"] = (ProcessInfo.processInfo.systemUptime - monotonic) * 1000
-            return try captured(png: png, fingerprint: fingerprint, display: after, geometry: geometry)
+            return try captured(image, display: after, geometry: geometry)
 
         } catch {
             timings["total"] = (ProcessInfo.processInfo.systemUptime - monotonic) * 1000
@@ -122,11 +122,11 @@ final class AppleCaptureAttempt {
         try timed("prepareDisplay") { try prepareDisplay(frame.display) }
         let geometry = try timed("displayGeometry") { try validateDisplay(frame.display, requestedAt) }
         screenshotDetails = frame.diagnostics
-        let fingerprint = try timed("appleImageValidation") { try validate(frame.png, display: frame.display) }
+        let image = try timed("appleImageValidation") { try validate(frame.png, display: frame.display) }
         try cli.cancellation.check(); try budget?.check()
         captureSource = "instruments_screenshot"; screenshotLease = frame.lease
         timings["total"] = (ProcessInfo.processInfo.systemUptime - monotonic) * 1000
-        return try captured(png: frame.png, fingerprint: fingerprint, display: frame.display, geometry: geometry)
+        return try captured(image, display: frame.display, geometry: geometry)
     }
 
     private func checkScreenshotStart() throws {
@@ -135,18 +135,20 @@ final class AppleCaptureAttempt {
         }
     }
 
-    func validate(_ png: Data, display before: NativeDisplay) throws -> FrameFingerprint {
-        let fingerprint = try FrameFingerprint(png: png)
+    func validate(_ png: Data, display before: NativeDisplay) throws -> NativeCaptureImage {
+        let image = try NativeCaptureImage(png: png, forInput: budget?.purpose == .input)
+        let fingerprint = image.fingerprint
         guard fingerprint.width == Int(before.pixelWidth), fingerprint.height == Int(before.pixelHeight) else {
             throw IPhoneUseError(
                 "native_screenshot_geometry_conflict", "Screenshot dimensions disagree with the current display")
         }
-        return fingerprint
+        return image
     }
 
     func captured(
-        png: Data, fingerprint: FrameFingerprint, display after: NativeDisplay, geometry: [String: Any]
+        _ image: NativeCaptureImage, display after: NativeDisplay, geometry: [String: Any]
     ) throws -> CapturedObservation {
+        let fingerprint = image.fingerprint
         return CapturedObservation(
             nodes: [],
             metadata: [
@@ -169,6 +171,6 @@ final class AppleCaptureAttempt {
                 "foregroundBundleId": NSNull(), "keyboardState": "unknown", "axStatus": "unavailable",
                 "axError": "Native backend uses screenshots; AX is not collected", "sourceTruncated": false,
                 "validity": "valid"
-            ], screenshot: png, validatedPixels: fingerprint)
+            ], screenshot: image.png, validatedPixels: fingerprint, decodedInputImage: image.decodedInputImage)
     }
 }

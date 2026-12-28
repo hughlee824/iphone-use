@@ -15,6 +15,7 @@ extension NativePreview {
                 self?.connections.removeValue(forKey: id); self?.waiting.removeValue(forKey: id)
                 self?.waitingGestures.removeValue(forKey: id)
                 self?.viewerRequests.remove(id)
+                if self?.selectionConnection == id { self?.frameEvents.notify() }
             default: break
             }
         }

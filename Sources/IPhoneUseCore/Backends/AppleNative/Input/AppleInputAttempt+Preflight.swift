@@ -18,6 +18,8 @@ extension AppleInputAttempt {
     func preflight(stage: String) throws -> [String: Any] {
         let budget = try timing.captureBudget(now: ProcessInfo.processInfo.systemUptime)
         inputBudget = budget
+        usesGestureDisplay = backend.adaptiveExecution && (swipe != nil && target.delegatedSwipe || currentTaskTap)
+        if usesGestureDisplay { return try bindGestureDisplay(stage: stage, budget: budget) }
         let start = inputFrames.reads, countBefore = preInputChecks.count
         defer {
             let reads = inputFrames.reads
@@ -42,7 +44,9 @@ extension AppleInputAttempt {
             maximumCaptures: 1, fieldGuard: attachment?.fieldGuard ?? (keyboardAction ? target.textFieldGuard : nil),
             caretGuard: keyboardAction ? target.textCaretGuard : nil, budget: budget,
             gestureValidation: try target.gesture.map {
-                try NativeGestureValidation(action: action, gesture: $0) { point in
+                try NativeGestureValidation(action: action, gesture: $0,
+                    verifiedReading: backend.adaptiveExecution && target.readingSurface,
+                    gallery: backend.adaptiveExecution ? target.gallerySurface : nil) { point in
                     self.confirmTapButton(point, budget: budget, diagnostics: &tapRecheck)
                 }
             },
@@ -62,6 +66,22 @@ extension AppleInputAttempt {
         var result = value.result
         result["tapRecheck"] = tapRecheck
         return result
+    }
+
+    private var currentTaskTap: Bool {
+        guard target.delegatedTap, action.kind == "tap", target.gesture != nil,
+              let start = target.context["captureStartedUptime"] as? Double else { return false }
+        // A slow setup can outlive the task observation. In that case use
+        // the ordinary preflight, never an old display or preview lease.
+        return (0...TaskPage.refreshInterval).contains(ProcessInfo.processInfo.systemUptime - start)
+    }
+
+    private func bindGestureDisplay(stage: String, budget: NativeCaptureBudget) throws -> [String: Any] {
+        let display = NativeInputFrames.displayCheck(backend: backend, context: screenContext, source: target.context)
+        let facts = try inputFrames.gestureDisplay(target.context, kind: action.kind, budget: budget, native: display)
+        preInputChecks.append(["stage": stage, "screenGuard": facts, "inTime": true,
+                               "captureSource": target.context["captureSource"] ?? "unknown"])
+        return facts
     }
 
     private func confirmTapButton(_ point: CGPoint, budget: NativeCaptureBudget,
