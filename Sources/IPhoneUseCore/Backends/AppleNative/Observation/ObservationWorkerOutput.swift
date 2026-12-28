@@ -2,7 +2,7 @@ import Foundation
 
 // One bounded mailbox per process generation. Old readers can only write to their own mailbox.
 final class ObservationWorkerOutput {
-    private let lock = NSLock()
+    private let lock = NSCondition()
     private var partial = Data()
     private var scannedBytes = 0
     private var frames: [Data] = []
@@ -12,14 +12,15 @@ final class ObservationWorkerOutput {
     static let maximumFrame = 48 * 1024 * 1024
 
     func append(_ data: Data) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer {
+            if failure || !frames.isEmpty { lock.signal() }
+            lock.unlock()
+        }
         guard !failure, !ended else { return }
         partial.append(data)
         while true {
-            // Offsets, not Data indices: removing a complete frame can change
-            // startIndex. Previously scanned bytes cannot acquire a delimiter.
-            let start = partial.index(partial.startIndex, offsetBy: scannedBytes)
-            guard let end = partial[start...].firstIndex(of: 10) else {
+            guard let end = JSONTransport.lineEnd(in: partial, scannedBytes: scannedBytes) else {
                 scannedBytes = partial.count
                 break
             }
@@ -37,6 +38,17 @@ final class ObservationWorkerOutput {
         lock.lock(); defer { lock.unlock() }
         if !partial.isEmpty { failure = true }
         ended = true
+        lock.signal()
+    }
+
+    // One serial consumer per generation. A complete line or a terminal event
+    // wakes it immediately; a partial write cannot consume the cancellation budget.
+    func waitForOutput(until deadline: TimeInterval) {
+        lock.lock(); defer { lock.unlock() }
+        while frames.isEmpty, !failure, !ended {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0, lock.wait(until: Date().addingTimeInterval(remaining)) else { return }
+        }
     }
     func next() throws -> [String: Any]? {
         lock.lock(); defer { lock.unlock() }

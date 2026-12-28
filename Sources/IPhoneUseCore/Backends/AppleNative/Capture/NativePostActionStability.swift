@@ -36,21 +36,21 @@ enum NativePostActionStability {
     }
 
     static func capture(
-        policy: Policy = .conventional, previewGeneration: String? = nil,
+        policy: Policy = .conventional, previewGeneration: String? = nil, reading: Bool = false,
         earliestFirstPacket: TimeInterval? = nil, ignoring: ScreenRect? = nil, sourceContext: ScreenContext? = nil,
         persistentRegion: ScreenRect? = nil, homeChanged: ((FrameFingerprint) throws -> Bool)? = nil,
         now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }, checkCancellation: () throws -> Void,
         sample: (TimeInterval) throws -> CapturedObservation
     ) throws -> CapturedObservation {
-        let started = now(), deadline = started + policy.budget
-        var state = SamplingState(policy: policy, started: started, deadline: deadline, sourceContext: sourceContext)
+        let started = now(), limit = policy.completionBudget(reading: reading)
+        var state = SamplingState(policy: policy, started: started, budget: limit, sourceContext: sourceContext)
         if policy == .previewWindow, ignoring == nil, let screen = sourceContext?.screen, let persistentRegion {
             state.exterior = PreviewExteriorStability(region: persistentRegion, screen: screen)
         }
-        while now() < deadline {
+        while now() < state.startDeadline {
             try checkCancellation()
-            let began = now()
+            let began = now(), deadline = state.startDeadline
             guard began < deadline else { break }
             state.attempts += 1
             let frame: CapturedObservation
@@ -103,8 +103,14 @@ extension NativePostActionStability {
     private struct SamplingState {
         let policy: Policy
         let started: TimeInterval
-        let deadline: TimeInterval
+        let budget: TimeInterval
+        var deadline: TimeInterval { started + budget }
+        // Only a live preview with an eligible sample can observe longer scroll inertia.
+        var startDeadline: TimeInterval {
+            policy == .previewWindow && latest != nil ? deadline : started + policy.budget
+        }
         var anchor: FrameFingerprint?, anchorContext: ScreenContext?, anchorIdentity: Data?
+        var firstSample: FrameFingerprint?, settledAfterTransition = false
         var latest: CapturedObservation?, latestHash: String?
         var comparison: [String: Any]?
         var decodedClock = DecodedFrameClock()
@@ -123,10 +129,10 @@ extension NativePostActionStability {
         var localBounds: CGRect?
         var localChangeComparisons = 0
 
-        init(policy: Policy, started: TimeInterval, deadline: TimeInterval, sourceContext: ScreenContext?) {
+        init(policy: Policy, started: TimeInterval, budget: TimeInterval, sourceContext: ScreenContext?) {
             self.policy = policy
             self.started = started
-            self.deadline = deadline
+            self.budget = budget
             unchangedSince = started
             lastSampleAt = started
             exclusionContext = sourceContext
@@ -160,6 +166,7 @@ extension NativePostActionStability {
 
         private mutating func resetWindow() {
             if policy != .conventional { latest = nil }
+            firstSample = nil
             exterior = nil
             decodedClock = DecodedFrameClock()
             anchor = nil
@@ -185,6 +192,7 @@ extension NativePostActionStability {
             samples += 1
             let mask = try exclusionMask(frame, context: context, ignoring: ignoring)
             let sameGeometry = anchorContext?.matches(context) == true && anchorIdentity == identity
+            rememberTransitionStart(fingerprint, sameGeometry: sameGeometry, ignoring: ignoring)
             geometrySamples = sameGeometry ? geometrySamples + 1 : 1
             let match = anchor.map { reference in
                 FrameComparison(reference: reference, current: fingerprint, ignoredCaret: mask, screen: context.screen)
@@ -220,10 +228,27 @@ extension NativePostActionStability {
                 localBounds = nil
                 localChangeComparisons = 0
             }
+            updateReadiness(fingerprint, finished: finished, now: now)
+        }
+
+        private mutating func rememberTransitionStart(
+            _ frame: FrameFingerprint, sameGeometry: Bool, ignoring: ScreenRect?
+        ) {
+            if policy == .conventional, samples == 1, ignoring == nil, !exclusionInvalidated {
+                firstSample = frame
+            } else if !sameGeometry || firstSample?.width != frame.width || firstSample?.height != frame.height {
+                firstSample = nil
+            }
+        }
+
+        private mutating func updateReadiness(_ fingerprint: FrameFingerprint, finished: Double, now: () -> Double) {
             stableFor = max(0, lastSampleAt - unchangedSince)
-            stable =
-                latest != nil && finished < deadline && consecutive >= policy.frames && stableFor >= policy.span
-                && finished - started >= policy.minimum
+            let quiet = latest != nil && finished < deadline && consecutive >= policy.frames && stableFor >= policy.span
+            if quiet, finished - started < policy.minimum, let firstSample, localChangeComparisons == 0 {
+                // Never shorten the wait for a quiet old screen or a transient that returned to it.
+                settledAfterTransition = firstSample.hasTransitioned(to: fingerprint) && now() < deadline
+            }
+            stable = quiet && (finished - started >= policy.minimum || settledAfterTransition)
             scopedReady = latest != nil && finished < deadline && exterior?.ready(for: policy.span) == true
         }
 
@@ -309,7 +334,7 @@ extension NativePostActionStability {
                     diagnostics: [
                         "reason": policy == .previewWindow ? "insufficient_capture_evidence" : "no_valid_sample",
                         "samples": samples, "attempts": attempts,
-                        "elapsedMs": (now() - started) * 1000, "timeoutMs": policy.budget * 1000,
+                        "elapsedMs": (now() - started) * 1000, "timeoutMs": budget * 1000,
                         "captureSamples": captureSamples, "lastCaptureDiagnostics": lastCaptureDiagnostics
                     ])
             }
@@ -317,8 +342,9 @@ extension NativePostActionStability {
             var status: [String: Any] = [
                 "stable": stable, "reason": reason(at: now()), "algorithm": policy.algorithm, "samples": samples,
                 "attempts": attempts, "consecutiveFrames": consecutive, "requiredFrames": policy.frames,
-                "elapsedMs": (now() - started) * 1000, "timeoutMs": policy.budget * 1000,
-                "minimumObservationMs": policy.minimum * 1000, "requiredStableMs": policy.span * 1000,
+                "elapsedMs": (now() - started) * 1000, "timeoutMs": budget * 1000,
+                "minimumObservationMs": (settledAfterTransition ? policy.span : policy.minimum) * 1000,
+                "requiredStableMs": policy.span * 1000,
                 "stableForMs": consecutive > 0 ? max(0, lastSampleAt - unchangedSince) * 1000 : 0,
                 "frameHash": latestHash as Any? ?? NSNull(), "comparison": comparison as Any? ?? NSNull(),
                 "localizedChange": [
@@ -331,6 +357,7 @@ extension NativePostActionStability {
                 "captureSamples": captureSamples, "exclusionInvalidated": exclusionInvalidated,
                 "automaticReplayAllowed": false
             ]
+            if policy == .conventional { status["settledAfterTransition"] = settledAfterTransition }
             if !stable, scopedReady, let exterior {
                 status["stableOutsideRegion"] = true
                 status["dynamicRegionPoints"] = try jsonObject(JSONEncoder().encode(exterior.region))

@@ -9,4 +9,10 @@ FOUNDATION_EXPORT BOOL ASAXSelectionMatches(id root, id _Nullable hit, id _Nulla
 typedef id _Nullable (^ASAXCollectionRead)(NSUInteger attribute, NSDictionary *parameters, id token, NSString *stage);
 FOUNDATION_EXPORT NSDictionary * _Nullable ASAXCollectTapHit(id _Nullable hit, NSPoint point, ASAXCollectionRead read);
 FOUNDATION_EXPORT NSDictionary *ASAXCollect(id root, ASAXCollectionRead read);
+@class ASAXPushCache;
+FOUNDATION_EXPORT NSDictionary *ASAXCollectObservation(id root, ASAXPushCache * _Nullable pushes,
+                                                      NSString * _Nullable demand, NSRect screen,
+                                                      ASAXCollectionRead read);
+// Recheck the original responder against ASAXCollect's tree without exporting a second value.
+FOUNDATION_EXPORT BOOL ASAXConfirmEditor(id responder, NSDictionary *tree, ASAXCollectionRead read);
 NS_ASSUME_NONNULL_END

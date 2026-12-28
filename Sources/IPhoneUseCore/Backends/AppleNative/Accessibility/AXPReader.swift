@@ -37,10 +37,11 @@ final class AXPReader {
         self.persistent = persistent
     }
 
-    func readFocus(device: String, point: CGPoint?, frame: @escaping () throws -> Void,
-                   cancelled: () -> Bool) throws -> [String: Any] {
+    func readFocus(device: String, point: CGPoint?, confirmEditor: Bool = false, editorLease: String? = nil,
+                   frame: @escaping () throws -> Void, cancelled: () -> Bool) throws -> [String: Any] {
         guard let persistent, persistent.device == device else { throw NativeInputFrames.stale }
-        return try persistent.readFocus(point: point, frame: frame, cancelled: cancelled)
+        return try persistent.readFocus(point: point, confirmEditor: confirmEditor, editorLease: editorLease,
+                                        frame: frame, cancelled: cancelled)
     }
 
     func readTapPoint(device: String, point: CGPoint, cancelled: () -> Bool) throws -> [String: Any] {
@@ -48,8 +49,12 @@ final class AXPReader {
         return try persistent.readTapPoint(point, cancelled: cancelled)
     }
 
-    func read(device: String, focusPoint: CGPoint? = nil, cancelled: () -> Bool) throws -> [String: Any] {
-        if let persistent { return try persistent.read(focusPoint: focusPoint, cancelled: cancelled) }
+    func read(device: String, focusPoint: CGPoint? = nil, demand: AXDemand = .full,
+              cancelled: () -> Bool) throws -> [String: Any] {
+        if let persistent {
+            guard persistent.device == device else { throw NativeInputFrames.stale }
+            return try persistent.read(focusPoint: focusPoint, demand: demand, cancelled: cancelled)
+        }
         let process = Process(), pipe = Pipe(), output = AXPOutput()
         defer {
             try? pipe.fileHandleForWriting.close()

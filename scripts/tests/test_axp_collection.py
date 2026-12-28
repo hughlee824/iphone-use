@@ -18,6 +18,7 @@ class AXPCollectionTests(unittest.TestCase):
                 "-I" + str(ROOT / "Sources/AppleNativeBridge/include"),
                 "-I" + str(ROOT / "Sources/AppleNativeBridge/AXP"),
                 str(ROOT / "Sources/AppleNativeBridge/AXP/AXPCollection.m"),
+                str(ROOT / "Sources/AppleNativeBridge/AXP/AXPushCache.m"),
                 str(ROOT / "Tests/NativeTransport/AXPCollectionTests.m"), "-o", str(binary),
             ], check=True, capture_output=True, text=True)
             subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)

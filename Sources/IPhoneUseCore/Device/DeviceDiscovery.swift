@@ -223,7 +223,28 @@ enum CoreDevice {
 
 public enum DeviceDiscovery {
     public static func devices() throws -> [[String: Any]] {
-        try devices(from: CoreDevice.read(["list", "devices"]))
+        try devices(from: inventory { try CoreDevice.read(["list", "devices"], timeout: $0) })
+    }
+
+    /// Only the read-only inventory may retry a short, closed XPC interruption. Neither the
+    /// process environment nor the selection rules change. A timeout or denial is final.
+    static func inventory(read: (Int) throws -> [String: Any]) throws -> [String: Any] {
+        do { return try read(20) } catch let failure as IPhoneUseError {
+            guard failure.code == "coredevice_failed",
+                  failure.description.contains("Unable to connect to CoreDeviceService"),
+                  failure.description.contains("com.apple.Mercury.error error 1001"),
+                  let process = failure.diagnostics["process"] as? [String: Any],
+                  process["processExited"] as? Bool == true, process["terminationRequested"] as? Bool == false,
+                  let elapsed = process["elapsedMs"] as? Double, (0.0...2000.0).contains(elapsed) else {
+                throw failure
+            }
+            // A complete second inventory is the only authority. Never cache a partial device list.
+            do { return try read(5) } catch let second as IPhoneUseError {
+                var facts = second.diagnostics
+                facts["firstInventoryInterruption"] = process
+                throw IPhoneUseError(second.code, second.description, diagnostics: facts)
+            }
+        }
     }
 
     static func devices(from result: [String: Any]) throws -> [[String: Any]] {
@@ -273,6 +294,17 @@ struct AppCatalog {
             }
             return (bundle, ["bundleId": bundle, "name": app["name"] as? String ?? NSNull()] as [String: Any])
         }.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+
+    func taskApplication(_ query: String) throws -> String {
+        let matches = apps.filter {
+            $0["bundleId"] as? String == query || ($0["name"] as? String)?.caseInsensitiveCompare(query) == .orderedSame
+        }
+        guard matches.count == 1, let bundle = matches.first?["bundleId"] as? String,
+              bundle.range(of: "^[A-Za-z0-9][A-Za-z0-9.-]{0,254}\\z", options: .regularExpression) != nil else {
+            throw IPhoneUseError("task_app_unresolved", "Use apps to select one exact installed bundle ID")
+        }
+        return bundle
     }
 
     func requireInstalled(_ bundle: String) throws {

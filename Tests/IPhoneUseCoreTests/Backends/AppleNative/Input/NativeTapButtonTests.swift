@@ -103,6 +103,17 @@ final class NativeTapButtonTests: XCTestCase {
         }
     }
 
+    func testAXAliasesOfTheSameButtonCanUseOneCurrentPointHit() throws {
+        let first = try node()
+        let token = try XCTUnwrap(first.attributes["nativeElement"])
+        let alias = try node(["nativeElement": token], index: 1)
+        let selected = try XCTUnwrap(button([first, alias]))
+        XCTAssertTrue(try matches(selected, reply()))
+        XCTAssertNil(try button([first, node(["nativeElement": token, "enabled": false], index: 1)]))
+        XCTAssertNil(try button([first, node(["nativeElement": token], raw: ["2006": "On"], index: 1)]))
+        XCTAssertNil(try button([first, node(["nativeElement": token], raw: ["2001": "Send"], index: 1)]))
+    }
+
     func testSourceMustHaveNativeButtonIdentityAndConsistentVisibilityAndGeometry() throws {
         let changes: [[String: Any]] = [
             ["nativeElement": NSNull()], ["externalProcessReference": true], ["attributeSource": "other"],

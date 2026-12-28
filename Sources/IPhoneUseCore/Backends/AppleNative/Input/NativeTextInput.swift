@@ -37,6 +37,7 @@ enum NativeTextInput {
 // input lease: validate the same baseline again within bounded host-side phases.
 struct NativeInputTiming {
     enum Policy { case coordinateGesture, keyboard }
+    private static let focusLifetime = 0.5
     let observationAgeSeconds: TimeInterval
     let dispatchDeadline: TimeInterval
     let policy: Policy
@@ -66,6 +67,16 @@ struct NativeInputTiming {
         return budget
     }
 
+    // Only a successful read that aged out inside this very same phase can be refreshed.
+    // Missing timestamps, a reset clock or an expired request must fail closed.
+    func needsFreshFocus(_ budget: NativeCaptureBudget, now: TimeInterval) -> Bool {
+        guard policy == .keyboard, capturePhases == 2, budget === finalCaptureBudget,
+              budget.validationSource == NativeCaptureBudget.focusSource,
+              let start = budget.validationStartedAt, let cutoff = budget.focusCheckUptime,
+              now.isFinite, cutoff >= start, cutoff <= now, now < budget.deadline else { return false }
+        return now - cutoff > Self.focusLifetime
+    }
+
     func checkBeforeDispatch(now: TimeInterval) throws {
         // Clipboard ownership checks also consume the final validation's lifetime.
         guard let budget = finalCaptureBudget, budget.validationStartedAt != nil, now.isFinite,
@@ -78,7 +89,7 @@ struct NativeInputTiming {
         }
         if budget.validationSource == NativeCaptureBudget.focusSource {
             guard let cutoff = budget.focusCheckUptime, let start = budget.validationStartedAt,
-                cutoff >= start, cutoff <= now, now - cutoff <= 0.5 else {
+                cutoff >= start, cutoff <= now, now - cutoff <= Self.focusLifetime else {
                 throw ActionFailure(
                     code: "native_keyboard_focus_unverified",
                     description: "Editor focus evidence expired; observe again before input",

@@ -27,7 +27,11 @@ extension ObservationCache {
         let standard = detail == nil && metadata["backend"] as? String == "apple-native"
         var lines: [String]
         if standard {
-            lines = StandardCompactAX.lines(capture, id: entry.id)
+            let document = StandardCompactAX.document(capture, id: entry.id)
+            lines = document.lines
+            if !document.passages.isEmpty, let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                entries[index].passages = document.passages
+            }
             lines.append("screenshot=\(quoted(screenshot))")
         } else {
             lines = diagnosticLines(entry, detail: detail, screenshot: screenshot, snapshot: snapshot)

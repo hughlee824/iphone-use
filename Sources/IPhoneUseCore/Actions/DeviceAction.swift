@@ -6,6 +6,17 @@ struct DeviceAction {
     static let operations =
         ["tap", "double-tap", "long-press", "pinch", "swipe", "home", "focus", "clear", "type", "press"]
     let kind: String
+    let expectedText: String?
+    let searchSubmission: Bool
+    let taskSearchReturn: Bool
+    let taskVisualChoice: Bool
+    let resultView: TaskResultView?
+    let taskReadingScroll: Bool
+    let toolbarSearchText: String?
+    let taskSearchEdit: Bool
+    let taskSearchSpelling: Bool
+    let taskSearchRefinement: Bool
+    let taskSearchCandidate: TaskKeyboard.Choice?
     var touchPaste: Bool { kind == "type" && fields["textMethod"] as? String == "touch-paste" }
     var isKeyboardTextEdit: Bool {
         (kind == "type" && !touchPaste) || (kind == "press" && fields["key"] as? String == "backspace")
@@ -18,6 +29,7 @@ struct DeviceAction {
     let explicitRegionGuard: Bool
     let protectedReferences: [ObservationReference]
     let swipeMotion: SwipeMotion?
+    let usesDefaultSwipeMotion: Bool
     let textRegion: ScreenRect?
     let caretRegion: ScreenRect?
     let pinchMotion: PinchMotion?
@@ -29,7 +41,19 @@ struct DeviceAction {
             operation: operation, request: request, allowScreenText: allowScreenText)
         let touchPaste = try validation.validateMethod()
         kind = operation
+        expectedText = request["expectedText"] as? String
+        searchSubmission = request["searchSubmission"] as? Bool == true
+        taskSearchReturn = searchSubmission && request["taskSearchReturn"] as? Bool == true
+        (taskVisualChoice, resultView) = taskSearchReturn ? validation.searchResult : (false, nil)
+        taskReadingScroll = operation == "swipe" && request["includeTaskFrame"] as? Bool == true
+            && request["taskReadingScroll"] as? Bool == true
+        try validation.validateExpectation(expectedText, touchPaste: touchPaste, submission: searchSubmission)
         reference = try ObservationReference(request["reference"] as? String ?? "")
+        taskSearchCandidate = try validation.candidateSelection(reference)
+        toolbarSearchText = try validation.toolbarValue(reference, touchPaste: touchPaste)
+        taskSearchEdit = !touchPaste && validation.delegatedSearchEdit
+        taskSearchSpelling = taskSearchEdit && validation.pinyinSpelling
+        taskSearchRefinement = taskSearchEdit && validation.searchRefinement
         if touchPaste, reference.node != nil {
             throw IPhoneUseError(
                 "invalid_reference",
@@ -39,6 +63,8 @@ struct DeviceAction {
         var fields = try validation.coordinateFields(reference: reference, touchPaste: touchPaste)
         try validation.validateDirection(coordinate: coordinate, fields: &fields)
         swipeMotion = try validation.swipeMotion()
+        usesDefaultSwipeMotion = operation == "swipe"
+            && ["velocity", "pressDuration", "holdDuration"].allSatisfy { request[$0] == nil }
         try validation.validateDuration(reference: reference, coordinate: coordinate, fields: &fields)
         pinchMotion = try validation.pinchMotion(coordinate: coordinate)
         try validation.textFields(reference: reference, touchPaste: touchPaste, fields: &fields)
@@ -71,6 +97,11 @@ struct ObservedTarget {
     let path: [[String: Any]]
     var gesture: CoordinateGesture?
     var tapSource: CapturedObservation?
+    var readingSurface = false
+    var readingMotion = false
+    var delegatedSwipe = false
+    var delegatedTap = false
+    var gallerySurface: NativeGallerySurface?
     var textGuard: ScreenGuard?
     var textFieldGuard: NativeTextFieldGuard?
     var textCaretGuard: NativeBoundCaretGuard?

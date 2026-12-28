@@ -9,7 +9,7 @@ final class NativeEditorFocusTests: XCTestCase {
         "displayID": UInt64(1), "displayUniqueID": "main", "displayRotation": "rot0", "nativeRotation": "rot0"
     ]
 
-    private func field(_ changes: [String: Any] = [:], index: Int = 0) -> AXNode {
+    func field(_ changes: [String: Any] = [:], index: Int = 0) -> AXNode {
         let attributes: [String: Any] = [
             "attributeSource": "axp-native-snapshot", "keyboardFocus": true, "visible": true, "enabled": true,
             "identifier": "name", "nativeElement": ["pid": 4, "objectID": "17"],
@@ -186,7 +186,7 @@ final class NativeEditorFocusTests: XCTestCase {
 }
 
 extension NativeEditorFocusTests {
-    private func focusTapFrame(
+    func focusTapFrame(
         _ png: Data, fieldChanges: [String: Any] = [:], hitChanges: [String: Any] = [:], others: [AXNode] = []
     ) -> CapturedObservation {
         let hit: [String: Any] = ["pid": 4, "objectID": "17", "x": 195.0, "y": 122.0]

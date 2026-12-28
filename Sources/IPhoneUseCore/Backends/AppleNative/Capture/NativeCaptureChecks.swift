@@ -142,7 +142,7 @@ enum NativeCaptureChecks {
         metadata[revalidated ? "orientationRevalidated" : "orientationResynchronized"] = true
         metadata["orientationResynchronizationReason"] = error.code
         return CapturedObservation(nodes: frame.nodes, metadata: metadata, screenshot: frame.screenshot,
-            validatedPixels: frame.validatedPixels)
+            validatedPixels: frame.validatedPixels, decodedInputImage: frame.decodedInputImage)
     }
 
     static func needsOrientationRecovery(_ error: IPhoneUseError) -> Bool {

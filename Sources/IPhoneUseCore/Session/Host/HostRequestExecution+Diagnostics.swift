@@ -29,6 +29,7 @@ extension HostRequestExecution {
             "operation": operation, "phase": "finished", "requestID": eventID, "elapsedMs": elapsedMs
         ]
         facts["sourceObservation"] = source
+        facts["executionTimingsMs"] = engine.timings
         facts["targetElement"] = action?.reference.node.map { $0 + 1 }
         facts["followingAction"] = (request["followingAction"] as? String).flatMap { UUID(uuidString: $0)?.uuidString }
         facts["observation"] = observedID
@@ -142,7 +143,7 @@ extension HostRequestExecution {
             for key in ["screenFrame", "displayRotation", "axStatus", "sourceTruncated",
                         "snapshotStartedAt", "snapshotFinishedAt",
                         "screenshotCapturedAt", "observationAcquisition"] { snapshot[key] = capture.metadata[key] }
-            snapshotData = try jsonData(snapshot)
+            snapshotData = try observationSnapshotData(snapshot, metadata: capture.metadata)
         }
         return try diagnostics.frame(entry.id, png: capture.screenshot, snapshotData: snapshotData)
     }

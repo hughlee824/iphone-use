@@ -192,3 +192,48 @@ final class DiscoveryTests: XCTestCase {
         }
     }
 }
+
+extension DiscoveryTests {
+    private func interruption(code: String = "coredevice_failed", elapsed: Double = 100,
+                              terminated: Bool = false) -> IPhoneUseError {
+        IPhoneUseError(code, "Unable to connect to CoreDeviceService (com.apple.Mercury.error error 1001)",
+            diagnostics: ["process": ["elapsedMs": elapsed, "processExited": true, "terminationRequested": terminated]])
+    }
+
+    func testInventoryRetriesOnlyAnInterruptedReadAndUsesOnlyTheSecondList() throws {
+        var timeouts: [Int] = []
+        let inventory = try DeviceDiscovery.inventory { timeout -> [String: Any] in
+            timeouts.append(timeout)
+            if timeouts.count == 1 { throw interruption() }
+            return ["devices": []]
+        }
+        XCTAssertEqual(timeouts, [20, 5])
+        XCTAssertTrue(try DeviceDiscovery.devices(from: inventory).isEmpty)
+        timeouts.removeAll()
+        let empty = try DeviceDiscovery.inventory { timeouts.append($0); return ["devices": []] }
+        XCTAssertTrue(try DeviceDiscovery.devices(from: empty).isEmpty)
+        XCTAssertEqual(timeouts, [20])
+    }
+
+    func testInventoryPreservesSecondFailureAndDoesNotLoop() {
+        var reads = 0
+        XCTAssertThrowsError(try DeviceDiscovery.inventory { _ in
+            reads += 1
+            throw reads == 1 ? interruption() : interruption(code: "coredevice_access_denied")
+        }) { error in
+            XCTAssertEqual((error as? IPhoneUseError)?.code, "coredevice_access_denied")
+            XCTAssertNotNil((error as? IPhoneUseError)?.diagnostics["firstInventoryInterruption"])
+        }
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testInventoryDoesNotRetryPermissionTimeoutOrUnrelatedErrors() {
+        for issue in [interruption(code: "coredevice_access_denied"), interruption(code: "coredevice_timeout"),
+                      interruption(elapsed: 2001), interruption(terminated: true),
+                      IPhoneUseError("coredevice_failed", "service configuration failure")] {
+            var attempts = 0
+            XCTAssertThrowsError(try DeviceDiscovery.inventory { _ in attempts += 1; throw issue })
+            XCTAssertEqual(attempts, 1)
+        }
+    }
+}

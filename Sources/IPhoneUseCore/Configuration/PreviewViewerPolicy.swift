@@ -17,8 +17,15 @@ public struct PreviewViewerPolicy {
                   terminal: isatty(STDOUT_FILENO) == 1, localDisplay: Self.hasLocalDisplay)
     }
 
+    /// A standalone task consumes frames even when a caller reads JSON through
+    /// a pipe. This does not opt a noninteractive caller into a viewer window.
+    public static func standaloneTask(prewarm: Bool?) -> Self {
+        Self(prewarm: prewarm, viewer: nil, mode: .standard, environment: ProcessInfo.processInfo.environment,
+             terminal: isatty(STDOUT_FILENO) == 1, localDisplay: Self.hasLocalDisplay, taskFrames: true)
+    }
+
     init(prewarm: Bool?, viewer: Bool?, mode: ControlMode = .standard, environment: [String: String], terminal: Bool,
-         localDisplay: @autoclosure () -> Bool) {
+         localDisplay: @autoclosure () -> Bool, taskFrames: Bool = false) {
         let managed = environment["IPHONE_USE_MANAGED_VIEWER"]
         let codex = environment["IPHONE_USE_CODEX_INTERACTIVE"]
         let local = environment["CI"] == nil && environment["SSH_CONNECTION"] == nil
@@ -28,7 +35,8 @@ public struct PreviewViewerPolicy {
         // The older Codex marker only requested Standard observation frames.
         let supportsPrewarm = mode == .standard || managed != nil
         let automatic = supportsPrewarm ? codex.map { $0 == "1" } ?? interactive : interactive
-        self.prewarm = prewarm ?? (viewer == true || automatic)
+        let consumesFrames = taskFrames && mode == .standard && local && managed == nil && codex == nil
+        self.prewarm = prewarm ?? (viewer == true || automatic || consumesFrames)
         guard self.prewarm, local, viewer ?? interactive, localDisplay() else {
             showViewer = false
             return

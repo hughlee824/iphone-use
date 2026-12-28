@@ -23,6 +23,8 @@ struct AXNode {
 
 // Only known reasons may appear in compact output or session diagnostics.
 enum PartialAXReason: String {
+    case visualReview = "visual_review"
+    case applicationOnly = "application_only"
     case missing = "candidate_result_missing"
     case duplicate = "candidate_identity_duplicate"
 
@@ -39,6 +41,14 @@ struct CapturedObservation {
     let screenshot: Data
     // Transient pixels of this immutable screenshot. Never stored in the observation cache.
     var validatedPixels: FrameFingerprint?
+    var decodedInputImage: ScreenImage?
+    var forStorage: Self {
+        var stored = self
+        stored.validatedPixels = nil
+        stored.decodedInputImage = nil
+        return stored
+    }
+
     var partialAXReason: PartialAXReason? {
         guard metadata["axStatus"] as? String == "partial",
             let collection = metadata["axCollection"] as? [String: Any] else { return nil }
@@ -101,6 +111,12 @@ final class ObservationCache {
         let directory: URL
         var validity: String
         let storedAtUptime: TimeInterval
+        var taskFrame: TaskFrame?
+        var passages: [String] = []
+
+        // A review image is current evidence for diagnostics and HID
+        // recovery. Only the later controls observation has an input ID.
+        var inputID: String? { capture.metadata["reviewLease"] == nil ? id : nil }
     }
     let directory: URL
     var ownedDirectory: stat?
@@ -109,10 +125,12 @@ final class ObservationCache {
     var nextTextOutputID = 1
     private var nextID = 1
     private(set) var currentID: String?
+    var taskCheckpoint: TaskCheckpoint?
 
     init(directory: URL) { self.directory = directory.appendingPathComponent("observations") }
 
     func invalidate(_ reason: String) {
+        taskCheckpoint = nil
         if let index = entries.firstIndex(where: { $0.id == currentID }) { entries[index].validity = reason }
         currentID = nil
     }
@@ -162,9 +180,9 @@ final class ObservationCache {
                 attributes["role"] = node.role
                 return attributes
             }
-            try saveJSON(
-                ["observation": id, "metadata": metadata, "nodes": nodes],
-                to: location.appendingPathComponent("snapshot.json"))
+            let snapshot = try observationSnapshotData(
+                ["observation": id, "metadata": metadata, "nodes": nodes], metadata: metadata)
+            try snapshot.write(to: location.appendingPathComponent("snapshot.json"), options: .atomic)
             for file in ["screen.png", "snapshot.json"] {
                 try FileManager.default.setAttributes(
                     [.posixPermissions: 0o600], ofItemAtPath: location.appendingPathComponent(file).path)
@@ -174,11 +192,10 @@ final class ObservationCache {
             throw error
         }
         invalidate("superseded")
-        var stored = capture
-        stored.validatedPixels = nil
         entries.append(
             Entry(
-                id: id, capture: stored, directory: location, validity: "current",
+                id: id, capture: capture.forStorage, directory: location,
+                validity: capture.metadata["reviewLease"] == nil ? "current" : "evidence",
                 storedAtUptime: ProcessInfo.processInfo.systemUptime))
         currentID = id
         if entries.count > 2 {

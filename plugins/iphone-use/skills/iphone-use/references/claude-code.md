@@ -1,10 +1,16 @@
 # Claude Code adapter
 
+For a new authorized Standard app route, check preflight and `devices`. With **Standard local start: available** and a single selected paired USB iPhone, use [continuous execution](task.md) via `start-local --device UDID --stdin --agent-output`. Supply the app, goal and full known read-only route. Keep separate startup steps if required. Use the returned session for follow-up and disconnect it when finished.
+
+In an existing session with **Standard continuous: available**, submit the JSON intent to `run-local oN --session SESSION --stdin --observe --agent-output`. Use `resume-local` for a returned ticket. Leave delegation off unless the user explicitly chooses it.
+
 Use the installed `iphone-use:iphone-use` skill, invoked as `/iphone-use:iphone-use`, and the client's **Bash**, **Read**, and command continuation tools. The shared SKILL.md defines device routing, reference validity, action outcomes, and task verification.
 
-When preflight reports **Managed modes: standard and runner**, prefix each shell `connect` and authorized `setup` with `IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1` in both terminals and pipes. Use `1` and `0` respectively for a hidden window or a specific browser. For no preview, or for `connect` on older CLIs, use `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. Preserve this choice on reconnect. Older CLIs ignore unsupported environment variables.
+For an ordinary authorized connection and first observation, run `/usr/bin/python3 -I -B /ABSOLUTE/SKILL/scripts/start.py` in Bash with the installed skill's absolute path. The helper runs preflight, `devices`, `connect --reuse --progress` and `observe`. It accepts `--device UDID`, `--no-viewer`, `--no-prewarm-preview` and a requested `--evidence-dir DIR`. Read the capability summary, connection receipt and observation separately. Call **Read** on the returned PNG. Keep the connection if only observation failed. Never repeat startup to recover the image.
 
-In managed modes proceed directly to observe after connection. Relay Runner authorization prompts promptly even when there is no window. Use the [browser workflow](live-preview.md) only for a requested browser or an older CLI without both managed modes. Honor preview opt-out and preserve borrowed sessions.
+Use separate commands when required by the user, protocol or tool permissions, including a requested standalone `observe`. When preflight reports **Managed modes: standard and runner**, prefix each standalone shell `connect` and authorized `setup` with `IPHONE_USE_CODEX_INTERACTIVE=1 IPHONE_USE_MANAGED_VIEWER=1` in both terminals and pipes. Use `1` and `0` respectively for a hidden window or a specific browser. For no preview, or for `connect` on older CLIs, use `IPHONE_USE_CODEX_INTERACTIVE=0 IPHONE_USE_MANAGED_VIEWER=0`. Preserve this choice on reconnect. Older CLIs ignore unsupported environment variables.
+
+After a standalone connection in managed modes proceed directly to observe. Relay Runner authorization prompts promptly even when there is no window. Use the [browser workflow](live-preview.md) only for a requested browser or an older CLI without both managed modes. Honor preview opt-out and preserve borrowed sessions.
 
 ## Execute one command and collect completion
 
@@ -31,6 +37,8 @@ iphone-use --session 'SESSION_FROM_CONNECT' tap 'CURRENT_OBSERVATION:ELEMENT' --
 `action.outcome` and `observation.ok` are separate. When `observation.ok` is true, read `observation.result.text` and call **Read** on `observation.result.screenshot`, including when the command exits nonzero. Use its fresh references for the next action only after checking the image. If observation failed or was skipped, recover through `observe`, never by replaying the action.
 
 For CLIs without `--observe`, run the selected action, collect its exit code and JSON, then separately `observe` after `completed`, `unknown`, or a rejection requiring refresh. Do not use `action && observe`: a nonzero action exit can still mean the input took effect. The JavaScript fallback in `action-observation.md` is for Codex's orchestration tool, not Bash.
+
+For an approved standard-mode [batch](batch.md), use the literal JSON stdin form. Inspect every reported step and the final image, including after a nonzero exit.
 
 ## Permissions and failure handling
 

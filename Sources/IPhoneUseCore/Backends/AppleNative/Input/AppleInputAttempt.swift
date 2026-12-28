@@ -8,7 +8,7 @@ final class AppleInputAttempt {
     let backend: AppleDeviceBackend
     let action: DeviceAction
     let target: ObservedTarget
-    let textInput: NativeTextInput?
+    private(set) var textInput: NativeTextInput?
     let hid: NativeHIDAdapter
     let screenContext: ScreenContext
     let inputFrames: NativeInputFrames
@@ -26,6 +26,7 @@ final class AppleInputAttempt {
         action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
     }
     var pressing: Bool { action.kind == "press" && action.reference.node == nil }
+    var usesGestureDisplay = false
     var validatesTextResponder: Bool {
         action.textRegion == nil && (textInput != nil || target.textEditor != nil)
     }
@@ -45,7 +46,8 @@ final class AppleInputAttempt {
         let keyboardAction = action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
         let hid = try backend.requireHID()
         let visualGuard = keyboardAction ? target.textGuard : target.gesture?.screenGuard
-        let focusedContext = action.isKeyboardTextEdit && action.textRegion == nil ? target.focusedTextContext : nil
+        let needsEditor = action.isKeyboardTextEdit || action.searchSubmission
+        let focusedContext = needsEditor && action.textRegion == nil ? target.focusedTextContext : nil
         guard target.context["deviceID"] as? String == backend.cli?.device,
             target.context["sessionGeneration"] as? String == backend.generation,
             let captured = target.context["captureStartedUptime"] as? Double,
@@ -67,8 +69,9 @@ final class AppleInputAttempt {
                 "Native HID requires a known orientation on a native-portrait display")
         }
         if let gesture = target.gesture { try gesture.validate(kind: action.kind) }
-        let swipe =
-            action.kind == "swipe" ? try NativeSwipePlan(gesture: target.gesture!, rotation: rotation) : nil
+        let swipe = action.kind == "swipe" ? try NativeSwipePlan(
+            gesture: target.gesture!, rotation: rotation, reading: target.readingMotion
+        ) : nil
         let pinch =
             action.kind == "pinch" ? try NativePinchPlan(gesture: target.gesture!, rotation: rotation) : nil
         self.hid = hid; self.visualGuard = visualGuard; self.screenContext = screenContext; self.timing = timing
@@ -123,8 +126,7 @@ final class AppleInputAttempt {
 
     private func prepareControls() throws {
         if !keyboardAction {
-            // Bind to the observed screen, then let the fresh screenshot preflight
-            // reject a fold/rotation before dispatch. Never select by inventory order.
+            // Bind to the observed screen. Check its live geometry before dispatch.
             try prepareTouchSurface()
         }
         if keyboardAction {
@@ -138,22 +140,25 @@ final class AppleInputAttempt {
                 stage: textInput?.usesPasteboard == true ? "before_clipboard" : "before_input")
             if case .pasteboard(let text) = textInput {
                 if !validatesTextResponder, let inputBudget { try inputFrames.verify(budget: inputBudget) }
-                try stageClipboard(text)
-                // A clipboard operation can trigger UI. Recheck against the same
-                // source observation after staging; never replace the guard baseline.
-                guard let clipboard = backend.pasteboard else { throw NativeInputFrames.stale }
-                check = try clipboard.validateForPaste { try preflight(stage: "after_clipboard") }
+                let renew = focusedTaskSearch && canStartSearchPaste
+                if let keys = try stageClipboard(text, search: renew) {
+                    textInput = keys
+                    check = try preflight(stage: "before_input")
+                    try checkInputControl()
+                    check["searchInputFallback"] = "unresolved_clipboard_before_write"
+                } else {
+                    check = try checkStagedPaste(renew: renew)
+                }
+            } else {
+                try checkInputControl()
             }
-            try backend.cancellation.check()
-            try backend.checkInputAvailability(budget: inputBudget)
-            if !validatesTextResponder, let inputBudget { try inputFrames.verify(budget: inputBudget) }
             try timing.checkBeforeDispatch(now: ProcessInfo.processInfo.systemUptime)
         } catch let failure as ActionFailure {
             var result = failure.result ?? [:]
             result["inputTiming"] = timing.result
             result["preInputChecks"] = preInputChecks
             result["preInputCaptures"] = captures + (result["preInputCaptures"] as? Int ?? 0)
-            if let pasteboard = backend.pasteboard { result["pasteboard"] = pasteboard.status }
+            if let state = backend.pasteboard?.preflightStatus { result["pasteboard"] = state }
             throw ActionFailure(
                 code: failure.code, description: failure.description,
                 possiblyExecuted: failure.possiblyExecuted,
@@ -165,28 +170,29 @@ final class AppleInputAttempt {
         return check
     }
 
-    private func stageClipboard(_ text: String) throws {
+    private func prepareClipboard() throws -> NativeTextPasteboard {
+        if let pasteboardError = backend.pasteboardError {
+            throw IPhoneUseError("native_pasteboard_unavailable", pasteboardError)
+        }
+        if let board = backend.pasteboard, !board.restored || backend.pasteboardTransport == nil { return board }
+        if backend.pasteboardTransport == nil {
+            guard let tunnel = backend.tunnel else {
+                throw IPhoneUseError("native_pasteboard_unavailable", "Native tunnel is unavailable")
+            }
+            backend.pasteboardTransport = try AppleServiceTransport(
+                tunnel: tunnel, service: "com.apple.coredevice.pasteboardservice")
+        }
+        guard let transport = backend.pasteboardTransport else { throw NativeInputFrames.stale }
+        let board = NativeTextPasteboard(pasteboardIO: AppleTextPasteboardIO(
+            transport: transport, cancellation: backend.cancellation))
+        backend.pasteboard = board
+        return board
+    }
+
+    private func stageClipboard(_ text: String, search: Bool) throws -> NativeTextInput? {
         var guardError: Error?
         do {
-            if let pasteboardError = backend.pasteboardError {
-                throw IPhoneUseError("native_pasteboard_unavailable", pasteboardError)
-            }
-            if backend.pasteboard == nil {
-                guard let tunnel = backend.tunnel else {
-                    throw IPhoneUseError("native_pasteboard_unavailable", "Native tunnel is unavailable")
-                }
-                let transport = try AppleServiceTransport(
-                    tunnel: tunnel, service: "com.apple.coredevice.pasteboardservice")
-                backend.pasteboardTransport = transport
-                backend.pasteboard = NativeTextPasteboard(
-                    pasteboardIO: AppleTextPasteboardIO(
-                        transport: transport, cancellation: backend.cancellation))
-            }
-            if backend.pasteboard?.restored == true, let transport = backend.pasteboardTransport {
-                backend.pasteboard = NativeTextPasteboard(
-                    pasteboardIO: AppleTextPasteboardIO(
-                        transport: transport, cancellation: backend.cancellation))
-            }
+            let board = try prepareClipboard()
             try backend.cancellation.check()
             func checked(_ check: (NativeCaptureBudget) throws -> Void) throws {
                 do {
@@ -195,7 +201,8 @@ final class AppleInputAttempt {
                     try check(inputBudget)
                 } catch { guardError = error; throw error }
             }
-            try backend.pasteboard!.stage(text, sourceObservationID: action.reference.observation, beforeWrite: {
+            try board.stage(text, sourceObservationID: action.reference.observation,
+                            resolveAgain: search, beforeWrite: {
                 try checked(validatesTextResponder ? checkEditorDisplay : inputFrames.verify)
             }, checkLifetime: {
                 try checked { budget in
@@ -205,8 +212,17 @@ final class AppleInputAttempt {
                     try inputFrames.checkLifetime(budget: budget)
                 }
             })
+            return nil
         } catch {
             if let guardError { throw guardError }
+            // Pick a transport before dispatch. Never fall back from a
+            // pending write, a manual paste, or an existing search value.
+            if search, (action.expectedText ?? action.toolbarSearchText) == "",
+               backend.pasteboard?.readingOriginal == true,
+               (error as? IPhoneUseError)?.diagnostics["unresolvedFlavor"] as? Bool == true,
+               let keys = try? NativeTextInput(text: text, mode: "insert", method: "keys") {
+                return keys
+            }
             backend.pasteboardError = String(describing: error)
             throw ActionFailure(
                 code: "native_pasteboard_unavailable",

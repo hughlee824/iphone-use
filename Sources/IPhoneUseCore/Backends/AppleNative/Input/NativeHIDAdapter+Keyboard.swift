@@ -63,7 +63,8 @@ extension NativeHIDAdapter {
             ], timeout: 3)
     }
     func type(
-        _ keySets: [[UInt8]], mode: String = "insert", checkHealth: () throws -> Void = {}
+        _ keySets: [[UInt8]], mode: String = "insert", composing: Bool = false,
+        checkHealth: () throws -> Void = {}
     ) throws -> [String: Any] {
         let editingKeys = try NativeKeyboard.editingKeys(mode: mode)
         try cancellation.check()
@@ -94,7 +95,7 @@ extension NativeHIDAdapter {
                 try pauseKeyboard(checkHealth: checkHealth)
                 try sendKeys([]); keysDown = false
                 if index < editingKeys.count { editingQueued = true } else { completed += 1 }
-                try pauseKeyboard(checkHealth: checkHealth)
+                try releaseGap(composing && completed < keySets.count, typed: completed, health: checkHealth)
             }
             return [
                 "transportStatus": "sent", "verificationStatus": "not_checked", "charactersQueued": completed,
@@ -118,8 +119,16 @@ extension NativeHIDAdapter {
                 ])
         }
     }
-    private func pauseKeyboard(checkHealth: () throws -> Void) throws {
-        let until = uptime() + 0.025
+
+    // Let the IME install its marked range and move the caret before
+    // the next letter. Never extend key-down or pace candidate keys.
+    private func releaseGap(_ composing: Bool, typed: Int, health: () throws -> Void) throws {
+        let gap = composing ? (typed <= 1 ? 0.090 : 0.050) : 0.025
+        try pauseKeyboard(gap, checkHealth: health)
+    }
+
+    private func pauseKeyboard(_ seconds: Double = 0.025, checkHealth: () throws -> Void) throws {
+        let until = uptime() + seconds
         while uptime() < until {
             try cancellation.check(); try checkHealth(); wait(min(0.005, max(0, until - uptime())))
         }

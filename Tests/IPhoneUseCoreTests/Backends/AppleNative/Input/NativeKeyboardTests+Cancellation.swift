@@ -4,6 +4,35 @@ import AppleNativeBridge
 
 extension NativeKeyboardTests {
 
+    func testCompositionChangesOnlyTheInterKeyGapAndKeepsReportsInOrder() throws {
+        let keys = try NativeKeyboard.keys(for: "chuntian", mode: "insert")
+        func send(_ composing: Bool) throws -> ([Data], [Double]) {
+            let transport = KeyboardTransport()
+            var now = 0.0, times = [Double]()
+            let hid = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation(),
+                                       wait: { now += $0 }, uptime: { now })
+            try hid.prepare()
+            try hid.prepareKeyboard()
+            transport.onSend = { times.append(now) }
+            let facts = try hid.type(keys, composing: composing)
+            XCTAssertEqual(facts["charactersQueued"] as? Int, keys.count)
+            XCTAssertTrue(facts["keyboardReleaseQueued"] as? Bool == true)
+            return (transport.reports.map { $0.prefix(31) }, times)
+        }
+        let normal = try send(false)
+        let marked = try send(true)
+        XCTAssertEqual(normal.0, marked.0)
+        XCTAssertEqual(normal.0.count, keys.count * 2)
+        for (index, pair) in zip(normal.1, marked.1).enumerated().dropFirst() {
+            let ordinary = pair.0 - normal.1[index - 1], composing = pair.1 - marked.1[index - 1]
+            if index.isMultiple(of: 2) {
+                XCTAssertGreaterThan(composing, ordinary)
+            } else {
+                XCTAssertEqual(composing, ordinary, accuracy: 0.001)
+            }
+        }
+    }
+
     func testCancellationDuringOrAfterEditingPrefixIsUnknownWithoutPayloadOrReplay() throws {
         for reportCount in [1, 2, 3] {
             for mode in ["replace", "append"] {

@@ -80,7 +80,7 @@ struct NativeTextResponder: Equatable {
     // geometry and hit checks even when the field's pixels have not changed.
     func focusTapCheck(
         in frame: CapturedObservation, selecting selected: AXNode, guard baseline: ScreenGuard, context: ScreenContext,
-        switchingFrom source: NativeEditorContext?
+        switchingFrom source: NativeEditorContext?, allowLocalSearch: Bool = false
     ) throws -> ScreenGuard.Check? {
         guard self == NativeTextResponder(frame, selecting: selected),
             let collection = frame.metadata["axCollection"] as? [String: Any],
@@ -89,7 +89,12 @@ struct NativeTextResponder: Equatable {
             hit["x"] as? Double == focusPoint.x, hit["y"] as? Double == focusPoint.y,
             baseline.regions.map(\.rect) == [field] else { return nil }
         var check = try baseline.check(png: frame.screenshot, context: context)
-        check.diagnosticOnlyGlobal = source?.sourceStillFocused(in: frame) == true
+        // A live AX hit already proves which search editor would receive the tap.
+        // A changing banner outside a pixel-identical field is not an input target.
+        let sameSearch = allowLocalSearch && source == nil && role == "search_field"
+            && selected.role == role && check.regionChanges == [0] && context.keyboardCount == 0
+            && !frame.nodes.contains { $0.attributes["keyboardFocus"] as? Bool == true }
+        check.diagnosticOnlyGlobal = source?.sourceStillFocused(in: frame) == true || sameSearch
         return check
     }
 

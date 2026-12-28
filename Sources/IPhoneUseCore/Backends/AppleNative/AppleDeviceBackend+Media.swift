@@ -23,8 +23,7 @@ extension AppleDeviceBackend {
     func checkInputAvailability(budget: NativeCaptureBudget? = nil) throws {
         try cancellation.check()
         try budget?.check()
-        // Input independently checks fresh pixels from the original source, display identity,
-        // orientation and screen guards. Media health never grants input readiness.
+        // Input checks display identity and orientation independently of media health.
     }
     func checkInputCanContinue() throws { try cancellation.check() }
 }

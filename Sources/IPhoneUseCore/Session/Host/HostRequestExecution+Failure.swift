@@ -5,13 +5,12 @@ extension HostRequestExecution {
         response["ok"] = false
         let failure = error as? ActionFailure
         if let result = failure?.result { response["result"] = result }
-        let uncertain = failure?.possiblyExecuted ?? (error as? TransportError)?.possiblySent ?? false
+        let uncertain = DeviceExecution.uncertain(error)
         if ["record-start", "record-stop", "preview-start", "preview-stop", "viewer-show", "viewer-hide"]
             .contains(operation) {
             response["outcome"] = uncertain ? "unknown" : "not_dispatched"
         }
         if appAction || action != nil || operation == "text-finish" || operation == "text-prepare" {
-            observations.finishAction(previous: previousObservation, dispatched: uncertain)
             if failure?.requiresObservation == true { observations.invalidate("target_changed") }
             response["outcome"] = uncertain ? "unknown" : "not_dispatched"
             response["requiresObservation"] =
@@ -22,7 +21,7 @@ extension HostRequestExecution {
             // Keep the exact valid frame that rejected input, not a later recapture.
             // It is a new observation, never evidence of a dispatched action.
             do {
-                let rejected = try observations.store(capture)
+                let rejected = try engine.publish(capture)
                 response["observation"] = ["ok": true, "phase": "pre_input_rejection", "result": rejected]
                 var result = response["result"] as? [String: Any] ?? [:]
                 result["rejectedObservationID"] = rejected["observation"]

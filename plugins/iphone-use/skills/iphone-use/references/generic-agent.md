@@ -1,5 +1,9 @@
 # Portable agent adapter
 
+For a new authorized Standard app route, check preflight and `devices`. With **Standard local start: available** and a single selected paired USB iPhone, use [continuous execution](task.md) via `start-local --device UDID --stdin --agent-output`. Supply the app, goal and full known read-only route. Keep separate startup steps if required. Use the returned session for follow-up and disconnect it when finished.
+
+In an existing session with **Standard continuous: available**, submit the JSON intent to `run-local oN --session SESSION --stdin --observe --agent-output`. Use `resume-local` for a returned ticket. Leave delegation off unless the user explicitly chooses it.
+
 Use this adapter in Cursor, OpenCode, and other clients without a dedicated adapter. Tool names below describe capabilities, not functions to invent. Use the actual tools and parameter schemas provided by the current client.
 
 ## Before connecting

@@ -94,7 +94,7 @@ public enum SessionDiscovery {
                 """
             )
         }
-        var response = try status(config.session)
+        let response = try status(config.session)
         guard response["ok"] as? Bool == true, response["session"] as? String == config.session,
             let result = response["result"] as? [String: Any]
         else {

@@ -134,6 +134,33 @@ extension AXPObservationTests {
         }
     }
 
+    func testDiscardedUncorrelatedSupplementPreservesIndependentControlsWithoutClaimingCompleteCoverage() throws {
+        var value = keyboardPayload()
+        value["candidateCount"] = 5
+        value["keyboardWindowProbed"] = false
+        value["keyboardWindowMatchedCount"] = 0
+        value["omittedSupplementalCandidateCount"] = 1
+        value["discardedSupplementalCandidateCount"] = 1
+        let raw = try screenshot()
+        var metadata = raw.metadata
+        metadata["displayID"] = UInt64(1)
+        let image = CapturedObservation(nodes: [], metadata: metadata, screenshot: raw.screenshot)
+        let capture = try AXPObservation.capture(
+            device: "device", generation: "generation", read: { _ in value },
+            screenshot: { image }, checkCancellation: {})
+        let collection = try XCTUnwrap(capture.metadata["axCollection"] as? [String: Any])
+        XCTAssertEqual(collection["discardedSupplementalCandidateCount"] as? Int, 1)
+        XCTAssertEqual(capture.metadata["sourceTruncated"] as? Bool, true)
+        XCTAssertEqual(capture.nodes.count, 6)
+        let frame = try TaskFrame.project(capture, id: "o1")
+        XCTAssertTrue(frame.partial)
+        XCTAssertNotNil(frame.bundle)
+        for bad in [0, 2, -1, true, "1"] as [Any] {
+            value["discardedSupplementalCandidateCount"] = bad
+            XCTAssertThrowsError(try AXPSnapshot.decode(value, device: "device"))
+        }
+    }
+
     func testInvalidSupplementCannotPublishPartialAX() throws {
         for mutation in 0..<7 {
             var value = keyboardPayload()
