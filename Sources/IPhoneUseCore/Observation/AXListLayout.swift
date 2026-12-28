@@ -7,6 +7,7 @@ struct AXListLayout {
     var rows: Set<Int> = []
     var rowLabels: [Int: String] = [:]
     var incompleteContent = Set<Int>()
+    var readingText = Set<Int>()
     var clips: [Int: AXListViewport] = [:]
 
     init(_ nodes: [AXNode], selected: Set<Int>, screen: CGRect?, tabs: AXTabOwnership) {
@@ -46,6 +47,7 @@ struct AXListLayout {
             }
         }
         removeCoveredText(ownerText, nodes: nodes)
+        retainReadingText(nodes, context: context)
         finishRowLabels(nodes, fields: rowFields)
         // A bar may be a structural container with no candidate visibility of its own.
         // Only surface it through a retained tab and respect hidden or clipped containers.

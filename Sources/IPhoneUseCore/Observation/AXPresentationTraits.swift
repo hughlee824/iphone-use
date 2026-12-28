@@ -7,6 +7,8 @@ struct AXPresentationTraits: OptionSet {
     static let selected = Self(rawValue: 0x8)
     static let staticText = Self(rawValue: 0x40)
     static let notEnabled = Self(rawValue: 0x100)
+    static let adjustable = Self(rawValue: 0x1000)
+    static let secureTextField = Self(rawValue: 0x1000000)
     static let header = Self(rawValue: 0x10000)
     static let tabBar = Self(rawValue: 0x8000)
 

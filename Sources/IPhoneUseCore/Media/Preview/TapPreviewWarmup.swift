@@ -7,6 +7,7 @@ final class TapPreviewWarmup {
     private let prewarm: Bool
     private let media: PreviewCaptureClient
     private var phase: String
+    private var bindingID = UUID()
     private var nextDiscovery = 0.0
     private var prepared: PreparedPreviewFrame?
     private var started: Double?
@@ -29,8 +30,7 @@ final class TapPreviewWarmup {
             if explicitlyOpened, phase == "stopped" { phase = "passive" }
             guard ["passive", "unavailable"].contains(phase), status["state"] as? String == "streaming",
                 status["mediaHealthy"] as? Bool == true else { return }
-            phase = "refreshing"
-            worker.async { self.bind(status: status, expected: "refreshing") }
+            refresh(status)
         }
     }
 
@@ -43,19 +43,31 @@ final class TapPreviewWarmup {
                 nextDiscovery = now + 1
                 // The capture process may have been opened independently after connect.
                 if FileManager.default.fileExists(atPath: media.directory.appendingPathComponent("ipc.sock").path) {
-                    phase = "refreshing"
-                    worker.async { self.bind(status: self.media.previewStatus, expected: "refreshing") }
+                    refresh()
                 }
             }
             return prepared
         }
     }
 
-    func invalidate(_ used: PreparedPreviewFrame) {
+    // Called under lock. Queue a lookup of the existing stream, never acquire a new owner.
+    private func refresh(_ status: [String: Any]? = nil) {
+        let pending = UUID()
+        bindingID = pending
+        phase = "refreshing"
+        worker.async { self.bind(status: status ?? self.media.previewStatus, expected: "refreshing", id: pending) }
+    }
+
+    func invalidate(_ used: PreparedPreviewFrame, rediscover: Bool = false) {
         lock.withLock {
             guard phase == "ready", prepared?.state === used.state else { return }
             prepared = nil
             phase = "unavailable"
+            // Overlap discovery with native fallback instead of losing the next action as well.
+            if rediscover, ProcessInfo.processInfo.systemUptime >= nextDiscovery {
+                nextDiscovery = ProcessInfo.processInfo.systemUptime + 1
+                refresh()
+            }
         }
     }
 
@@ -88,13 +100,14 @@ final class TapPreviewWarmup {
         }
     }
 
-    private func bind(status initial: [String: Any], expected: String) {
+    private func bind(status initial: [String: Any], expected: String, id: UUID? = nil) {
+        func current() -> Bool { phase == expected && (id == nil || bindingID == id) }
         var status = initial
         let deadline = ProcessInfo.processInfo.systemUptime + 8
-        while lock.withLock({ phase == expected }) {
+        while lock.withLock({ current() }) {
             if let frame = try? PreparedPreviewFrame(status: status) {
                 lock.withLock {
-                    guard phase == expected else { return }
+                    guard current() else { return }
                     prepared = frame
                     ready = ProcessInfo.processInfo.systemUptime
                     phase = "ready"
@@ -105,7 +118,7 @@ final class TapPreviewWarmup {
             Thread.sleep(forTimeInterval: 0.05)
             status = media.previewStatus
         }
-        lock.withLock { if phase == expected { phase = "unavailable" } }
+        lock.withLock { if current() { phase = "unavailable" } }
     }
 
     func stopPreview() throws -> [String: Any] {

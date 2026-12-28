@@ -35,6 +35,19 @@ final class NativeTextPasteboard {
     var available: Bool { restored || (closed == nil && !writeUncertain) }
     var restored: Bool { closed?["pasteboardRestoreAcknowledged"] as? Bool == true }
 
+    func stagedTransaction(for observation: String) -> String? {
+        guard closed == nil, hasAttemptedWrite, !writeUncertain, owned != nil, original != nil,
+              sourceObservationID == observation, preparationPhase == "ready" else { return nil }
+        return transactionID
+    }
+
+    // The manager outlives a completed transaction. Preserve its status for
+    // session diagnostics, but never attach an earlier, acknowledged paste
+    // to a later input refusal as if it had written the clipboard.
+    var preflightStatus: [String: Any]? {
+        restored && !writeUncertain && original == nil && owned == nil ? nil : status
+    }
+
     var status: [String: Any] {
         var result: [String: Any] = [
             "method": "apple-pasteboard-hid-paste", "restorePending": original != nil,
@@ -46,7 +59,29 @@ final class NativeTextPasteboard {
         return result
     }
 
-    func stage(_ text: String, sourceObservationID: String? = nil, beforeWrite: () throws -> Void = {},
+    private func readForStage(_ before: Snapshot, resolveAgain: Bool,
+                              checkLifetime: () throws -> Void) throws -> [Item] {
+        do {
+            return try pasteboardIO.read()
+        } catch let error as IPhoneUseError where resolveAgain && !hasAttemptedWrite
+                && error.diagnostics["unresolvedFlavor"] as? Bool == true {
+            // A promised flavor can lag its metadata. Only repeat the read,
+            // before any write, and never switch to a different clipboard.
+            try checkLifetime()
+            guard try pasteboardIO.snapshot() == before else {
+                throw IPhoneUseError("native_pasteboard_changed", "Clipboard changed before resolving its contents")
+            }
+            try checkLifetime()
+            return try pasteboardIO.read()
+        }
+    }
+
+    var readingOriginal: Bool {
+        preparationPhase == "read_original" && !hasAttemptedWrite && !writeUncertain && owned == nil && original == nil
+    }
+
+    func stage(_ text: String, sourceObservationID: String? = nil, resolveAgain: Bool = false,
+               beforeWrite: () throws -> Void = {},
                checkLifetime: () throws -> Void = {}) throws {
         guard closed == nil, !writeUncertain else {
             throw IPhoneUseError(
@@ -60,7 +95,7 @@ final class NativeTextPasteboard {
         preparationPhase = "snapshot_before_backup"
         let before = try pasteboardIO.snapshot()
         preparationPhase = owned == nil ? "read_original" : "read_owned_payload"
-        let current = try pasteboardIO.read()
+        let current = try readForStage(before, resolveAgain: resolveAgain, checkLifetime: checkLifetime)
         // Validate the input before the final clipboard identity check. A display read may take
         // long enough for another client to replace the content we just backed up.
         try beforeWrite()
@@ -254,7 +289,8 @@ final class AppleTextPasteboardIO: NativeTextPasteboard.PasteboardAccess {
                 guard let value = values[type] as? [String: Any], let data = value["data"] as? Data else {
                     throw IPhoneUseError(
                         "native_pasteboard_unsupported",
-                        "Clipboard contains unresolved data; cannot preserve or verify the payload")
+                        "Clipboard contains unresolved data; cannot preserve or verify the payload",
+                        diagnostics: ["unresolvedFlavor": true])
                 }
                 total += data.count
                 guard total <= 16 * 1024 * 1024 else {

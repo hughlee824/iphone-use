@@ -41,6 +41,7 @@ public enum AgentOutput {
 
     static func summarize(_ response: [String: Any]) -> [String: Any] {
         var result = response
+        result.removeValue(forKey: "actionReceipts")
         var action = response["action"] as? [String: Any] ?? response
         var details = action["result"] as? [String: Any] ?? [:]
         let stages = preflightStages(details)
@@ -160,6 +161,23 @@ public enum AgentOutput {
 }
 
 extension AgentOutput {
+    private static func attachedEvidence(_ action: [String: Any], details: [String: Any],
+                                         observation: [String: Any]?) -> String? {
+        guard action["mode"] as? String == "standard", action["outcome"] as? String == "unknown",
+              (action["error"] as? [String: Any])?["code"] as? String == "native_input_unacknowledged",
+              details["transportStatus"] as? String == "sent",
+              let id = details["afterObservationID"] as? String,
+              id.range(of: #"^o[1-9][0-9]*\z"#, options: .regularExpression) != nil,
+              observation?["phase"] == nil,
+              (observation?["stability"] as? [String: Any])?["stable"] as? Bool == true,
+              let frame = observation?["result"] as? [String: Any], frame["refs"] as? String == "current",
+              frame["observation"] as? String == id, (frame["screenshot"] as? String)?.isEmpty == false,
+              (frame["text"] as? String)?.isEmpty == false else { return nil }
+        return "Inspect the attached post-input observation \(id) now. The effect is unconfirmed. "
+            + "Observe again if the result or target is unclear, evidence conflicts, or a fresh read is required. "
+            + "Never replay this input."
+    }
+
     private static func addNextStep(
         to summary: inout [String: Any], action: [String: Any],
         details: [String: Any], observation: [String: Any]?
@@ -188,6 +206,8 @@ extension AgentOutput {
             }
         } else if observation?["ok"] as? Bool == true {
             summary["nextStep"] = "inspect_attached_observation"
+            summary["recoveryHint"] = summary["recoveryHint"]
+                ?? attachedEvidence(action, details: details, observation: observation)
         } else if action["requiresObservation"] as? Bool == true
             || ["unknown", "completed"].contains(action["outcome"] as? String ?? "") {
             summary["nextStep"] = "observe_before_next_input"

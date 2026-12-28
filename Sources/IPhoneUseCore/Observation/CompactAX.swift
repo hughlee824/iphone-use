@@ -2,13 +2,19 @@ import Foundation
 import CoreGraphics
 
 enum CompactAX {
+    struct Body {
+        let lines: [String]
+        let hasUnknownVisibility: Bool
+        let passages: [String]
+    }
+
     static func render(_ nodes: [AXNode], including: Set<Int>? = nil) -> [String] {
         render(nodes, including: including, layout: nil).lines
     }
 
     static func render(
         _ nodes: [AXNode], including: Set<Int>?, layout: AXListLayout?
-    ) -> (lines: [String], hasUnknownVisibility: Bool) {
+    ) -> Body {
         var children = Array(repeating: [Int](), count: nodes.count)
         for node in nodes { if let parent = node.parent { children[parent].append(node.index) } }
         var kept: [Int] = []
@@ -53,14 +59,29 @@ enum CompactAX {
             }
         }
         let names = Dictionary(grouping: kept, by: { "\(nodes[$0].role):\(nodes[$0].label)" })
-        var hasUnknownVisibility = false
+        var anyUnknown = false
         let lines = kept.map { index in
             let node = nodes[index]
             let unknown = layout != nil && !(node.attributes["visible"] is Bool)
-            hasUnknownVisibility = hasUnknownVisibility || unknown
+            anyUnknown = anyUnknown || unknown
             return renderNode(node, depth: depths[index] ?? 0, names: names, layout: layout, unknownVisibility: unknown)
         }
-        return (lines, hasUnknownVisibility)
+        return Body(lines: lines, hasUnknownVisibility: anyUnknown, passages: passages(nodes, kept: kept, in: layout))
+    }
+
+    // Preserve only the words that survived rendering. No stale
+    // references, geometry or control identity go into reading history.
+    private static func passages(_ nodes: [AXNode], kept: [Int], in layout: AXListLayout?) -> [String] {
+        guard let indices = layout?.readingText, !indices.isEmpty else { return [] }
+        var texts: [String] = []
+        for index in kept where indices.contains(index) {
+            let node = nodes[index]
+            if !node.label.isEmpty { texts.append(node.label) }
+            if let value = node.value as? String, value != node.label, !value.isEmpty {
+                texts.append(value)
+            }
+        }
+        return texts
     }
 
     private static func shouldKeep(_ node: AXNode, nearest: AXNode?, children: [AXNode]) -> Bool {
@@ -109,6 +130,7 @@ enum CompactAX {
             node.label.isEmpty || names["\(node.role):\(node.label)", default: []].count > 1 {
             line += " id=\(quoted(node.identifier))"
         }
+        line += layout?.readingText.contains(node.index) == true ? " read_only=true" : ""
         if node.enabled == false { line += " disabled" }
         if node.enabled == true { line += " enabled=true" }
         if let focus = node.attributes["keyboardFocus"] as? Bool {
