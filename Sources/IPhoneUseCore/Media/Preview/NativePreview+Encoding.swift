@@ -4,6 +4,10 @@ import CoreImage
 import ImageIO
 
 extension NativePreview {
+    struct EncodedJPEG {
+        let data: Data
+        var rotation: String?
+    }
 
     func encodeLatest() {
         refreshResolution()

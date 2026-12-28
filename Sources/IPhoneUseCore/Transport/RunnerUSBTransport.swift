@@ -244,8 +244,10 @@ final class RunnerSocket {
     }
 
     func readLine(limit: Int) throws -> Data {
+        // A previous read may have buffered part or all of this line.
+        var scanned = 0
         while true {
-            if let end = lineBuffer.firstIndex(of: 10) {
+            if let end = JSONTransport.lineEnd(in: lineBuffer, scannedBytes: scanned) {
                 let line = Data(lineBuffer[..<end])
                 guard line.count <= limit else {
                     throw IPhoneUseError("response_too_large", "Runner response exceeds size limit")
@@ -256,6 +258,7 @@ final class RunnerSocket {
             guard lineBuffer.count <= limit else {
                 throw IPhoneUseError("response_too_large", "Runner response exceeds size limit")
             }
+            scanned = lineBuffer.count
             lineBuffer.append(try chunk(maximum: min(65536, limit - lineBuffer.count + 1)))
         }
     }

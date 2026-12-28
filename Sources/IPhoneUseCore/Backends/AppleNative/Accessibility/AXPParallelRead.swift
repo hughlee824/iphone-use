@@ -25,8 +25,22 @@ final class AXPParallelRead {
 
     func cancel() { cancellation.cancel() }
 
+    // After a transition the first video packet can still be the previous screen.
+    // Only give AX a head start. A slow tree still overlaps pixel acquisition.
+    func waitForTransition() -> Bool {
+        group.wait(timeout: .now() + .milliseconds(280)) == .success
+    }
+
     func join() -> Reply {
         group.wait() // AXPReader terminates and drains its child before completing.
         return reply! // Exactly one writer, synchronized by DispatchGroup.
+    }
+}
+
+extension AXPParallelRead.Reply {
+    var reconnected: Bool {
+        guard let value = try? payload.get(), let facts = value["axReadDiagnostics"] as? [String: Any],
+              let attempt = facts["reconnect"] as? [String: Any] else { return false }
+        return attempt["outcome"] as? String == "succeeded"
     }
 }

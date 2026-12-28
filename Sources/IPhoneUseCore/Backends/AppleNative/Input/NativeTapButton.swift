@@ -42,9 +42,9 @@ struct NativeTapButton {
                 && NativeTextResponder.rect($0)?.contains(point) == true
         }
         let confirmed = hits.filter { $0.attributes["visible"] as? Bool == true }
-        guard confirmed.count == 1, let target = confirmed.first,
-              AXPresentationTraits(target).contains(.button) else { return nil }
-        if hits.count == 1 { return target }
+        guard let target = confirmed.first, AXPresentationTraits(target).contains(.button),
+              confirmed.dropFirst().allSatisfy({ sameButton(target, $0) }) else { return nil }
+        if hits.count == confirmed.count { return target }
 
         // AX can retain the tree behind a presented sheet. Ignore an unqueried
         // button only in a separate subtree of the same window with no active
@@ -65,6 +65,18 @@ struct NativeTapButton {
             guard let other = branch(hit), nodes[other].parent == window, !active.contains(other) else { return nil }
         }
         return target
+    }
+
+    private static func sameButton(_ left: AXNode, _ right: AXNode) -> Bool {
+        guard left.role == right.role, left.enabled == right.enabled, left.label == right.label,
+              left.identifier == right.identifier, NativeTextResponder.rect(left) == NativeTextResponder.rect(right),
+              right.attributes["attributeSource"] as? String == "axp-native-snapshot",
+              right.attributes["externalProcessReference"] as? Bool != true else { return false }
+        return ["nativeElement", "nativeAttributes"].allSatisfy { key in
+            guard let original = left.attributes[key] as? [String: Any],
+                  let other = right.attributes[key] as? [String: Any] else { return false }
+            return (try? jsonData(original) == jsonData(other)) == true
+        }
     }
 
     func matches(_ reply: [String: Any], device: String, displayID: UInt64, uniqueID: String?,

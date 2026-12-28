@@ -2,6 +2,72 @@ import IPhoneUseRunnerSupport
 import Foundation
 
 extension ActionRequest {
+    var searchResult: (visualChoice: Bool, view: TaskResultView?) {
+        guard request["includeTaskFrame"] as? Bool == true else { return (false, nil) }
+        if request["taskVisualChoice"] as? Bool == true {
+            // Retain the older structural receipt when the caller did not
+            // supply a private lease for an evidence-only image.
+            let id = request["taskReviewLease"] as? String
+            return (true, id.flatMap { UUID(uuidString: $0) == nil ? nil : .choice($0) })
+        }
+        return (false, request["taskResultControls"] as? Bool == true ? .controls : nil)
+    }
+
+    var delegatedSearchEdit: Bool {
+        operation == "type" && allowScreenText && request["taskSearchEdit"] as? Bool == true
+            && request["includeTaskFrame"] as? Bool == true
+            && (request["expectedText"] is String || request["toolbarSearchText"] is String)
+    }
+
+    var pinyinSpelling: Bool {
+        request["taskSearchSpelling"] as? Bool == true && request["textMethod"] as? String == "keys"
+            && request["taskSearchCandidate"] == nil
+    }
+
+    var searchRefinement: Bool {
+        request["taskSearchRefinement"] as? Bool == true && request["toolbarSearchText"] is String
+    }
+
+    func candidateSelection(_ reference: ObservationReference) throws -> TaskKeyboard.Choice? {
+        guard let raw = request["taskSearchCandidate"] else { return nil }
+        guard delegatedSearchEdit, request["textMethod"] as? String == "keys",
+              request["mode"] as? String == "insert", request["fieldRect"] == nil,
+              let word = TaskPlan.text(raw), let key = request["text"] as? String,
+              key.utf8.count == 1, let byte = key.utf8.first, byte == 32 || (49...57).contains(byte),
+              let marked = (request["expectedText"] ?? request["toolbarSearchText"]) as? String,
+              !marked.isEmpty, (request["toolbarSearchText"] != nil) == (reference.node == nil)
+        else { throw TaskPlan.invalid }
+        return TaskKeyboard.Choice(key: key, word: word)
+    }
+
+    func toolbarValue(_ reference: ObservationReference, touchPaste: Bool) throws -> String? {
+        guard let raw = request["toolbarSearchText"] else { return nil }
+        guard operation == "type", allowScreenText, !touchPaste, request["expectedText"] == nil,
+              request["includeTaskFrame"] as? Bool == true, request["fieldRect"] == nil, reference.node == nil,
+              let value = raw as? String, value.isEmpty || TaskPlan.text(value) != nil,
+              TaskPlan.text(request["text"]) != nil
+                || (request["taskSearchCandidate"] != nil && request["text"] as? String == " "),
+              request["mode"] as? String == (value.isEmpty || request["taskSearchCandidate"] != nil
+                                             ? "insert" : "replace") else { throw TaskPlan.invalid }
+        return value
+    }
+
+    func validateExpectation(_ expectedText: String?, touchPaste: Bool, submission: Bool) throws {
+        if submission {
+            guard allowScreenText, operation == "press", request["key"] as? String == "return",
+                  request["includeTaskFrame"] as? Bool == true, TaskPlan.text(expectedText) != nil,
+                  request["fieldRect"] == nil,
+                  try ObservationReference(request["reference"] as? String ?? "").node == nil else {
+                throw TaskPlan.invalid
+            }
+        } else if request["expectedText"] != nil {
+            guard operation == "type", allowScreenText, !touchPaste, expectedText != nil,
+                try ObservationReference(request["reference"] as? String ?? "").node != nil else {
+                throw IPhoneUseError("invalid_batch", "An expected value requires a Standard editor")
+            }
+        }
+    }
+
     func textFields(reference: ObservationReference, touchPaste: Bool, fields: inout [String: Any]) throws {
         if operation == "type" {
             let modes = ["insert", "replace", "append"]

@@ -6,10 +6,6 @@ import ImageIO
 // Read-only, session-owned browser preview. The browser waits for a single latest
 // JPEG, not device screenshots. Encoding and HTTP never run on the device queue.
 final class NativePreview {
-    struct EncodedJPEG {
-        let data: Data
-        var rotation: String?
-    }
     let queue = DispatchQueue(label: "iphone-use.preview", qos: .userInitiated)
     let encoderQueue = DispatchQueue(
         label: "iphone-use.preview.encode", qos: .userInitiated, attributes: .concurrent)
@@ -22,9 +18,10 @@ final class NativePreview {
     var lastSubmittedFrameAt: Double?
     var discardedEncodes = 0
     var motionHistory: PreviewMotionHistory?
-    var homeGuard: PreviewHomeGuard?
+    var homeGuard: PreviewTransitionGuard?
     var pinnedFrame: PreviewPinnedFrame?
-    var selectionPending = false
+    var selectionConnection: ObjectIdentifier?
+    var selectionPending: Bool { selectionConnection != nil }
     var bindingGeneration = 0 { didSet { invalidatePreviewPins() } }
     let listener: NWListener
     let token = UUID().uuidString
@@ -43,7 +40,10 @@ final class NativePreview {
     var waiting: [ObjectIdentifier: (sequence: Int, deadline: Double)] = [:]
     var waitingGestures: [ObjectIdentifier: (sequence: Int, deadline: Double)] = [:]
     var connections: [ObjectIdentifier: NWConnection] = [:]
-    var receiver: NativeRTPReceiver?
+    let frameEvents = PreviewFrameEvents()
+    var receiver: NativeRTPReceiver? {
+        didSet { frameEvents.replace(oldValue?.snapshots, with: receiver?.snapshots) }
+    }
     private(set) var observationGeometryEpoch = 0
     var display: NativeDisplay? {
         didSet {

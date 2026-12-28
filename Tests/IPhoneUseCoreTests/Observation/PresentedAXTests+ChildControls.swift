@@ -60,6 +60,27 @@ final class PresentedChildControlsTests: XCTestCase {
         XCTAssertEqual(projection.omittedKeyboardCharacters, 27)
     }
 
+    func testStandardSnapshotKeepsEveryNodeAttributeAndMetadataInOrder() throws {
+        let source = try capture("join-network")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = ObservationCache(directory: directory)
+        let saved = try cache.store(source)
+        let path = try XCTUnwrap(saved["snapshot"] as? String)
+        let file = try jsonObject(Data(contentsOf: URL(fileURLWithPath: path)))
+        let expected = source.nodes.map { node -> [String: Any] in
+            var values = node.attributes
+            values["role"] = node.role
+            values["ref"] = "o1:\(node.ref)"
+            return values
+        }
+        XCTAssertEqual(try jsonData(file), try jsonData([
+            "observation": "o1", "metadata": source.metadata, "nodes": expected
+        ]))
+        let attributes = try FileManager.default.attributesOfItem(atPath: path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+    }
+
     func testChildHintsCannotPromoteHiddenUnknownForeignOrIncompleteNodes() throws {
         let original = try capture("wlan")
         let target = try XCTUnwrap(original.nodes.first { $0.label == "More Info" && $0.parent == 51 })

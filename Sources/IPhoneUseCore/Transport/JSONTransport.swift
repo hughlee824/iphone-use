@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -10,6 +11,17 @@ struct TransportError: Error, CustomStringConvertible {
 // One bounded JSON line per connection. Never retry a transmitted request.
 enum JSONTransport {
     static let limit = 16 * 1024 * 1024
+
+    // Only the appended suffix can contain a new delimiter. Offsets survive Data
+    // reallocation and a nonzero startIndex after consuming a coalesced line.
+    static func lineEnd(in data: Data, scannedBytes: Int) -> Data.Index? {
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            guard bytes.indices.contains(scannedBytes), let base = bytes.baseAddress,
+                let end = memchr(base.advanced(by: scannedBytes), 10, bytes.count - scannedBytes)
+            else { return nil }
+            return data.startIndex + base.distance(to: UnsafeRawPointer(end))
+        }
+    }
 
     static func exchange(endpoint: NWEndpoint, request: [String: Any], timeout: TimeInterval) throws
         -> [String: Any] {
@@ -52,10 +64,11 @@ private final class Exchange {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, complete, error in
             guard let self else { return }
             guard outcome == nil else { return }
+            let scanned = buffer.count
             buffer.append(data ?? Data())
             if buffer.count > JSONTransport.limit {
                 fail("Response exceeds size limit")
-            } else if let end = buffer.firstIndex(of: 10) {
+            } else if let end = JSONTransport.lineEnd(in: buffer, scannedBytes: scanned) {
                 finish(.success(Data(buffer[..<end])))
             } else if let error {
                 fail(String(describing: error))
@@ -141,9 +154,10 @@ final class JSONServer {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, complete, error in
             guard let self else { return }
             var buffer = buffer
+            let scanned = buffer.count
             buffer.append(data ?? Data())
             guard buffer.count <= 65536, error == nil else { connection.cancel(); return }
-            if let end = buffer.firstIndex(of: 10) {
+            if let end = JSONTransport.lineEnd(in: buffer, scannedBytes: scanned) {
                 guard let request = try? jsonObject(Data(buffer[..<end])) else { connection.cancel(); return }
                 onRequest?(request) { response, sent in
                     self.queue.async {

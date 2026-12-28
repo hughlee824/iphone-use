@@ -9,11 +9,14 @@
 @property(nonatomic, readonly) NSValue *tapPoint;
 @property(nonatomic, readonly) BOOL inputState;
 - (void)awaitFocusFrame;
+@property(nonatomic, readonly) BOOL confirmEditor;
+@property(nonatomic, readonly) NSString *axDemand;
 - (void)ready;
 - (void)readyWithInputStateAvailable:(BOOL)available;
 - (BOOL)next;
 - (BOOL)nextWithHealthCheck:(void (^)(void))check;
 - (void)publish:(NSDictionary *)value;
+- (void)publishAX:(NSDictionary *)value;
 - (void)closed:(NSDictionary *)facts failure:(NSException *)failure;
 @end
 NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *commands);

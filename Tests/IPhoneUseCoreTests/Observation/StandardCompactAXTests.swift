@@ -1,6 +1,12 @@
 import XCTest
 @testable import IPhoneUseCore
 
+extension StandardCompactAX {
+    static func lines(_ capture: CapturedObservation, id: String) -> [String] {
+        document(capture, id: id).lines
+    }
+}
+
 final class StandardCompactAXTests: XCTestCase {
     func node(
         _ index: Int, _ parent: Int?, _ kind: (String, String),

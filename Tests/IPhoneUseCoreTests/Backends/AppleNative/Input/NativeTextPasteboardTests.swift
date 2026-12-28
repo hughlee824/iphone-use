@@ -135,6 +135,7 @@ final class NativeTextPasteboardTests: XCTestCase {
         XCTAssertNotEqual(first, latest)
         XCTAssertEqual(pasteboardIO.writes, 1)
         XCTAssertEqual(board.status["sourceObservationID"] as? String, "o3")
+        XCTAssertEqual(board.preflightStatus?["transactionID"] as? String, latest)
         board.endInputAttempt()
         let after = ProcessInfo.processInfo.systemUptime
         XCTAssertThrowsError(try board.finish(transaction: first, observedAt: after))
@@ -149,6 +150,8 @@ final class NativeTextPasteboardTests: XCTestCase {
         XCTAssertEqual(pasteboardIO.cleanupWrites, 1)
         XCTAssertTrue(board.restored)
         XCTAssertEqual(board.status["restorePending"] as? Bool, false)
+        XCTAssertNil(board.preflightStatus)
+        XCTAssertEqual(board.status["transactionID"] as? String, latest)
         // The next backend transaction uses a fresh manager and fresh backup.
         pasteboardIO.items = [.init(flavors: ["public.text": Data("new original".utf8)])]
         let original = pasteboardIO.items, next = NativeTextPasteboard(pasteboardIO: pasteboardIO)
@@ -281,6 +284,7 @@ final class NativeTextPasteboardTests: XCTestCase {
         second.onRead = { if second.writes > 0 { second.count += 1 } }
         XCTAssertThrowsError(try secondBoard.stage("中文"))
         XCTAssertEqual(secondBoard.status["writeUncertain"] as? Bool, true)
+        XCTAssertEqual(secondBoard.preflightStatus?["writeUncertain"] as? Bool, true)
         XCTAssertEqual(secondBoard.close()["pasteboardRestoreAcknowledged"] as? Bool, false)
         XCTAssertEqual(second.cleanupWrites, 0)
     }

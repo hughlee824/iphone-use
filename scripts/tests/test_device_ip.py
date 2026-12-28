@@ -24,6 +24,7 @@ class DeviceIPTests(unittest.TestCase):
                         str(ROOT / "Tests/NativeTransport/AXPDeadlineTests.m"),
                         str(ROOT / "Sources/AppleNativeBridge/Transport/DTXReadOnlyRequest.m"),
                         str(ROOT / "Sources/AppleNativeBridge/AXP/AXPCollection.m"),
+                str(ROOT / "Sources/AppleNativeBridge/AXP/AXPushCache.m"),
                         str(ROOT / "Sources/AppleNativeBridge/AXP/AXPArchive.m"),
                         str(ROOT / "Sources/AppleNativeBridge/AXP/AXPReceiveQueue.m"), "-o", str(cls.deadlines)],
                        check=True, capture_output=True, text=True)

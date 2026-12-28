@@ -26,6 +26,7 @@ extension NativePreview {
     func invalidatePreviewPins() {
         pinnedFrame = nil
         homeGuard = nil
+        frameEvents.notify()
     }
 
     func sendPinnedFrame(_ connection: NWConnection, target: String) {
@@ -36,12 +37,13 @@ extension NativePreview {
                                                      now: ProcessInfo.processInfo.systemUptime) else {
             send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return
         }
-        selectionPending = true
+        selectionConnection = ObjectIdentifier(connection)
         encoderQueue.async { [self] in
             let png = frame.png()
             queue.async { [self] in
-                selectionPending = false
+                selectionConnection = nil
                 guard !closed, error == nil, pinnedFrame?.id == frame.id,
+                    connections[ObjectIdentifier(connection)] != nil, receiver?.health()["healthy"] as? Bool == true,
                     frame.available(id: id, binding: bindingGeneration, now: ProcessInfo.processInfo.systemUptime),
                     let png, png.count <= 4 * 1024 * 1024 else {
                     send(connection, code: "409 Conflict", type: "text/plain", data: Data()); return

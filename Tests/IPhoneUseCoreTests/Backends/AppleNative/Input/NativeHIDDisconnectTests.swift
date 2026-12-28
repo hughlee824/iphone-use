@@ -2,11 +2,11 @@ import XCTest
 @testable import IPhoneUseCore
 
 final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
-    private let channel = TouchChannel()
+    let channel = TouchChannel()
 
-    private func makeHost(touchPaste: TouchPasteSession? = nil, reader: AXPReader? = nil,
-                          screenshots: (source: Data, checked: Data)? = nil,
-                          onCapture: @escaping () -> Void = {}) throws -> SessionHost {
+    func makeHost(touchPaste: TouchPasteSession? = nil, reader: AXPReader? = nil,
+                  screenshots: (source: Data, checked: Data)? = nil, initial: Bool = true, locked: Bool = false,
+                  onCapture: @escaping () -> Void = {}) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let paths = SessionPaths(directory: root.appendingPathComponent("session"))
         try SessionPaths.secureDirectory(paths.directory)
@@ -19,7 +19,9 @@ final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
             "displays": [["primary": true, "displayId": 1, "bounds": [[0, 0], [390, 844]], "pointScale": 1,
                           "currentOrientation": "rot0", "nativeOrientation": "rot0"]]
         ]
-        let cli = AppleDeviceCLI(device: config.device, cancellation: backend.cancellation) { _ in display }
+        let cli = AppleDeviceCLI(device: config.device, cancellation: backend.cancellation) { arguments in
+            arguments.last == "lockState" ? ["passcodeRequired": locked] : display
+        }
         var png = try (screenshots?.source ?? screenPNG()).base64EncodedString()
         cli.nativeScreenshot = NativeScreenshotReader(device: config.device, read: { _ in
             onCapture()
@@ -31,12 +33,12 @@ final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
         try hid.prepare()
         backend.hid = hid
         let host = SessionHost(config: config, paths: paths, backend: backend, touchPaste: touchPaste)
-        _ = try host.observations.store(reader == nil ? backend.capture() : backend.observe())
+        if initial { _ = try host.observations.store(reader == nil ? backend.capture() : backend.observe()) }
         if let screenshots { png = screenshots.checked.base64EncodedString() }
         return host
     }
 
-    private func run(_ host: SessionHost, _ operation: String, fields: [String: Any] = [:]) throws -> [String: Any] {
+    func run(_ host: SessionHost, _ operation: String, fields: [String: Any] = [:]) throws -> [String: Any] {
         var request: [String: Any] = [
             "id": UUID().uuidString, "op": operation, "version": 1, "session": host.config.session
         ]

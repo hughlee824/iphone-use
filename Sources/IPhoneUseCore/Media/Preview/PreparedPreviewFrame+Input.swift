@@ -18,7 +18,7 @@ extension PreparedPreviewFrame {
         else { throw PreviewInputFailure.binding.error }
         let binding = PreviewObservationBinding(identity: identity, previewGeneration: state.generation,
                                                 geometry: geometry, lease: lease)
-        return try readFullFrame(binding, deadline: deadline, allowIdle: allowIdle) { proof in
+        return try readFullFrame(binding, deadline: deadline, forInput: true, allowIdle: allowIdle) { proof in
             let sample = proof.sample
             let same = proof.idleCheckedAt != nil && sample.sequence == sequence && sample.completed == completed
                 && proof.hash == source["frameHash"] as? String

@@ -73,7 +73,7 @@ final class NativeObservationWorker {
         return ["previousGeneration": previous.generation, "cleanup": previous.cleanup ?? [:]]
     }
 
-    func read(startBefore: TimeInterval? = nil, focusPoint: CGPoint? = nil,
+    func read(startBefore: TimeInterval? = nil, focusPoint: CGPoint? = nil, demand: AXDemand = .full,
               cancelled: () -> Bool) throws -> [String: Any] {
         transaction.lock(); defer { transaction.unlock() }
         let deadline = uptime + requestTimeout
@@ -90,6 +90,9 @@ final class NativeObservationWorker {
                 if let startBefore, uptime >= startBefore { throw samplingEnded }
                 var command: [String: Any] = ["op": "capture"]
                 if let focusPoint { command["focusPoint"] = ["x": focusPoint.x, "y": focusPoint.y] }
+                if demand != .full, kind == "ax", focusPoint == nil, startBefore == nil {
+                    command["axDemand"] = demand.rawValue
+                }
                 command["screenshotStartDeadline"] = startBefore
                 var value = try exchange(command, on: current, deadline: deadline, cancelled: cancelled)
                 if let diagnostics { value["axReadDiagnostics"] = diagnostics.completed(started: started) }
@@ -108,11 +111,18 @@ final class NativeObservationWorker {
         }
         throw IPhoneUseError("observation_worker_unavailable", "Observation connection unavailable")
     }
-    func readFocus(point: CGPoint?, frame: @escaping () throws -> Void,
-                   cancelled: () -> Bool) throws -> [String: Any] {
+    func readFocus(point: CGPoint?, confirmEditor: Bool = false, editorLease: String? = nil,
+                   frame: @escaping () throws -> Void, cancelled: () -> Bool) throws -> [String: Any] {
         var command: [String: Any] = ["op": "capture", "focusFrame": true]
+        if confirmEditor { command["confirmEditor"] = true }
+        if editorLease != nil {
+            // This demand omits unrelated visibility reads only. Explicit
+            // value confirmation still runs on the live responder after the frame.
+            guard point == nil else { throw NativeInputFrames.stale }
+            command["axDemand"] = "editor"
+        }
         if let point { command["focusPoint"] = ["x": point.x, "y": point.y] }
-        return try readAXGuard(command, frame: frame, cancelled: cancelled)
+        return try readAXGuard(command, frame: frame, lease: editorLease, cancelled: cancelled)
     }
 
     func readTapPoint(_ point: CGPoint, cancelled: () -> Bool) throws -> [String: Any] {
@@ -122,9 +132,10 @@ final class NativeObservationWorker {
 
     // Input checks must stay on the existing AX lease. Do not reopen or retry them.
     private func readAXGuard(_ command: [String: Any], frame: (() throws -> Void)? = nil,
-                             cancelled: () -> Bool) throws -> [String: Any] {
+                             lease: String? = nil, cancelled: () -> Bool) throws -> [String: Any] {
         transaction.lock(); defer { transaction.unlock() }
-        guard kind == "ax", let current = connection, !revoked.isCancelled, !cancelled()
+        guard kind == "ax", let current = connection, lease == nil || current.generation == lease,
+              !revoked.isCancelled, !cancelled()
         else { throw NativeInputFrames.stale }
         do {
             return try exchange(command, on: current, deadline: uptime + requestTimeout,
@@ -258,7 +269,7 @@ extension NativeObservationWorker {
                 }
                 return value
             }
-            Thread.sleep(forTimeInterval: 0.002)
+            current.mailbox.waitForOutput(until: min(deadline, uptime + 0.002))
         }
         throw IPhoneUseError("observation_worker_timeout", "Observation request cancelled or expired")
     }

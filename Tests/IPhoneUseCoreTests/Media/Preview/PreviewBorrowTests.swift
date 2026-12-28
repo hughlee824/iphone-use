@@ -34,6 +34,18 @@ extension NativePreviewTests {
                 warmup.frameForTap() != nil
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [borrowed], timeout: 2), .completed)
+            let original = try XCTUnwrap(warmup.frameForTap())
+            warmup.invalidate(original)
+            warmup.useExisting(status)
+            let rebound = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                warmup.frameForTap() != nil
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [rebound], timeout: 2), .completed)
+            let replacement = try XCTUnwrap(warmup.frameForTap())
+            XCTAssertFalse(original.state === replacement.state)
+            warmup.invalidate(original, rediscover: true)
+            XCTAssertTrue(warmup.frameForTap()?.state === replacement.state)
+            warmup.invalidate(replacement, rediscover: true)
             try warmup.release(reason: "stopped")
             warmup.useExisting(status)
             XCTAssertNil(warmup.frameForTap())

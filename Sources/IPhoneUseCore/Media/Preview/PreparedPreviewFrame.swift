@@ -52,13 +52,14 @@ struct PreparedPreviewFrame {
     }
 
     func pixels(png: Data, sample: PreviewFrameDescriptor, context: ScreenContext,
-                identity: (device: String, generation: String)) throws -> CapturedObservation {
+                identity: (device: String, generation: String), forInput: Bool = false) throws -> CapturedObservation {
         let scale = sample.scale, pin = sample.pin
         guard scale > 0,
             abs(context.screen.width * scale - Double(sample.nativeWidth)) < 1,
             abs(context.screen.height * scale - Double(sample.nativeHeight)) < 1
         else { throw PreviewSampleClient.unavailable }
-        let fingerprint = try FrameFingerprint(png: png)
+        let image = try NativeCaptureImage(png: png, forInput: forInput)
+        let fingerprint = image.fingerprint
         guard fingerprint.width == sample.nativeWidth, fingerprint.height == sample.nativeHeight else {
             throw PreviewSampleClient.unavailable
         }
@@ -70,6 +71,7 @@ struct PreparedPreviewFrame {
             "captureID": pin.uuidString, "frameHash": fingerprint.hash,
             "previewGeneration": state.generation, "previewFrameCompletedUptime": sample.completed,
             "previewObservationGeometry": sample.observationGeometry as Any? ?? NSNull(),
+            "previewDecoderOrientationEpoch": sample.decoderOrientationEpoch as Any? ?? NSNull(),
             "captureStartedUptime": sample.firstPacket, "captureStartedAt": wallOffset + sample.firstPacket,
             "captureCompletedAt": wallOffset + sample.completed, "screenshotCapturedAt": wallOffset + sample.completed,
             "screenshotWidth": fingerprint.width, "screenshotHeight": fingerprint.height, "pointScale": scale,
@@ -79,6 +81,7 @@ struct PreparedPreviewFrame {
             "screenFrame": try jsonObject(JSONEncoder().encode(context.screen)),
             "screenContext": try jsonObject(JSONEncoder().encode(context))
         ]
-        return CapturedObservation(nodes: [], metadata: metadata, screenshot: png, validatedPixels: fingerprint)
+        return CapturedObservation(nodes: [], metadata: metadata, screenshot: png, validatedPixels: fingerprint,
+                                   decodedInputImage: image.decodedInputImage)
     }
 }

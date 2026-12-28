@@ -23,6 +23,7 @@ extension NativeObservationWorkerTests {
             "-I" + root.appendingPathComponent("Sources/AppleNativeBridge/Transport").path,
             root.appendingPathComponent("Sources/AppleNativeBridge/Transport/DTXReadOnlyRequest.m").path,
             root.appendingPathComponent("Sources/AppleNativeBridge/AXP/AXPCollection.m").path,
+            root.appendingPathComponent("Sources/AppleNativeBridge/AXP/AXPushCache.m").path,
             root.appendingPathComponent("Sources/AppleNativeBridge/AXP/AXPArchive.m").path,
             root.appendingPathComponent("Sources/AppleNativeBridge/AXP/AXPReceiveQueue.m").path,
             root.appendingPathComponent("Sources/AppleNativeBridge/Observation/ObservationWorker.m").path,

@@ -43,6 +43,11 @@ struct AXPSnapshot {
         collection["responderAliases"] = aliases
         collection["focusHit"] = payload["focusHit"]
         collection["receiveBudget"] = payload["receiveBudget"]
+        if let counters = payload["pushCache"] as? [String: Int] {
+            collection["pushCache"] = counters.filter {
+                ["notifications", "parsed", "eligible", "reused"].contains($0.key) && $0.value >= 0
+            }
+        }
         appendTimingFacts(payload, to: &collection)
         return AXPSnapshot(
             nodes: nodes, bundle: bundle, screen: screen, displayID: numericDisplayID,

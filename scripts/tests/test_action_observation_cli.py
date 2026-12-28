@@ -14,6 +14,16 @@ CLI = Path(os.environ.get("IPHONE_USE_TEST_CLI", Path(__file__).resolve().parent
 
 @unittest.skipUnless(CLI.is_file(), "Run swift build or swift test before CLI integration tests")
 class ActionObservationCLITests(unittest.TestCase):
+    def test_start_local_rejects_an_existing_session_in_either_position(self):
+        existing = ["--session", "s" + "a" * 32]
+        for args in (existing + ["start-local"], ["start-local"] + existing):
+            with self.subTest(args=args):
+                result = subprocess.run([str(CLI), *args, "--device", "fixture", "--stdin"],
+                                        input="{}", text=True, capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("without --session", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def run_cli(self, args, outcome="completed", refresh=None, capture_ok=True, stdin=None, lose_action=False, attached=None, details=None, action_error=None):
         with tempfile.TemporaryDirectory(prefix="as-cli-", dir="/private/tmp") as root:
             session = "s" + "a" * 32
@@ -325,6 +335,19 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertNotIn("maxScreenChange", requests[0])  # The host selects its backend default.
         self.assertEqual(requests[0]["maxRegionChange"], 0)
         self.assertNotIn("ignoreRect", requests[1])
+
+    def test_default_swipe_keeps_the_default_distinct_from_an_explicit_strict_guard(self):
+        args = ["swipe", "o1", "--from-x", "180", "--from-y", "600", "--to-x", "180", "--to-y", "200"]
+        for extra in ([], ["--max-region-change", "0"], ["--velocity", "500"], ["--protect", "o1:e2"]):
+            with self.subTest(extra=extra):
+                code, _, requests = self.run_cli(args + extra)
+                self.assertEqual(code, 0)
+                self.assertEqual([request["op"] for request in requests], ["swipe"])
+                if extra:
+                    self.assertEqual(requests[0]["maxRegionChange"], 0)
+                else:
+                    self.assertNotIn("maxRegionChange", requests[0])
+                    self.assertNotIn("maxScreenChange", requests[0])
 
     def test_app_lifecycle_commands_preserve_unknown_without_replay(self):
         for command in ["terminate", "relaunch"]:

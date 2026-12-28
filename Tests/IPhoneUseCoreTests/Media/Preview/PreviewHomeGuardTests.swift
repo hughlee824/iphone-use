@@ -42,7 +42,7 @@ extension NativePreviewTests {
             nativeWidth: 100, nativeHeight: 100, rotation: "rot0", scale: 1, uniqueID: nil,
             nativeRotation: "rot0", pin: UUID(), sequence: 1)
         let proof = PreviewGuardProof(sample: sample, context: screenTestContext(), hash: pixels.hash)
-        let baseline = PreviewHomeGuard(proof: proof, pixels: pixels)
+        let baseline = PreviewTransitionGuard(proof: proof, pixels: pixels)
         func image(_ width: Int) throws -> FrameFingerprint {
             let rect = CGRect(x: 0, y: 0, width: width, height: 10)
             return try FrameFingerprint(png: screenPNG(width: 100, height: 100, patches: [(rect, [0, 0, 0])]))
@@ -55,7 +55,12 @@ extension NativePreviewTests {
         let request = try XCTUnwrap(PreviewTapRequest(actionResult: facts, rotation: "rot0",
                                                      context: proof.context, ignoring: nil, kind: .home))
         let selected = try image(30)
-        let ref = PreviewTapReference(request: request, sample: sample, pixels: selected, homeGuard: baseline)
+        let early = PreviewTapReference(request: request, sample: sample, pixels: selected, transitionGuard: baseline)
+        XCTAssertThrowsError(try early.validateRefresh(selected))
+        let current = PreviewFrameDescriptor(firstPacket: 5.5, completed: 5.51, displayID: 1,
+            nativeWidth: 100, nativeHeight: 100, rotation: "rot0", scale: 1, uniqueID: nil,
+            nativeRotation: "rot0", pin: UUID(), sequence: 2)
+        let ref = PreviewTapReference(request: request, sample: current, pixels: selected, transitionGuard: baseline)
         XCTAssertNoThrow(try ref.validateRefresh(selected))
         XCTAssertNoThrow(try ref.validateRefresh(image(20)))
         XCTAssertThrowsError(try ref.validateRefresh(image(10)))

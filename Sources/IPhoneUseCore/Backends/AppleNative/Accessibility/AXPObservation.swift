@@ -5,30 +5,40 @@ import IPhoneUseRunnerSupport
 enum AXPObservation {
     static func capture(
         device: String, generation: String, previous: CapturedObservation? = nil, axFirst: Bool = false,
+        overlapTransition: Bool = false,
         read: @escaping (() -> Bool) throws -> [String: Any], screenshot: () throws -> CapturedObservation,
         checkCancellation: () throws -> Void
     ) throws -> CapturedObservation {
         try checkCancellation()
         let task = AXPParallelRead(read: read)
         defer { task.cancel(); _ = task.join() }
-        // After typing, an immediately requested PNG can still show the field before the edit.
-        if axFirst { _ = task.join(); try checkCancellation() }
-        let imageStarted = Date().timeIntervalSince1970
-        let image = try screenshot()
-        let imageFinished = Date().timeIntervalSince1970
+        let parallel = !axFirst || (overlapTransition && !task.waitForTransition())
+        if !parallel { _ = task.join() }
+        try checkCancellation()
+        var imageStarted = Date().timeIntervalSince1970
+        var image = try screenshot()
+        var imageFinished = Date().timeIntervalSince1970
         try checkCancellation()
         let reply = task.join()
         try checkCancellation()
+        if parallel, reply.reconnected {
+            // No screenshot started on the old lease may accompany the rebuilt reader's reply.
+            imageStarted = Date().timeIntervalSince1970
+            image = try screenshot()
+            imageFinished = Date().timeIntervalSince1970
+            try checkCancellation()
+        }
         return try finish(image, reply: reply, identity: (device, generation),
             acquisition: ObservationAcquisition.host(
-                strategy: axFirst ? "ax_then_screenshot" : "parallel_ax_screenshot",
+                strategy: parallel && !reply.reconnected ? "parallel_ax_screenshot" : "ax_then_screenshot",
                 screenshot: (imageStarted, imageFinished), accessibility: (reply.startedAt, reply.finishedAt)),
             previous: previous, checkCancellation: checkCancellation)
     }
 
     static func captureSelected(
         _ image: CapturedObservation, device: String, generation: String,
-        read: () throws -> [String: Any], checkCancellation: () throws -> Void
+        refresh: (() throws -> CapturedObservation)? = nil, read: () throws -> [String: Any],
+        checkCancellation: () throws -> Void
     ) throws -> CapturedObservation {
         try checkCancellation()
         let started = Date().timeIntervalSince1970
@@ -36,6 +46,16 @@ enum AXPObservation {
         let reply = AXPParallelRead.Reply(
             startedAt: started, finishedAt: Date().timeIntervalSince1970, payload: payload)
         try checkCancellation()
+        if reply.reconnected, let refresh {
+            let start = Date().timeIntervalSince1970
+            let current = try refresh()
+            let end = Date().timeIntervalSince1970
+            try checkCancellation()
+            return try finish(current, reply: reply, identity: (device, generation),
+                              acquisition: ObservationAcquisition.host(strategy: "ax_then_screenshot",
+                                screenshot: (start, end), accessibility: (reply.startedAt, reply.finishedAt)),
+                              previous: image, checkCancellation: checkCancellation)
+        }
         return try finishSelected(image, reply: reply, identity: (device, generation),
                                   strategy: "selected_frame_then_ax", checkCancellation: checkCancellation)
     }
@@ -57,6 +77,9 @@ enum AXPObservation {
     static func finishSelected(_ image: CapturedObservation, reply: AXPParallelRead.Reply,
                                identity: (String, String), strategy: String,
                                checkCancellation: () throws -> Void) throws -> CapturedObservation {
+        // A pin is single-use. A rebuilt AX lease requires a new observation, never a
+        // re-export of the retired selection. Input guards cannot cross this boundary.
+        guard !reply.reconnected else { throw NativeInputFrames.stale }
         guard let start = image.metadata["captureStartedAt"] as? Double,
             let end = image.metadata["captureCompletedAt"] as? Double else {
             throw IPhoneUseError("invalid_action_frame", "Missing selected screenshot acquisition interval")
@@ -85,7 +108,7 @@ enum AXPObservation {
         try updateReadiness(previous, image: image, metadata: &metadata)
         try checkCancellation()
         return CapturedObservation(nodes: nodes, metadata: metadata, screenshot: image.screenshot,
-            validatedPixels: image.validatedPixels)
+            validatedPixels: image.validatedPixels, decodedInputImage: image.decodedInputImage)
     }
 
     private static func associate(
@@ -97,7 +120,8 @@ enum AXPObservation {
             let payload = try reply.payload.get()
             metadata["axReadDiagnostics"] = payload["axReadDiagnostics"]
             let snapshot = try AXPSnapshot.decode(payload, device: device)
-            guard matches(snapshot, image, interval: reply) else {
+            guard snapshot.collection["visibilityDemand"] as? String != "editor",
+                  matches(snapshot, image, interval: reply) else {
                 throw IPhoneUseError(
                     "axp_context_changed", "AX display or acquisition time conflicts with this screenshot")
             }

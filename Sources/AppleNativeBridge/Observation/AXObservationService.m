@@ -17,14 +17,13 @@ NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *comman
             NSError *displayError; NSDictionary *display = ASAXDisplayGeometry(ASReadDisplayInfo(info), &displayError);
             if (!display) ASAXFail(displayError.localizedDescription); return display;
         }, ^{ return commands.focusPoint; }, ^{ return commands.tapPoint; },
-        ^{ [commands awaitFocusFrame]; }, ^(void (^check)(void)){
+        ^BOOL{ [commands awaitFocusFrame]; return commands.confirmEditor; }, ^{ return commands.axDemand; },
+        ^(void (^check)(void)){
             if (first) { [commands ready]; first = NO; }
             return [commands nextWithHealthCheck:check];
         }, ^(NSDictionary *snapshot) {
             NSMutableDictionary *value = [snapshot mutableCopy]; value[@"version"] = @1; value[@"deviceID"] = device;
-            NSData *encoded = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
-            if (!encoded || encoded.length > 12 * 1024 * 1024) ASAXFail(@"AX output budget exceeded");
-            [commands publish:value];
+            [commands publishAX:value];
         });
         [cleanup addEntriesFromDictionary:last[@"cleanup"] ?: @{}];
     } @catch (NSException *exception) { failure = exception; [cleanup addEntriesFromDictionary:exception.userInfo[@"cleanup"] ?: @{}]; }

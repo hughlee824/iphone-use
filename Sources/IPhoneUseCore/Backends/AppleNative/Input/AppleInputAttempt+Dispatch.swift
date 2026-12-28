@@ -42,7 +42,8 @@ extension AppleInputAttempt {
             switch textInput {
             case .keyboard(let keys):
                 result = try hid.type(
-                    keys, mode: validatedValue(action.fields["mode"], as: String.self), checkHealth: health)
+                    keys, mode: validatedValue(action.fields["mode"], as: String.self),
+                    composing: action.taskSearchSpelling, checkHealth: health)
             case .pasteboard:
                 result = try hid.paste(
                     mode: validatedValue(action.fields["mode"], as: String.self), checkHealth: health)

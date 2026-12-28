@@ -40,6 +40,7 @@ extension NativeObservationWorkerTests {
     func testFocusReadWaitsForOneFrameBeforeCheckingResponder() throws {
         let worker = try worker(behavior: """
             if command.get('focusFrame'):
+                assert 'confirmEditor' not in command
                 assert command['focusPoint'] == {'x':12, 'y':34}
                 emit({'event':'focusFrame','id':command['id']})
                 ack = json.loads(sys.stdin.readline())
@@ -55,6 +56,50 @@ extension NativeObservationWorkerTests {
         XCTAssertEqual(result["textResponder"] as? String, "second")
         let next = try worker.read(cancelled: { false })
         XCTAssertEqual(next["count"] as? Int, 2)
+    }
+
+    func testBatchConfirmationStaysOnExistingFocusRequestAndDoesNotLeakToNextRead() throws {
+        let worker = try worker(behavior: """
+            if command.get('focusFrame'):
+                assert command.get('confirmEditor') is True and 'focusPoint' not in command
+                emit({'event':'focusFrame','id':command['id']})
+                ack = json.loads(sys.stdin.readline())
+                assert ack == {'generation':generation,'id':command['id'],'op':'focusReady'}
+                emit({'event':'result','id':command['id'],'value':{'deviceID':device,'editorConfirmed':True}})
+                continue
+            assert 'confirmEditor' not in command
+            """.replacingOccurrences(of: "\n", with: "\n    "))
+        try worker.prewarm()
+        let reader = AXPReader(persistent: worker)
+        let reply = try reader.readFocus(device: "test", point: nil, confirmEditor: true,
+                                         frame: {}, cancelled: { false })
+        XCTAssertEqual(reply["editorConfirmed"] as? Bool, true)
+        let next = try worker.read(cancelled: { false })
+        XCTAssertNil(next["editorConfirmed"])
+        XCTAssertEqual(next["count"] as? Int, 2)
+    }
+
+    func testSelectiveFocusPreservesTheFinalEditorConfirmationAndLease() throws {
+        let worker = try worker(behavior: """
+            if command.get('focusFrame'):
+                assert command['confirmEditor'] is True and command['axDemand'] == 'editor'
+                emit({'event':'focusFrame','id':command['id']})
+                assert json.loads(sys.stdin.readline())['op'] == 'focusReady'
+                emit({'event':'result','id':command['id'],'value':{'deviceID':device,'editorConfirmed':True}})
+                continue
+            assert 'confirmEditor' not in command and 'axDemand' not in command
+            """.replacingOccurrences(of: "\n", with: "\n    "))
+        try worker.prewarm()
+        let first = try worker.read(cancelled: { false })
+        let bound = try XCTUnwrap(first["connectionLease"] as? [String: String])
+        let lease = try XCTUnwrap(bound["generation"])
+        XCTAssertThrowsError(try worker.readFocus(point: nil, confirmEditor: true, editorLease: "other",
+                                                  frame: { XCTFail("stale lease") }, cancelled: { false }))
+        let response = try worker.readFocus(point: nil, confirmEditor: true, editorLease: lease,
+                                             frame: {}, cancelled: { false })
+        XCTAssertEqual(response["editorConfirmed"] as? Bool, true)
+        let fresh = try worker.read(cancelled: { false })
+        XCTAssertEqual(fresh["count"] as? Int, 3)
     }
 
     func testMissingOrMismatchedFocusFrameRequestCannotPublishOrRetry() throws {

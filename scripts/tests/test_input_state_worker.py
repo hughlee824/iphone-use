@@ -23,7 +23,7 @@ class InputStateWorkerTests(unittest.TestCase):
             "-framework", "Foundation", "-I" + str(src / "include"), "-I" + str(src / "Observation"),
             "-I" + str(src / "Transport"), str(src / "Transport/DeviceLockdown.m"),
             str(src / "Observation/InputStateReader.m"), str(src / "Observation/ObservationWorker.m"),
-            str(src / "AXP/AXPReader.m"), str(src / "AXP/AXPCollection.m"),
+            str(src / "AXP/AXPReader.m"), str(src / "AXP/AXPCollection.m"), str(src / "AXP/AXPushCache.m"),
             str(src / "AXP/AXPArchive.m"), str(src / "AXP/AXPReceiveQueue.m"),
             str(src / "Observation/AXObservationService.m"),
             str(src / "Observation/ScreenshotObservationService.m"),

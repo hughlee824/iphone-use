@@ -4,11 +4,16 @@ import CoreGraphics
 
 extension ObservationCache {
 
-    func resolveTarget(for action: DeviceAction) throws -> ObservedTarget {
+    func resolveTarget(for action: DeviceAction, readingLease: String? = nil) throws -> ObservedTarget {
         let reference = action.reference
-        guard let entry = entries.first(where: { $0.id == reference.observation }), currentID == entry.id
+        guard let entry = entries.first(where: { $0.inputID == reference.observation }), currentID == entry.id
         else {
             throw IPhoneUseError("stale_reference", "Observe again before using this reference for an action")
+        }
+        if let lease = entry.capture.metadata["readingLease"] as? String {
+            guard lease == readingLease, action.kind == "swipe", action.usesDefaultSwipeMotion else {
+                throw IPhoneUseError("task_read_only", "Observe again before using a reading frame outside its plan")
+            }
         }
         if action.kind == "home" {
             // Home is bound to this session, with no pixel or element target.
@@ -28,7 +33,7 @@ extension ObservationCache {
                     "native_action_unsupported",
                     "Use tap or swipe oN with native screenshot screen-point coordinates")
             }
-            return try coordinateTarget(for: action, capture: entry.capture)
+            return try nativeCoordinate(action, capture: entry.capture, reading: readingLease != nil)
         }
         guard let scope = entry.capture.metadata["scope"] as? String,
             ["app", "appAlert", "systemAlert"].contains(scope),
@@ -38,6 +43,19 @@ extension ObservationCache {
             return try coordinateTarget(for: action, capture: entry.capture)
         }
         return try accessibilityTarget(action, entry: entry)
+    }
+
+    private func nativeCoordinate(_ action: DeviceAction, capture: CapturedObservation,
+                                  reading: Bool) throws -> ObservedTarget {
+        var target = try coordinateTarget(for: action, capture: capture)
+        guard action.kind == "swipe", let gesture = target.gesture else { return target }
+        let vertical = NativeScrollNoise.eligible(action, gesture)
+        target.readingMotion = reading && vertical
+        target.delegatedSwipe = reading && action.taskReadingScroll && NativeScrollNoise.defaultSwipe(action, gesture)
+        if target.delegatedSwipe { return target }
+        target.readingSurface = vertical && NativeScrollNoise.reading(capture, at: gesture.start)
+        if reading { target.gallerySurface = NativeGallerySurface(capture, action: action, gesture: gesture) }
+        return target
     }
 
     private func coordinateTarget(for action: DeviceAction, capture: CapturedObservation) throws
@@ -71,8 +89,12 @@ extension ObservationCache {
             ?? CoordinateGesture.actionRegions(start: start, end: end, screen: context.screen.cgRect)
         rects += try action.protectedReferences.map { ScreenRect(try visibleRect($0, context: context)) }
         let guardValue = try gestureGuard(action, capture: capture, context: context, rects: rects)
+        var motion = action.swipeMotion
+        if action.usesDefaultSwipeMotion, capture.metadata["backend"] as? String == "apple-native", let end {
+            motion = NativeSwipePlan.defaultMotion(from: start, to: end, screenGuard: guardValue)
+        }
         let gesture = CoordinateGesture(
-            start: start, end: end, screenGuard: guardValue, motion: action.swipeMotion,
+            start: start, end: end, screenGuard: guardValue, motion: motion,
             pinch: action.pinchMotion)
         guard gesture.withinMotionBudget else {
             throw IPhoneUseError(
@@ -97,7 +119,11 @@ extension ObservationCache {
             throw ScreenGuard.Failure.invalidGuard
         }
         let context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
-        let editor = try textEditor(for: action, capture: entry.capture)
+        let editor = try textEditor(for: action, entry: entry)
+        if action.taskSearchCandidate != nil || action.toolbarSearchText != nil {
+            guard let editor, editor == NativeTextResponder(entry.capture) else { throw TaskPlan.invalid }
+            try projection(of: entry).bindSearchInput(action, editor: editor)
+        }
         let alreadyFocused = editor.map {
             action.reference.node == nil || $0.sameEditor(as: NativeTextResponder(entry.capture))
         } ?? false
@@ -132,7 +158,20 @@ extension ObservationCache {
             textCaretGuard: caret, textSource: action.kind == "type" ? entry.capture : nil, textEditor: editor)
     }
 
-    private func textEditor(for action: DeviceAction, capture: CapturedObservation) throws -> NativeTextResponder? {
+    private func textEditor(for action: DeviceAction, entry: Entry) throws -> NativeTextResponder? {
+        let capture = entry.capture
+        if action.searchSubmission {
+            if action.taskSearchReturn, let field = try projection(of: entry).toolbarReturn,
+               let editor = NativeTextResponder(capture), editor.role == field.role, editor.field.matches(field.rect),
+               let text = action.expectedText, field.value?.utf8.elementsEqual(text.utf8) == true {
+                return editor
+            }
+            guard let editor = NativeTextResponder(capture), editor.role == "search_field",
+                  BatchFrame.matchesExpectedText(action.expectedText, in: capture.nodes) else {
+                throw IPhoneUseError("task_search_unavailable", "A focused, exact search field is required")
+            }
+            return editor
+        }
         guard action.isKeyboardTextEdit, action.textRegion == nil else { return nil }
         if action.kind == "type", let rotation = capture.metadata["displayRotation"] as? String,
             ["rot90", "rot270"].contains(rotation) {

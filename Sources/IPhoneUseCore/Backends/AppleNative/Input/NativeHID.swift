@@ -54,14 +54,30 @@ struct NativeSwipePlan {
     let end: (UInt16, UInt16)
     let motion: SwipeMotion
     let movementDuration: TimeInterval
+    let easeOutForReading: Bool
     static let sampleInterval: TimeInterval = 1.0 / 60
 
-    init(gesture: CoordinateGesture, rotation: String = "rot0") throws {
+    // Leave short adjustments and explicitly timed drags alone. Scale ordinary long
+    // swipes to the original pixel distance so a high-density display doesn't add seconds.
+    static func defaultMotion(from start: CGPoint, to end: CGPoint, screenGuard: ScreenGuard) -> SwipeMotion {
+        let screen = screenGuard.context.screen
+        let offsetX = end.x - start.x, offsetY = end.y - start.y
+        guard hypot(offsetX, offsetY) >= 120 else { return SwipeMotion() }
+        let pixels = hypot(offsetX * Double(screenGuard.pixelWidth) / screen.width,
+                           offsetY * Double(screenGuard.pixelHeight) / screen.height)
+        return SwipeMotion(velocity: min(2500, max(SwipeMotion().velocity, pixels / 0.4)))
+    }
+
+    init(gesture: CoordinateGesture, rotation: String = "rot0", reading: Bool = false) throws {
         try gesture.validate(kind: "swipe")
-        guard let end = gesture.end, let motion = gesture.motion else {
+        guard let end = gesture.end, var motion = gesture.motion else {
             throw ScreenGuard.Failure.invalidGuard
         }
         let screen = gesture.screenGuard.context.screen
+        easeOutForReading = reading && abs(end.x - gesture.start.x) <= 1
+            && abs(end.y - gesture.start.y) >= 160 && abs(gesture.start.x - screen.width / 2) <= screen.width * 0.09
+            && motion.pressDuration == 0 && motion.holdDuration == 0
+        if easeOutForReading { motion = SwipeMotion(velocity: 2350, holdDuration: 0.11) }
         start = try NativeCoordinateMapper.map(gesture.start, screen: screen, rotation: rotation)
         self.end = try NativeCoordinateMapper.map(end, screen: screen, rotation: rotation)
         self.motion = motion
@@ -77,8 +93,19 @@ struct NativeSwipePlan {
         }
     }
 
+    // End a reading drag at rest. A silent hold alone can still leave inertial scrolling.
+    static func readingPosition(_ fraction: Double) -> Double {
+        if fraction <= 0 { return 0 }
+        if fraction >= 1 { return 1 }
+        let tail = 0.45
+        let scale = 1 - 2 * tail / 3
+        if fraction <= 1 - tail { return fraction / scale }
+        let remaining = (1 - fraction) / tail
+        return 1 - (tail / 3) * remaining * remaining * remaining / scale
+    }
+
     func point(at fraction: Double) -> (UInt16, UInt16) {
-        let progress = min(1, max(0, fraction))
+        let progress = easeOutForReading ? Self.readingPosition(fraction) : min(1, max(0, fraction))
         return (
             UInt16((Double(start.0) + (Double(end.0) - Double(start.0)) * progress).rounded()),
             UInt16((Double(start.1) + (Double(end.1) - Double(start.1)) * progress).rounded())
@@ -99,6 +126,9 @@ final class NativeHIDAdapter {
     let uptime: () -> TimeInterval
     var surface: UInt64?
     var surfaceDisplayUniqueID: String?
+    // A failed inventory read clears the dispatch target. Keep the last
+    // negotiated identity only as a constraint on a replacement channel.
+    private(set) var negotiatedSurface: NativeTouchSurface?
     var contact: (UInt16, UInt16)?
     var pinchContacts: [(UInt16, UInt16)]?
     var releaseUncertain = false
@@ -156,6 +186,9 @@ final class NativeHIDAdapter {
         self.uptime = uptime
     }
     func prepare(displayUniqueID: String? = nil) throws {
+        _ = try discoverSurface(displayUniqueID: displayUniqueID, timeout: 8, replacing: false)
+    }
+    func discoverSurface(displayUniqueID: String?, timeout: TimeInterval, replacing: Bool) throws -> [[String: Any]] {
         try cancellation.check()
         let current = state
         if current == .disconnected {
@@ -170,13 +203,16 @@ final class NativeHIDAdapter {
             [
                 "featureIdentifier": Self.feature, "messageType": "Request",
                 "payload": ["connectedServices": [:]]
-            ], timeout: 8)
-        guard let services = response["connectedServices"] as? [[String: Any]] else {
+            ], timeout: timeout)
+        guard !replacing || response["error"] == nil,
+              let services = response["connectedServices"] as? [[String: Any]] else {
             throw IPhoneUseError("native_hid_unsupported", "HID surface inventory missing")
         }
         let selected = try NativeTouchSurface.select(services, displayUniqueID: displayUniqueID)
         surface = selected.id
         surfaceDisplayUniqueID = selected.displayUniqueID
+        negotiatedSurface = selected
+        return services
     }
     func report(contact: Bool, point: (UInt16, UInt16), timeout: TimeInterval = 3) throws {
         guard let surface else {

@@ -6,11 +6,12 @@ struct PreviewTapReference {
     let request: PreviewTapRequest
     let sample: PreviewFrameDescriptor
     let pixels: FrameFingerprint
-    var homeGuard: PreviewHomeGuard?
+    var transitionGuard: PreviewTransitionGuard?
 
     func validateRefresh(_ current: FrameFingerprint) throws {
+        guard sample.firstPacket >= request.earliestFirstPacket else { throw PreviewSampleClient.unavailable }
         guard request.kind == .home else { return }
-        guard let homeGuard, try current.hash == pixels.hash || homeGuard.changed(to: current)
+        guard let transitionGuard, try current.hash == pixels.hash || transitionGuard.changed(to: current)
         else { throw PreviewSampleClient.unavailable }
     }
 }
@@ -45,24 +46,17 @@ extension NativePreview {
         // Usually the decoder already has a newer picture. Bound the read if the stream stalls.
         let deadline = ProcessInfo.processInfo.systemUptime + NativePostActionStability.Policy.previewWindow.span
         var lastRead = reference.sample.completed
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            if let next = try queue.sync(execute: {
-                try tapCandidate(reference.request, generation: generation, after: &lastRead,
-                                 connection: connection)
-            }) {
-                guard next.sample.succeeds(reference.sample) else { throw PreviewSampleClient.unavailable }
-                let context = try jsonObject(JSONEncoder().encode(reference.request.context))
-                let current = try decodedTapPixels(next, generation: generation, context: context).fingerprint()
-                try reference.validateRefresh(current)
-                let comparison = FrameComparison(reference: reference.pixels, current: current)
-                let change = AXPScreenComparison.change(comparison, current: current, screen: context["screen"])
-                return (next.pin, try jsonData(["selected": jsonObject(JSONEncoder().encode(next.sample)),
-                    "after": reference.sample.pin.uuidString, "referenceHash": reference.pixels.hash,
-                    "frameHash": current.hash, "change": change]))
-            }
-            Thread.sleep(forTimeInterval: 0.004)
-        }
-        throw PreviewSampleClient.unavailable
+        guard let next = try nextTapCandidate(reference.request, generation: generation, after: &lastRead,
+                                              connection: connection, until: deadline),
+            next.sample.succeeds(reference.sample) else { throw PreviewSampleClient.unavailable }
+        let context = try jsonObject(JSONEncoder().encode(reference.request.context))
+        let current = try decodedTapPixels(next, generation: generation, context: context).fingerprint()
+        try reference.validateRefresh(current)
+        let comparison = FrameComparison(reference: reference.pixels, current: current)
+        let change = AXPScreenComparison.change(comparison, current: current, screen: context["screen"])
+        return (next.pin, try jsonData(["selected": jsonObject(JSONEncoder().encode(next.sample)),
+            "after": reference.sample.pin.uuidString, "referenceHash": reference.pixels.hash,
+            "frameHash": current.hash, "change": change]))
     }
 }
 

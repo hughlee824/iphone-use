@@ -47,30 +47,52 @@ extension HostRequestExecution {
     }
 
     func open() throws {
-        previousObservation = observations.beginAction()
-        response["result"] = try backend.open(bundle: validatedValue(request["bundleId"], as: String.self))
-        observations.finishAction(previous: previousObservation, dispatched: true)
+        if admission.requestedOperation == "task-open" {
+            guard let native = backend as? AppleDeviceBackend,
+                  let ref = request["reference"] as? String, observations.currentID == ref else {
+                throw IPhoneUseError("stale_reference", "Use a current Standard observation")
+            }
+            let query = validatedValue(request["app"], as: String.self)
+            let bundle = try native.launchBundle(query, exact: false)
+            response["result"] = try engine.dispatch { try native.openInstalled(bundle) }
+        } else {
+            response["result"] = try engine.dispatch {
+                try backend.open(bundle: validatedValue(request["bundleId"], as: String.self))
+            }
+        }
         response["outcome"] = "completed"
     }
 
     func appLifecycle() throws {
-        previousObservation = observations.beginAction()
-        response["result"] = try backend.appLifecycle(
-            bundle: validatedValue(request["bundleId"], as: String.self), relaunch: operation == "relaunch")
-        observations.finishAction(previous: previousObservation, dispatched: true)
+        response["result"] = try engine.dispatch {
+            try backend.appLifecycle(
+                bundle: validatedValue(request["bundleId"], as: String.self), relaunch: operation == "relaunch")
+        }
         response["outcome"] = "completed"
         response["requiresObservation"] = true
     }
 
     func observe() throws {
-        observations.invalidate("superseded")
-        let capture = try backend.observeStandalone()
-        let began = ProcessInfo.processInfo.systemUptime
-        defer {
-            let elapsed = (ProcessInfo.processInfo.systemUptime - began) * 1000
-            print("IPHONE_USE_OBSERVATION_STORE elapsedMs=\(elapsed)")
-        }
-        response["result"] = try observations.store(capture)
+        let recovery = try host.taskControl.restoreIfRequested(self)
+        let visual = reviewRead ?? openingRead
+        var result = try engine.observe {
+            if let visual, let native = backend as? AppleDeviceBackend, native.adaptiveExecution {
+                do {
+                    return try native.nextImage(after: visual.source, lease: visual.lease)
+                } catch {
+                    try native.cancellation.check()
+                    return try native.observeForDecision()
+                }
+            }
+            if request["taskSearchResult"] as? Bool == true || request["taskDecisionFrame"] as? Bool == true,
+               request["includeTaskFrame"] as? Bool == true,
+               let native = backend as? AppleDeviceBackend, native.adaptiveExecution {
+                return try native.observeForDecision(navigation: request["taskChoiceControls"] as? Bool == true)
+            }
+            return try backend.observeStandalone()
+        }.result
+        result["taskControlRecovery"] = recovery
+        response["result"] = result
         effective = true
     }
 

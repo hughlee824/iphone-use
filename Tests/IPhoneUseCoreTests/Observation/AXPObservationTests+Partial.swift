@@ -34,9 +34,36 @@ extension AXPObservationTests {
             screenshot: { image }, checkCancellation: {})
     }
 
+    func testApplicationOnlyPreservesScreenshotAndIdentityWithoutActionableElements() throws {
+        var value = structureOnly("application_only")
+        var root = record(1)
+        root["attributes"] = ["3003": "example.test"]
+        value["tree"] = root
+        value.removeValue(forKey: "textResponder")
+        let capture = try observePartial(value)
+        XCTAssertEqual(capture.partialAXReason, .applicationOnly)
+        XCTAssertEqual(capture.metadata["sourceTruncated"] as? Bool, true)
+        XCTAssertFalse(capture.screenshot.isEmpty)
+        XCTAssertNil(NativeTextResponder(capture))
+        var metadata = capture.metadata
+        metadata["displayID"] = UInt64(1)
+        let screen = CapturedObservation(nodes: capture.nodes, metadata: metadata, screenshot: capture.screenshot)
+        let frame = try TaskFrame.project(screen, id: "o4")
+        XCTAssertEqual(frame.bundle, "example.test")
+        XCTAssertTrue(frame.partial && frame.elements.isEmpty)
+        XCTAssertTrue(frame.deferredSearchEditor)
+        for key in ["rootStable", "selectionStable"] {
+            var conflict = value
+            conflict[key] = false
+            XCTAssertThrowsError(try AXPSnapshot.decode(conflict, device: "device"))
+        }
+        XCTAssertThrowsError(try AXPSnapshot.decode(structureOnly("application_only"), device: "device"))
+    }
+
     func testPartialAXKeepsStructureButPresentsOnlyIndependentFocus() throws {
         try checkPartialPresentation("candidate_result_missing")
         try checkPartialPresentation("candidate_identity_duplicate")
+        try checkPartialPresentation("visual_review")
     }
 
     private func checkPartialPresentation(_ reason: String) throws {

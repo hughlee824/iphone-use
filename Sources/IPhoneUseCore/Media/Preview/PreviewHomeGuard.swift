@@ -3,7 +3,7 @@ import IPhoneUseRunnerSupport
 
 // Home may leave the previous app unchanged for longer than the entire quiet window.
 // Use a one-shot reference pinned for this dispatch, even when the last frame was idle.
-struct PreviewHomeGuard {
+struct PreviewTransitionGuard {
     let proof: PreviewGuardProof
     let pixels: FrameFingerprint
 
@@ -13,10 +13,10 @@ struct PreviewHomeGuard {
     }
 
     func changed(to current: FrameFingerprint) throws -> Bool {
-        let comparison = FrameComparison(reference: pixels, current: current)
-        guard comparison.dimensionsMatch else { throw PreviewSampleClient.unavailable }
-        let fraction = Double(comparison.changedPixels) / Double(current.width * current.height)
-        return fraction > ScreenGuard.Policy().maxScreenChange
+        guard current.width == pixels.width, current.height == pixels.height else {
+            throw PreviewSampleClient.unavailable
+        }
+        return pixels.hasTransitioned(to: current)
     }
 }
 
@@ -24,14 +24,14 @@ extension NativePreview {
     // Preview queue only. An aborted input or a caller skipping observation must not retain
     // a full screen indefinitely. An older expiry cannot discard a newer guard.
     func retainHomeGuard(_ proof: PreviewGuardProof, pixels: FrameFingerprint) {
-        homeGuard = PreviewHomeGuard(proof: proof, pixels: pixels)
+        homeGuard = PreviewTransitionGuard(proof: proof, pixels: pixels)
         let id = proof.sample.pin
         queue.asyncAfter(deadline: .now() + 2) { [weak self] in
             if self?.homeGuard?.proof.sample.pin == id { self?.homeGuard = nil }
         }
     }
 
-    func takeHomeGuard(_ request: PreviewTapRequest, generation expected: String) throws -> PreviewHomeGuard? {
+    func takeHomeGuard(_ request: PreviewTapRequest, generation expected: String) throws -> PreviewTransitionGuard? {
         guard request.kind == .home else { return nil }
         guard generation == expected, let baseline = homeGuard,
             baseline.proof.sample.pin == request.homeGuardID,

@@ -65,6 +65,19 @@ final class RegisteredKeyboard {
         try transport.send(envelope(["send": ["_0": report, "_1": nativeUInt(serviceID)]]), timeout: 3)
     }
 
+    /// After a terminal channel event we can inspect the same device's
+    /// inventory, but never send removeService over a different channel.
+    func absent(from services: [[String: Any]]) -> Bool {
+        guard registrationMayExist, let serviceID, registeredEntry != nil, !services.isEmpty else { return false }
+        let ids = services.compactMap { identifier($0["_ServiceID"]) }
+        return ids.count == services.count && Set(ids).count == ids.count && !ids.contains(serviceID)
+            && !services.contains { item in
+                let storage = item["_CoreDevice_codablePropertyStorage"] as? [String: Any]
+                return item["Product"] as? String == product
+                    || (storage?["Product"] as? [String: String])?["string"] == product
+            }
+    }
+
     func close() -> [String: Any] {
         let required = registrationMayExist
         var facts: [String: Any] = ["keyboardServiceSource": "rsd_registered", "keyboardRemovalRequired": required]

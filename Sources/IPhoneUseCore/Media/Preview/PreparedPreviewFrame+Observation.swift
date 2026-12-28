@@ -8,6 +8,15 @@ struct PreviewObservationBinding {
     let lease: String
     var context: ScreenContext?
     var rotation: String?
+
+    func matches(_ source: [String: Any]) -> Bool {
+        source["deviceID"] as? String == identity.device
+            && source["sessionGeneration"] as? String == identity.generation
+            && source["captureSource"] as? String == "preview_decoded_frame"
+            && source["previewGeneration"] as? String == previewGeneration
+            && source["previewGuardLease"] as? String == lease
+            && source["previewObservationGeometry"] as? String == geometry
+    }
 }
 
 extension PreparedPreviewFrame {
@@ -42,12 +51,7 @@ extension PreparedPreviewFrame {
     // geometry and the same live media owner here. A subsequent action independently validates its target.
     func verifyObservation(_ binding: PreviewObservationBinding, frame: CapturedObservation,
                            deadline: Double) throws {
-        guard frame.metadata["deviceID"] as? String == binding.identity.device,
-            frame.metadata["sessionGeneration"] as? String == binding.identity.generation,
-            frame.metadata["captureSource"] as? String == "preview_decoded_frame",
-            frame.metadata["previewGeneration"] as? String == binding.previewGeneration,
-            frame.metadata["previewGuardLease"] as? String == binding.lease,
-            frame.metadata["previewObservationGeometry"] as? String == binding.geometry else {
+        guard binding.matches(frame.metadata) else {
             throw PreviewSampleClient.unavailable
         }
         let current = try observationBinding(identity: binding.identity, deadline: deadline)
@@ -56,7 +60,7 @@ extension PreparedPreviewFrame {
     }
 
     func readFullFrame(_ binding: PreviewObservationBinding, deadline: Double,
-                       allowIdle: Bool = false,
+                       forInput: Bool = false, allowIdle: Bool = false,
                        validate: (PreviewGuardProof) throws -> Void) throws -> CapturedObservation {
         let started = ProcessInfo.processInfo.systemUptime
         guard deadline.isFinite, deadline > started, binding.previewGeneration == state.generation else {
@@ -73,7 +77,8 @@ extension PreparedPreviewFrame {
         let sample = proof.sample
         guard sample.observationGeometry == binding.geometry else { throw PreviewInputFailure.geometry.error }
         try validate(proof)
-        let image = try pixels(png: png, sample: sample, context: proof.context, identity: binding.identity)
+        let image = try pixels(png: png, sample: sample, context: proof.context, identity: binding.identity,
+                               forInput: forInput)
         let now = ProcessInfo.processInfo.systemUptime
         guard image.validatedPixels?.hash == proof.hash else { throw PreviewInputFailure.proof.error }
         guard now < deadline,
@@ -85,7 +90,7 @@ extension PreparedPreviewFrame {
         metadata["idleTapCheckedAt"] = proof.idleCheckedAt
         metadata["captureTimingsMs"] = ["total": (now - started) * 1000]
         return CapturedObservation(nodes: [], metadata: metadata, screenshot: image.screenshot,
-                                   validatedPixels: image.validatedPixels)
+                                   validatedPixels: image.validatedPixels, decodedInputImage: image.decodedInputImage)
     }
 }
 

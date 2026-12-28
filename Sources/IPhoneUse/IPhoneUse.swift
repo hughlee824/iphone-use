@@ -24,7 +24,8 @@ struct IPhoneUse: ParsableCommand {
             Apps.self, Open.self, Terminate.self, Relaunch.self, Observe.self, Inspect.self, Tap.self,
             DoubleTap.self,
             Pinch.self, LongPress.self, Swipe.self, Home.self, Focus.self, Clear.self, TypeText.self, TextPrepare.self,
-            TextFinish.self,
+            TextFinish.self, Batch.self, TaskCommand.self, RunLocal.self, ResumeLocal.self, StartLocal.self,
+            DelegateCodex.self,
             Press.self, RecordStart.self, RecordStop.self, Preview.self, Viewer.self, Disconnect.self, Host.self,
             SessionCacheGuardCommand.self, AuthorizationMonitor.self, AXPObserveHost.self, ObservationWorkerHost.self,
             AXAutomationCommand.self,
@@ -46,10 +47,10 @@ struct EvidenceOptions: ParsableArguments {
 }
 
 func output(
-    compact: Bool = false, agentOutput: Bool = false, evidenceDir: String? = nil,
+    compact: Bool = false, agentOutput: Bool = false, evidenceDir: String? = nil, history: Bool = false,
     _ operation: () throws -> [String: Any]
 ) throws {
-    let response: [String: Any]
+    var response: [String: Any]
     do { response = try operation() } catch {
         response = [
             "ok": false,
@@ -59,9 +60,12 @@ func output(
             ]
         ]
     }
-    let presented = evidenceDir.map {
+    // Earlier screenshots are transport-only, never duplicate them into a receipt.
+    let pictures = history ? response.removeValue(forKey: "earlierScreens") : nil
+    var presented = evidenceDir.map {
         EvidenceArchive.render(response, directory: URL(fileURLWithPath: $0), agentOutput: agentOutput)
     } ?? (agentOutput ? AgentOutput.render(response) : response)
+    if let pictures { presented["earlierScreens"] = pictures }
     if compact, evidenceDir == nil, response["ok"] as? Bool == true, let result = response["result"] as? [String: Any],
         let text = result["text"] as? String {
         print(text)

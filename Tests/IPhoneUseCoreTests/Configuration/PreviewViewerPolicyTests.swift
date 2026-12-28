@@ -16,6 +16,23 @@ final class PreviewViewerPolicyTests: XCTestCase {
                             environment: environment.merging(extra) { $1 }, terminal: tty, localDisplay: display)
     }
 
+    func testStandaloneTaskUsesPrivateFramesWhenPipedAndNeverForcesAWindow() {
+        func task(_ extra: [String: String] = [:], prewarm: Bool? = nil) -> PreviewViewerPolicy {
+            PreviewViewerPolicy(prewarm: prewarm, viewer: nil, environment: environment.merging(extra) { $1 },
+                                terminal: false, localDisplay: true, taskFrames: true)
+        }
+        XCTAssertTrue(task().prewarm)
+        XCTAssertFalse(task().showViewer)
+        XCTAssertFalse(task(prewarm: false).prewarm)
+        XCTAssertFalse(task(["IPHONE_USE_CODEX_INTERACTIVE": "0"]).prewarm)
+        XCTAssertFalse(task(["IPHONE_USE_MANAGED_VIEWER": "0"]).prewarm)
+        XCTAssertFalse(task(["SSH_CONNECTION": "1"]).prewarm)
+        XCTAssertFalse(task(["CI": "1"]).prewarm)
+        XCTAssertTrue(task(["SSH_CONNECTION": "1"], prewarm: true).prewarm)
+        XCTAssertFalse(task(["SSH_CONNECTION": "1"], prewarm: true).showViewer)
+        XCTAssertFalse(policy().prewarm)
+    }
+
     func testInteractiveDefaultsAndLegacyCompatibility() {
         let legacy = ["IPHONE_USE_CODEX_INTERACTIVE": "1"]
         let current = ["IPHONE_USE_CODEX_INTERACTIVE": "1", "IPHONE_USE_MANAGED_VIEWER": "1"]

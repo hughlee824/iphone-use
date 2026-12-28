@@ -3,8 +3,11 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -50,7 +53,12 @@ class PluginPackageTests(unittest.TestCase):
         skill = PLUGIN / "skills/iphone-use"
         guide = (skill / "references/native-text.md").read_text()
         focused = guide.partition("## Focused editor in portrait")[2].partition("| Intent |")[0]
-        for text in ((skill / "SKILL.md").read_text().partition("**Standard**")[2], focused):
+        standard = (skill / "SKILL.md").read_text().partition("**Standard**")[2]
+        targeted = next(line for line in standard.splitlines() if "`type oN:eN`" in line)
+        for constraint in ("portrait", "native_editor_reference", "AX is complete", "visible",
+                           "entire field unobstructed", "without rectangles", "confirms focus"):
+            self.assertIn(constraint, targeted)
+        for text in (standard, focused):
             for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
                 self.assertIn(flag, text)
             self.assertRegex(text, r"focused_insert=eN.*unobstructed.*nonempty `insert` only.*inspect-only")
@@ -132,6 +140,7 @@ class PluginPackageTests(unittest.TestCase):
                              deepseek["exports"]["./icon"], "locale/en.json", "locale/zh.json"]:
                 self.assertTrue((relocated / relative).is_file(), relative)
             self.assertTrue((relocated / "skills/iphone-use/scripts/preflight.sh").is_file())
+            self.assertTrue((relocated / "skills/iphone-use/scripts/start.py").is_file())
             manifest = json.loads((relocated / ".codex-plugin/plugin.json").read_text())
             config = json.loads((relocated / manifest["mcpServers"]).read_text())
             server = config["mcpServers"]["iphone-use"]
@@ -216,6 +225,73 @@ class PluginPreflightTests(unittest.TestCase):
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Use separate action", result.stdout)
+
+    def test_read_only_probes_overlap_and_keep_capabilities_separate(self):
+        # Neither required probe can finish until both have started.
+        self.write_command("iphone-use", r'''
+printf '%s\n' "$*" >> "$HOME/calls"
+if [ "$1" = --version ]; then echo 0.6.4; exit 0; fi
+[ "$#" -eq 2 ] && [ "$2" = --help ] || exit 98
+case "$1" in
+  tap|connect)
+    : > "$HOME/$1"
+    count=0
+    until [ -f "$HOME/tap" ] && [ -f "$HOME/connect" ]; do
+      count=$((count+1))
+      [ "$count" -lt 100 ] || exit 97
+      sleep 0.02
+    done
+    if [ "$1" = tap ]; then echo '--observe --reuse'; else echo '--viewer/--no-viewer'; fi;;
+  setup) echo '--viewer/--no-viewer --preview --progress'; exit 99;;
+  focus|clear) exit 0;;
+  *) exit 99;;
+esac
+''')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(calls[0], "--version")
+        probes = ("tap", "connect", "setup", "preview", "text-prepare", "focus", "clear", "batch", "task",
+                  "start-local", "run-local", "resume-local", "delegate-codex")
+        self.assertCountEqual(calls[1:], [f"{name} --help" for name in probes])
+        self.assertIn("Action --observe: available", result.stdout)
+        self.assertIn("Explicit Runner actions: available", result.stdout)
+        self.assertIn("Managed mode: Codex standard only", result.stdout)
+        self.assertNotIn("Session reuse: available", result.stdout)
+        self.assertNotIn("Setup preview: available", result.stdout)
+        self.assertNotIn("Standard batch: available", result.stdout)
+        self.assertNotIn("Standard task: available", result.stdout)
+
+    def test_batch_capability_requires_all_supported_flags_on_one_command(self):
+        original = (self.bin / "iphone-use").read_text().split("\n", 1)[1]
+        for flags, supported in [("--stdin --observe --agent-output", True),
+                                 ("--stdin --observe", False), ("--stdin --agent-output", False)]:
+            with self.subTest(flags=flags):
+                self.write_command("iphone-use", f'''
+if [ "$1" = batch ]; then
+  [ "$#" -eq 2 ] && [ "$2" = --help ] || exit 98
+  echo '{flags}'
+  exit 0
+fi
+''' + original)
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("Standard batch: available" in result.stdout, supported)
+
+    def test_required_help_failures_reject_even_with_output(self):
+        for failed in ("tap", "connect"):
+            with self.subTest(failed=failed):
+                self.write_command("iphone-use", f'''
+case "$1" in
+  --version) echo 0.6.4;;
+  {failed}) echo '--observe --reuse'; exit 99;;
+  *) echo ' tap connect ';;
+esac
+''')
+                result = self.run_check()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{failed} --help", result.stderr)
+                self.assertNotIn("Next:", result.stdout)
 
     def test_native_evidence_is_advertised_only_when_both_commands_support_it(self):
         for tap, connect, available in [(True, True, True), (True, False, False), (False, True, False)]:
@@ -379,6 +455,101 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("standard needs no Runner", result.stdout)
         self.assertNotEqual(self.run_check("--unknown").returncode, 0)
+
+    def interrupted_start(self, *, observe=False, interrupt=None, reused=False, mismatch=False, progress_only=False,
+                          connect_exit=0, cleanup_ok=True):
+        device, session = "a" * 40, "s" + "b" * 32
+        inventory = {"ok": True, "result": {"devices": [{"id": device, "platform": "iOS", "deviceType": "iPhone",
+            "connection": {"transport": "wired", "pairingState": "paired", "tunnelState": "connected"}}]}}
+        receipt = {"ok": True, "session": session, "device": "c" * 40 if mismatch else device, "mode": "standard",
+                   "reused": reused, "lifecycle": {"ownership": "borrowed" if reused else "created",
+                                                  "disconnectOnFinish": not reused}}
+        progress = {**receipt, "device": device, "event": "connection_progress"}
+        ack = {"ok": cleanup_ok, "session": session}
+        self.write_command("iphone-use", f'''
+case "$1:$2" in
+  --version:) echo 0.6.4; exit 0;;
+  tap:--help) echo '--observe --agent-output'; exit 0;;
+  setup:--help) echo '--viewer --no-viewer'; exit 0;;
+  connect:--help) echo '--reuse --progress --mode --viewer --no-viewer'; exit 0;;
+  *:--help) exit 1;;
+  devices:) echo '{json.dumps(inventory)}'; exit 0;;
+esac
+echo "$*" >> "$HOME/calls"
+case "$1" in
+  connect)
+    echo '{json.dumps(progress)}'
+    for i in $(seq 1 150); do [ -f "$HOME/release" ] && break; sleep 0.02; done
+    echo '{"" if progress_only else json.dumps(receipt)}'
+    exit {connect_exit};;
+  observe) touch "$HOME/observing"; exec sleep 5;;
+  disconnect) echo '{json.dumps(ack)}';;
+esac
+''')
+        release = self.root / "release"
+        if observe:
+            release.touch()
+        env = {**os.environ, "HOME": str(self.root), "PATH": f"{self.bin}:/usr/bin:/bin",
+               "IPHONE_USE_CLI": str(self.bin / "iphone-use")}
+        helper = PLUGIN / "skills/iphone-use/scripts/start.py"
+        with subprocess.Popen([sys.executable, "-I", "-B", str(helper)], env=env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            self.assertEqual(json.loads(process.stdout.readline())["device"], device)
+            self.assertEqual(json.loads(process.stdout.readline()), progress)
+            if observe:
+                self.assertEqual(json.loads(process.stdout.readline()), receipt)
+                deadline = time.monotonic() + 4
+                while not (self.root / "observing").exists():
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                process.send_signal(signal.SIGINT)
+            else:
+                if interrupt is not None:
+                    process.send_signal(interrupt)
+                else:
+                    process.stdout.close()
+                release.touch()
+            self.assertNotEqual(process.wait(timeout=5), 0)
+            if interrupt is not None:
+                self.assertEqual(process.returncode, 130)
+                self.assertEqual(process.stdout.read(), "")
+            errors = process.stderr.read()
+        calls = (self.root / "calls").read_text().splitlines()
+        expected = ["connect"] + (["observe"] if observe else [])
+        if not (reused or mismatch or progress_only or connect_exit):
+            expected.append("disconnect")
+            self.assertIn(session, calls[-1])
+            if not cleanup_ok:
+                self.assertIn("unconfirmed", errors.lower())
+        self.assertEqual([call.split()[0] for call in calls], expected)
+        self.assertNotIn("Traceback", errors)
+
+    def test_closed_output_during_final_receipt_releases_created_session(self):
+        self.interrupted_start()
+
+    def test_signal_during_connect_drains_receipt_and_releases_only_created_session(self):
+        self.interrupted_start(interrupt=signal.SIGTERM, cleanup_ok=False)
+
+    def test_interrupt_during_connect_does_not_release_borrowed_session(self):
+        self.interrupted_start(interrupt=signal.SIGINT, reused=True)
+
+    def test_signal_during_connect_does_not_use_progress_as_ownership(self):
+        self.interrupted_start(interrupt=signal.SIGTERM, progress_only=True)
+
+    def test_cancelled_observe_releases_created_session_only_once_on_cleanup_error(self):
+        self.interrupted_start(observe=True, cleanup_ok=False)
+
+    def test_cancelled_observe_preserves_borrowed_session(self):
+        self.interrupted_start(observe=True, reused=True)
+
+    def test_closed_output_ignores_progress_without_final_receipt(self):
+        self.interrupted_start(progress_only=True)
+
+    def test_closed_output_ignores_mismatched_device(self):
+        self.interrupted_start(mismatch=True)
+
+    def test_closed_output_ignores_unsuccessful_connection(self):
+        self.interrupted_start(connect_exit=1)
 
 
 if __name__ == "__main__":

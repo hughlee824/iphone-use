@@ -9,6 +9,8 @@ final class TouchPasteTestIO: NativeTextPasteboard.PasteboardAccess {
     var failSnapshotAt: Int?
     var snapshots = 0
     var failRead = false
+    var unresolvedReads = 0
+    var reads = 0
     var changeOnRead = false
     var onRead: (() -> Void)?
     var onSnapshot: ((Int) -> Void)?
@@ -27,9 +29,15 @@ final class TouchPasteTestIO: NativeTextPasteboard.PasteboardAccess {
         return .init(changeCount: count, nonce: "test")
     }
     func read() throws -> [NativeTextPasteboard.Item] {
+        reads += 1
         if failRead { throw TransportError(description: "Read timed out", possiblySent: true) }
         onRead?()
         if changeOnRead { count += 1 }
+        if reads <= unresolvedReads {
+            return try AppleTextPasteboardIO.items([
+                "items": [["types": ["public.text"], "data": ["public.text": ["promised": true]]]]
+            ])
+        }
         return items
     }
     func write(_ items: [NativeTextPasteboard.Item], cleanup: Bool) throws {
