@@ -230,6 +230,14 @@ def verify(path, manifest, destination=None):
         return index
 
 
+def verify_candidate(path, index):
+    # No manifest checksum yet. Every entry and payload must match the original evidence.
+    require(stat.S_ISREG(path.lstat().st_mode), "Expected a regular archive")
+    checksum = digest(path)
+    require(verify(path, {"sha256": checksum}) == index, "Archive index mismatch")
+    return checksum
+
+
 def write_archive(path, root, index):
     # A sibling temporary file keeps publication atomic and never replaces an existing archive.
     with tempfile.NamedTemporaryFile(dir=ARCHIVES) as f:
@@ -242,10 +250,8 @@ def write_archive(path, root, index):
                     written.add(checksum)
         f.flush()
         os.fsync(f.fileno())
-        checksum = digest(Path(f.name))
-        require(verify(Path(f.name), {"sha256": checksum}) == index, "Archive index mismatch")
+        checksum = verify_candidate(Path(f.name), index)
         os.link(f.name, path)
-    sync_directory(ARCHIVES)
     return checksum
 
 
@@ -287,7 +293,12 @@ def archive(run, data):
         require(current.items() <= index.items() and (data["state"] == "archived" or current == index),
                 "Evidence changed. Keep it in a new experiment.")
     else:
-        data["sha256"] = write_archive(path, root, current)
+        # Publication can succeed before the directory sync or manifest save.
+        if os.path.lexists(path):
+            data["sha256"] = verify_candidate(path, current)
+        else:
+            data["sha256"] = write_archive(path, root, current)
+        sync_directory(ARCHIVES)
         data["source_bytes"] = sum(s[3] for s in entries.values() if not s[0])
     require(digest(path) == data["sha256"] and snapshot(root) == entries,
             "Archive or original files changed. Keeping originals.")

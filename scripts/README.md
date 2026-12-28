@@ -65,6 +65,8 @@ python3 scripts/local-data.py cleanup --apply trial-01
 python3 scripts/local-data.py restore trial-01
 ```
 
+If a run is still `finished` but its ZIP already exists, retry `archive` with the same ID. It reuses the ZIP only if the full path index and every file's contents match the originals. A mismatch leaves the ZIP, originals and temporary files in place. Never repeat the experiment command to retry archival.
+
 Cleanup defaults to a preview. Applying it requires one archived ID and touches only that run's `tmp/`. Restore refuses a nonempty evidence directory. Use `archive` again to remove an unchanged restored copy. Keep altered evidence separately. No command expires an archive.
 
 `status` reports available disk space and the largest top-level directories in `.local/`, including historical data. It skips the scan when runs are protected. The advisory thresholds are 30 GB to watch growth, 50 GB to archive completed runs, 80 GB to review temporary files and 100 GB to check the next large run's budget. Plan captures above 5 GB in advance and allow extra space for compression. These warnings never terminate an experiment.

@@ -159,6 +159,81 @@ class LocalDataTests(unittest.TestCase):
         self.assertTrue(self.temp.exists())
         self.assertFalse(self.raw.exists())
 
+    def interrupt_manifest_save(self):
+        self.start()
+        self.cli("finish", "--defer", "test")
+        with patch.object(self.tool, "save", side_effect=OSError("manifest write failed")):
+            with self.assertRaisesRegex(OSError, "manifest write failed"):
+                self.tool.archive(self.run_dir, self.tool.load(self.run_dir))
+        data = self.tool.load(self.run_dir)
+        self.assertEqual(data["state"], "finished")
+        self.assertNotIn("sha256", data)
+        self.assertTrue(self.archive.is_file() and self.raw.exists() and self.temp.exists())
+
+    def test_archive_resumes_after_publication_without_replacing_zip(self):
+        self.interrupt_manifest_save()
+        original = self.archive.stat()
+        checksum = self.tool.digest(self.archive)
+        self.cli("archive", "test")
+        self.assertEqual(self.archive.stat().st_ino, original.st_ino)
+        self.assertEqual(self.tool.digest(self.archive), checksum)
+        data = self.tool.load(self.run_dir)
+        self.assertEqual(data["state"], "archived")
+        self.assertEqual(data["sha256"], checksum)
+        self.assertEqual(data["source_bytes"], 1024)
+        self.assertEqual(data["archive_bytes"], original.st_size)
+        self.assertFalse(self.raw.exists() or self.temp.exists())
+        self.cli("verify", "test")
+        self.cli("restore", "test")
+        self.assertEqual(self.raw.read_bytes(), b"a" * 1024)
+
+    def test_archive_retries_directory_sync_before_saving_manifest(self):
+        self.start()
+        self.cli("finish", "--defer", "test")
+        for attempt in ("publish", "recover"):
+            with self.subTest(attempt=attempt), patch.object(
+                    self.tool, "sync_directory", side_effect=OSError("sync failed")) as sync:
+                with self.assertRaisesRegex(OSError, "sync failed"):
+                    self.tool.archive(self.run_dir, self.tool.load(self.run_dir))
+                sync.assert_called_once_with(self.tool.ARCHIVES)
+                self.assertEqual(self.state(), "finished")
+                self.assertTrue(self.archive.is_file() and self.raw.exists() and self.temp.exists())
+        self.cli("archive", "test")
+        self.cli("verify", "test")
+
+    def test_unrecorded_archive_requires_an_exact_match_with_all_originals(self):
+        self.interrupt_manifest_save()
+        original = self.archive.read_bytes()
+        for content in (b"b" * 1024, None):
+            with self.subTest(content_missing=content is None):
+                if content is None:
+                    self.raw.unlink()
+                else:
+                    self.raw.write_bytes(content)
+                self.cli("archive", "test", code=1)
+                self.assertEqual(self.state(), "finished")
+                self.assertEqual(self.archive.read_bytes(), original)
+                self.assertEqual(self.raw.read_bytes() if self.raw.exists() else None, content)
+                self.assertTrue(self.temp.exists())
+
+    def test_unrecorded_archive_rejects_link_and_mismatched_payload(self):
+        self.interrupt_manifest_save()
+        original = self.archive.rename(self.root / "original.zip")
+        self.archive.symlink_to(original)
+        self.cli("archive", "test", code=1)
+        self.assertTrue(self.archive.is_symlink())
+        self.archive.unlink()
+        checksum = self.tool.digest(self.raw)
+        with zipfile.ZipFile(self.archive, "w") as z:
+            z.writestr("index.json", json.dumps({self.raw.name: checksum}))
+            z.writestr(checksum, b"wrong bytes")
+        damaged = self.archive.read_bytes()
+        self.assertIn("Archived file mismatch", self.cli("archive", "test", code=1))
+        self.assertEqual(self.archive.read_bytes(), damaged)
+        self.assertEqual(self.state(), "finished")
+        self.assertEqual(self.raw.read_bytes(), b"a" * 1024)
+        self.assertTrue(self.temp.exists())
+
     def test_interrupted_prune_can_resume_only_for_verified_files(self):
         self.start()
         self.cli("finish", "--defer", "test")
