@@ -16,7 +16,12 @@
     return self;
 }
 - (void)write:(NSDictionary *)value {
-    NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    // A slash is ordinary Base64 data. Escaping each one forces the host to rebuild
+    // the entire screenshot string before it can decode the bytes.
+    NSData *data = [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    [self writeData:data];
+}
+- (void)writeData:(NSData *)data {
     if (!data || data.length > 48 * 1024 * 1024) ASAXFail(@"Observation response budget exceeded");
     if (fwrite(data.bytes, 1, data.length, stdout) != data.length || fputc('\n', stdout) == EOF || fflush(stdout))
         ASAXFail(@"Observation parent disconnected");
@@ -70,6 +75,14 @@
                 if (tap) _tapPoint = location; else _focusPoint = location;
             }
             _focusFrame = [command[@"focusFrame"] isEqual:@YES];
+            _confirmEditor = _focusFrame && [command[@"confirmEditor"] isEqual:@YES];
+            _axDemand = command[@"axDemand"];
+            // A focus frame may combine selective editor visibility and a live
+            // confirmation. Neither policy is valid for hit testing or input state.
+            if (_axDemand && (_inputState || tap || point || cutoff ||
+                !(_focusFrame ? [_axDemand isEqual:@"editor"] :
+                    [@[@"receipt", @"reading", @"navigation", @"visual_review"] containsObject:_axDemand])))
+                ASAXFail(@"Invalid AX collection policy");
             _screenshotStartDeadline = cutoff;
             _request = command[@"id"]; return YES;
         }
@@ -90,8 +103,24 @@
         || ![reply[@"generation"] isEqual:_generation] || ![reply[@"id"] isEqual:_request])
         ASAXFail(@"Mismatched focus frame reply");
 }
+- (NSDictionary *)result:(NSDictionary *)value {
+    return @{@"event":@"result", @"generation":_generation, @"id":_request, @"value":value};
+}
 - (void)publish:(NSDictionary *)value {
-    [self write:@{@"event":@"result", @"generation":_generation, @"id":_request, @"value":value}];
+    [self write:[self result:value]];
+    _lastActivity = NSProcessInfo.processInfo.systemUptime;
+}
+- (void)publishAX:(NSDictionary *)value {
+    // The envelope includes the entire payload. Only measure the payload separately
+    // when the envelope crosses its limit. Keep the original escaping for both sizes.
+    const NSUInteger limit = 12 * 1024 * 1024;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:[self result:value] options:0 error:nil];
+    if (!data) ASAXFail(@"AX output budget exceeded");
+    if (data.length > limit) {
+        NSData *payload = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+        if (!payload || payload.length > limit) ASAXFail(@"AX output budget exceeded");
+    }
+    [self writeData:data];
     _lastActivity = NSProcessInfo.processInfo.systemUptime;
 }
 - (void)closed:(NSDictionary *)facts failure:(NSException *)failure {

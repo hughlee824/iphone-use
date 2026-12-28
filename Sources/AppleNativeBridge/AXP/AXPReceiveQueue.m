@@ -3,15 +3,19 @@
 static const NSUInteger PacketLimit=20*1024*1024,QueueLimit=40*1024*1024,ObservationLimit=40*1024*1024,CountLimit=128;
 @implementation ASAXReaderTarget {
  NSMutableArray<NSData *> *_packets;
+ NSMutableArray<NSNumber *> *_arrivals;
  NSUInteger _queuedBytes,_observationBytes,_peakQueuedBytes,_peakPacketCount;
  uint64_t _totalReceived;
  BOOL _active,_totalSaturated;
  NSString *_failure;
 }
-- (instancetype)init {if((self=[super init]))_packets=[NSMutableArray new];return self;}
+- (instancetype)init {if((self=[super init])){
+  _packets=[NSMutableArray new];_arrivals=[NSMutableArray new];
+ }return self;}
 - (NSNumber *)hostAPIVersion{return @7;}
 - (void)checkFailure {if(_failure)[NSException raise:@"AXReceiveBudget" format:@"AX response budget exceeded: %@",_failure];}
 - (void)processDataFromRemoteDevice:(NSData *)data {
+ NSTimeInterval arrival=NSProcessInfo.processInfo.systemUptime;
  @synchronized(self){
   if(_failure)return;
   if(![data isKindOfClass:NSData.class]){_failure=@"invalid_data_type";return;}
@@ -21,6 +25,7 @@ static const NSUInteger PacketLimit=20*1024*1024,QueueLimit=40*1024*1024,Observa
   if(_packets.count>=CountLimit){_failure=@"queue_packets";return;}
   if(n>QueueLimit-_queuedBytes){_failure=@"queue_bytes";return;}
   if(_active&&n>ObservationLimit-_observationBytes){_failure=@"observation_bytes";return;}
+  [_arrivals addObject:@(arrival)];
   [_packets addObject:[data copy]];_queuedBytes+=n;if(_active)_observationBytes+=n;
   _peakQueuedBytes=MAX(_peakQueuedBytes,_queuedBytes);_peakPacketCount=MAX(_peakPacketCount,_packets.count);
  }
@@ -35,9 +40,12 @@ static const NSUInteger PacketLimit=20*1024*1024,QueueLimit=40*1024*1024,Observa
   _observationBytes=_queuedBytes;_active=YES;
  }
 }
-- (NSData *)takePacket {
+- (NSData *)takePacket { return [self takePacketArrivingAt:NULL]; }
+- (NSData *)takePacketArrivingAt:(NSTimeInterval *)time {
  @synchronized(self){
   [self checkFailure];if(!_packets.count)return nil;
+  if(time)*time=_arrivals.firstObject.doubleValue;
+  [_arrivals removeObjectAtIndex:0];
   NSData *data=_packets.firstObject;_queuedBytes-=data.length;[_packets removeObjectAtIndex:0];return data;
  }
 }

@@ -19,7 +19,7 @@ class ObservationFailureTests(unittest.TestCase):
             "-I" + str(source / "include"), "-I" + str(source / "Observation"),
             "-I" + str(source / "Transport"), str(request_source),
             str(source / "Observation/ObservationWorker.m"),
-            str(source / "AXP/AXPCollection.m"), str(source / "AXP/AXPArchive.m"),
+            str(source / "AXP/AXPCollection.m"), str(source / "AXP/AXPushCache.m"), str(source / "AXP/AXPArchive.m"),
             str(source / "AXP/AXPReceiveQueue.m"),
             str(ROOT / "Tests/NativeTransport/ObservationFailureTests.m"), "-o", str(binary),
         ], check=True, capture_output=True, text=True)
@@ -40,6 +40,29 @@ class ObservationFailureTests(unittest.TestCase):
         values = [e["value"] for e in map(json.loads, result.stdout.splitlines()) if e["event"] == "result"]
         self.assertEqual(values, [{"before": True, "at": False, "after": False},
                                   {"before": True, "at": True, "after": True}])
+
+    def test_ax_budget_counts_only_the_payload_with_its_original_escaping(self):
+        generation = "00000000-0000-0000-0000-000000000001"
+        request = "00000000-0000-0000-0000-000000000002"
+        capture = {"op": "capture", "generation": generation, "id": request}
+        for mode in ("ax_json", "ax_json_limit", "ax_json_oversize"):
+            with self.subTest(mode=mode):
+                result = subprocess.run([self.binary, mode], input=json.dumps(capture) + "\n",
+                                        capture_output=True, text=True, timeout=5)
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                if mode == "ax_json_oversize":
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual([e["event"] for e in events], ["ready", "closed"])
+                    self.assertEqual(events[-1]["error"], "AX output budget exceeded")
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([e["event"] for e in events], ["ready", "result", "closed"])
+                self.assertEqual(events[1]["generation"], generation)
+                self.assertEqual(events[1]["id"], request)
+                value = events[1]["value"]
+                if mode == "ax_json_limit":
+                    self.assertGreater(len(value.pop("padding")), 12 * 1024 * 1024 - 1024)
+                self.assertEqual(value, {"deviceID": mode, "label": "a/b\n中文", "nodes": [True, None]})
 
     def test_dtx_unexpected_return_cannot_borrow_legacy_connection_failure(self):
         with tempfile.TemporaryDirectory(prefix="iphone-use-dtx-return-") as directory:

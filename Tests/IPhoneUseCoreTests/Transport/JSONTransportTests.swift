@@ -3,6 +3,15 @@ import Network
 @testable import IPhoneUseCore
 
 final class JSONTransportTests: XCTestCase {
+    func testLineSearchUsesByteOffsetsInsideDataSlices() {
+        let bytes = Data("prefix\na\n中\0b\ntail".utf8).dropFirst(7)
+        XCTAssertEqual(JSONTransport.lineEnd(in: bytes, scannedBytes: 0), bytes.startIndex + 1)
+        XCTAssertEqual(JSONTransport.lineEnd(in: bytes, scannedBytes: 2), bytes.startIndex + 7)
+        XCTAssertNil(JSONTransport.lineEnd(in: bytes, scannedBytes: 8))
+        XCTAssertNil(JSONTransport.lineEnd(in: bytes, scannedBytes: bytes.count))
+        XCTAssertNil(JSONTransport.lineEnd(in: Data(), scannedBytes: 0))
+    }
+
     private func server(_ handler: @escaping ([String: Any], @escaping JSONServer.Reply) -> Void) throws -> (
         JSONServer, String
     ) {

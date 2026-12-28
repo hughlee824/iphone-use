@@ -70,6 +70,20 @@ void ASAXFail(NSString *reason) {
 }
 NSDictionary *ASRunAXObservation(NSString *mode, ASObservationCommands *commands) {
     @try {
+        if ([mode hasPrefix:@"ax_json"]) {
+            [commands ready];
+            while ([commands next]) {
+                NSMutableDictionary *value = [@{@"deviceID":mode, @"label":@"a/b\n中文", @"nodes":@[@YES, NSNull.null]} mutableCopy];
+                if (![mode isEqual:@"ax_json"]) {
+                    value[@"padding"] = @"";
+                    NSUInteger base = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil].length;
+                    NSUInteger length = 12 * 1024 * 1024 - base + [mode isEqual:@"ax_json_oversize"];
+                    value[@"padding"] = [@"" stringByPaddingToLength:length withString:@"x" startingAtIndex:0];
+                }
+                [commands publishAX:value];
+            }
+            return @{};
+        }
         if ([mode isEqual:@"ax_silent_version"]) {
             // A connected but silent local peer exercises the real DTX version deadline.
             int sockets[2];

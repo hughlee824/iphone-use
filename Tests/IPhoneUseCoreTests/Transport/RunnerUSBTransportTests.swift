@@ -98,6 +98,38 @@ final class RunnerUSBTransportTests: XCTestCase {
         XCTAssertEqual(String(data: try reader.readLine(limit: 100), encoding: .utf8), "final")
     }
 
+    func testFragmentedReplyAtLimitAfterCoalescedProgress() throws {
+        let (reader, writer) = try pair(deadline: ProcessInfo.processInfo.systemUptime + 5)
+        defer { reader.close() }
+        let finished = expectation(description: "large reply written")
+        let payload = Data(String(repeating: "中🙂", count: 50000).utf8)
+        DispatchQueue.global().async {
+            defer { writer.close(); finished.fulfill() }
+            do {
+                try writer.write(Data("progress\n".utf8) + payload.prefix(127))
+                try writer.write(payload.dropFirst(127))
+                try writer.write(Data("\nnext\n".utf8))
+            } catch { XCTFail("Fake Runner: \(error)") }
+        }
+        XCTAssertEqual(try reader.readLine(limit: payload.count), Data("progress".utf8))
+        XCTAssertEqual(try reader.readLine(limit: payload.count), payload)
+        XCTAssertEqual(try reader.readLine(limit: 4), Data("next".utf8))
+        wait(for: [finished], timeout: 5)
+    }
+
+    func testPartialLineDoesNotExtendDeadlineOrSurviveEOF() throws {
+        for close in [false, true] {
+            let (reader, writer) = try pair(deadline: ProcessInfo.processInfo.systemUptime + 2)
+            defer { reader.close(); writer.close() }
+            try writer.write(Data("partial".utf8))
+            if close { writer.close() } else { reader.deadline = ProcessInfo.processInfo.systemUptime + 0.05 }
+            XCTAssertThrowsError(try reader.readLine(limit: 7)) { error in
+                let expected = close ? "runner_socket_closed" : "runner_socket_timeout"
+                XCTAssertEqual((error as? IPhoneUseError)?.code, expected)
+            }
+        }
+    }
+
     private func exchangeScenario(failure: String?, progress: Bool = false) throws {
         let progressRead = DispatchSemaphore(value: 0)
         var progressCount = 0
