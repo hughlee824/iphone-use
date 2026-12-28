@@ -36,3 +36,44 @@ extension TaskFrame {
             || (afterRefusal && missingTree == .guardImage)
     }
 }
+
+extension TaskExecution {
+    /// The host explicitly failed to capture the post-action page. A
+    /// transport timeout or an inconsistent observation ID is a different
+    /// failure and cannot be repaired by substituting a screenshot.
+    func canRecoverCapture(after operation: String) -> Bool {
+        guard controller != nil, latest?["ok"] as? Bool == false, latest?["error"] is String,
+              latest?["result"] == nil, lastFacts["afterObservationID"] == nil,
+              lastFacts["controlAvailable"] as? Bool == true, lastFacts["sessionClosing"] as? Bool == false,
+              lastFacts["cleanup"] == nil, lastFacts["writeUncertain"] as? Bool != true,
+              lastFacts["focusTapQueued"] as? Bool != true else { return false }
+        switch operation {
+        case "text-finish": return lastFacts["pasteboardRestoreAcknowledged"] as? Bool == true
+        case "task-open": return lastFacts["transportStatus"] as? String == "acknowledged"
+        case "tap", "swipe", "press", "type":
+            let release = operation == "tap" || operation == "swipe" ? "contactReleaseQueued" : "keyboardReleaseQueued"
+            return lastFacts["transportStatus"] as? String == "sent" && lastFacts[release] as? Bool == true
+        default: return false
+        }
+    }
+
+    /// A launch acknowledgement is not evidence that the foreground tree
+    /// has arrived. Only read again, never issue a second launch.
+    func destination(of opened: TaskPage, from origin: TaskPage, expected: String) throws -> TaskPage {
+        var page = opened
+        let reads = controller?.entry == .delegated ? 2 : 1
+        for attempt in 0...reads {
+            let frame = page.frame
+            guard !frame.interrupted, !frame.visual, !expected.isEmpty else { break }
+            if frame.bundle == expected { return page }
+            guard attempt < reads, !frame.hasKeys else { break }
+            let prior = frame.bundle == origin.frame.bundle && frame.bundle != nil
+            let missing = frame.bundle == nil && frame.elements.isEmpty &&
+                (frame.reportedForeground == nil || frame.reportedForeground == expected)
+            guard (attempt == 0 && (prior || missing)) ||
+                    frame.permitsReadback(in: expected, afterRefusal: false) else { break }
+            page = try refresh(page)
+        }
+        throw Self.noScope
+    }
+}

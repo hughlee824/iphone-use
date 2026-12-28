@@ -90,6 +90,137 @@ extension TaskPage {
     }
 }
 
+extension TaskExecution {
+    private func submissionTarget(_ step: TaskStep, on page: TaskPage) throws -> (TaskPage, TaskElement) {
+        // A restore acknowledgement can arrive between editor snapshots.
+        // The write is already proved. Reacquire only the submission target.
+        do {
+            return (page, try verifiedEditor(step, on: page))
+        } catch {
+            guard !lastInputUnresolved, let proof = controller?.edits[step.text],
+                  proof.delayed(on: page) else { throw error }
+            let fresh = try refresh(page)
+            return (fresh, try verifiedEditor(step, on: fresh))
+        }
+    }
+
+    func submit(_ step: TaskStep, on initial: TaskPage, edited: Bool) throws -> TaskPage {
+        var (page, field) = try submissionTarget(step, on: initial)
+        for attempt in 0...1 {
+            var settling = false
+            do {
+                if controller != nil && !page.delegated {
+                    if let button = try page.inlineButton(field) { return try tap(button, on: page) }
+                    if edited, controller?.criteria.literalInput != true,
+                       let row = try page.exactSuggestion(step, editor: field, settling: &settling) {
+                        return try tap(row, on: page)
+                    }
+                    if settling && attempt == 0, field.identity != nil {
+                        page = try refresh(page)
+                        let live = try verifiedEditor(step, on: page)
+                        guard live.identity == field.identity else { throw TaskPage.noSearch }
+                        field = live
+                        continue
+                    }
+                }
+                return try submitDirectly(step, in: field, on: page)
+            } catch let failure as IPhoneUseError {
+                guard attempt == 0, controller != nil, field.identity != nil,
+                      canRecover(failure, from: page), let next = current else { throw failure }
+                let live = try verifiedEditor(step, on: next)
+                guard live.identity == field.identity else { throw failure }
+                field = live
+                page = next
+            }
+        }
+        throw TaskPage.noSearch
+    }
+
+    private func submitDirectly(_ step: TaskStep, in field: TaskElement, on page: TaskPage) throws -> TaskPage {
+        if field.role == "search_field" || (page.delegated && page.frame.toolbarReturn?.ref == field.ref) {
+            var fields: TaskReply = ["key": "return", "expectedText": step.text, "searchSubmission": true]
+            if page.delegated { fields["taskSearchReturn"] = true }
+            switch resultView(after: step) {
+            case let .choice(lease):
+                fields["taskVisualChoice"] = true
+                fields["taskReviewLease"] = lease
+            case .controls: fields["taskResultControls"] = true
+            case nil: break
+            }
+            return try send("press", fields, from: page)
+        }
+        guard page.delegated else { throw TaskPage.noSearch }
+        return try tap(page.toolbarSubmission(field), on: page)
+    }
+
+    private func verifiedEditor(_ step: TaskStep, on page: TaskPage) throws -> TaskElement {
+        if let field = page.enteredSearch, field.value?.utf8.elementsEqual(step.text.utf8) == true { return field }
+        if let proof = controller?.edits[step.text] {
+            guard let latest = proof.echo(on: page) else { throw TaskPage.noSearch }
+            return latest
+        }
+        guard let field = try page.searchField(), page.canEditSearch(field) || page.confirmedEcho != nil,
+              field.focused, field.state == "nonempty", field.value?.utf8.elementsEqual(step.text.utf8) == true
+        else { throw TaskPage.noSearch }
+        return field
+    }
+
+    /// A release after Return, a dedicated Search action or a selected
+    /// suggestion records dispatch. The thread judges the actual results.
+    func submittedResult(_ step: TaskStep, on page: TaskPage) throws -> TaskPage? {
+        guard page.delegated, let action = trace.last,
+              action["op"] as? String == "press" || action["op"] as? String == "tap",
+              consumeRelease(on: page) else { return nil }
+        submitted = step.text
+        controller?.issued.insert(step.text)
+        controller?.composition = nil
+        trace[trace.count - 1]["progress"] = "search_submitted"
+        if page.frame.visualReview == true {
+            // The image-only observer already covered a loading surface.
+            // Older hosts can still return a structural receipt.
+            if page.frame.visual { return page }
+            if page.frame.hasKeys || (try? page.vision(wait: 0).headerWithoutBody) == true {
+                return try refresh(page, for: .decision)
+            }
+            return page
+        }
+        if TaskLiveResults(page, query: step.text) != nil { return page }
+        if page.frame.hasKeys || page.frame.searchEcho != nil { return try refresh(page) }
+        if page.waitingForBody(of: step.text) { return try refresh(page, for: .searchResult) }
+        return page
+    }
+
+    func waitForResults(_ step: TaskStep, from source: TaskPage, on page: TaskPage) throws -> TaskPage {
+        guard controller != nil, step.submit else { return page }
+        var result = page
+        if result.frame.hasKeys || (try? result.searchField())?.focused == true {
+            if controller?.entry == .delegated,
+               TaskLiveResults.appeared(since: source, on: page, query: step.text) { return page }
+            result = try refresh(result)
+            if controller?.entry == .delegated, let latest = TaskLiveResults(result, query: step.text),
+               latest.editor == (try? page.searchField())?.identity {
+                return result
+            }
+            guard !result.frame.hasKeys, (try? result.searchField())?.focused != true else {
+                throw IPhoneUseError("task_search_pending", "Editor still open. Check results without resubmitting.")
+            }
+        }
+        // A standalone submit ends with the verified query. Only wait when
+        // a local continuation or the delegate needs the results.
+        guard planner != nil || pending.count > 1 else { return result }
+        // A keyboard can disappear before anything is rendered in the body.
+        // Let the next action or the caller see the results. Never resubmit.
+        for _ in 0..<2 {
+            guard result.waitingForBody(of: step.text) else { break }
+            result = try refresh(result)
+            guard result.showsQuery(step.text) else {
+                throw IPhoneUseError("task_query_changed", "Confirm the current results without repeating the query")
+            }
+        }
+        return result
+    }
+}
+
 extension TaskPage {
     /// Confirmation needs evidence of the query, not one editable AX target.
     /// Conflicting values or multiple live responders cannot supply that evidence.

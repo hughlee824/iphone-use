@@ -58,3 +58,42 @@ extension ObservationCache {
         return checkpoint.state
     }
 }
+
+extension TaskExecution {
+    func suspend(on page: TaskPage) throws -> String {
+        try validate(page)
+        guard !page.frame.visual, !lastInputUnresolved, let scope, plan.provider == .agent,
+              let controller, controller.revisions < 4 else { throw TaskCheckpoint.expired }
+        var state: TaskReply = [
+            "goal": plan.goal, "bundle": scope, "display": page.frame.display, "revisions": controller.revisions,
+            "completed": completed, "remaining": pending.map(\.value),
+            "truncated": memory.truncated, "operations": controller.priorOperations + trace.count
+        ]
+        state["submitted"] = submitted
+        state["issued"] = controller.issued.sorted()
+        var retained = memory.pages
+        // Reserve room for the transport envelope. Historical data is text only.
+        state["pages"] = retained
+        while try jsonData(state).count >= 51_000, retained.count > 1 {
+            retained.remove(at: 1)
+            state["pages"] = retained
+            state["truncated"] = true
+        }
+        guard try jsonData(state).count < 52_000 else { throw TaskCheckpoint.expired }
+        let reply = try request("batch-inspect", ["reference": page.frame.observation, "taskCheckpoint": state])
+        guard reply["ok"] as? Bool == true, let ticket = reply["ticket"] as? String, UUID(uuidString: ticket) != nil
+        else { throw TaskCheckpoint.expired }
+        return ticket
+    }
+
+    func restore(_ state: TaskReply, on page: TaskPage) throws {
+        guard state["bundle"] as? String == page.frame.bundle, state["display"] as? String == page.frame.display,
+              let progress = state["completed"] as? [TaskReply], let pages = state["pages"] as? [TaskReply],
+              pages.count <= 16, progress.count <= 16, let truncated = state["truncated"] as? Bool else {
+            throw TaskCheckpoint.expired
+        }
+        memory.restore(pages, truncated: truncated)
+        completed = progress
+        submitted = state["submitted"] as? String
+    }
+}

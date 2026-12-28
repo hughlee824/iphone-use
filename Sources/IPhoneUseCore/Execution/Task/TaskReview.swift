@@ -114,3 +114,85 @@ enum TaskReview {
         return decision
     }
 }
+
+extension TaskExecution {
+    func review(_ planner: CodexTaskPlanner, context: TaskReply, page: TaskPage?,
+                controller: TaskController) throws -> TaskDecision {
+        var context = context
+        try controller.history.update(&context)
+        if let page {
+            context["screenPoints"] = ["width": page.frame.bounds.width, "height": page.frame.bounds.height]
+        }
+        context["constraints"] = controller.options["bounds"]
+        context["issuedSearches"] = controller.originalQueries.filter(controller.issued.contains)
+        context["evidenceTruncated"] = memory.truncated
+        context["phase"] = "review"
+        context["readOnly"] = lastInputUnresolved || context["readOnly"] as? Bool == true
+        context["visualOnly"] = page?.frame.visual
+        let choosing = controller.standalone && page?.frame.visualReview == true
+            && context["readOnly"] as? Bool == false
+        if choosing {
+            context["visualChoice"] = true
+            // The structural tree intentionally has no actionable references.
+            // In particular, hidden or offscreen labels cannot win a visual choice.
+            context.removeValue(forKey: "ax")
+        }
+        context["originalQueries"] = controller.originalQueries
+        context["galleryAfterChoice"] = controller.galleryAfterChoice?.limit
+        let images = try controller.reviewImages(page, context: &context)
+        controller.delivered.formUnion(memory.pages.compactMap { $0["observation"] as? String })
+        let sent = controller.delivered
+        let input = context
+        let output = PlannerOutput(review: true, proposal: input["proposedSteps"] != nil,
+                                   visualChoice: choosing || page?.frame.visual == true)
+        let job = PlannerJob<TaskDecision>(stop: planner.interrupt, output: output) {
+            let schema = TaskReview.schema(for: input)
+            let raw = try planner.turn(input, images: images, schema: schema, output: output)
+            let decision = try TaskReview.decode(raw, delivered: sent)
+            output.metrics["outcome"] = decision.outcome?.rawValue
+            output.metrics["firstOperation"] = decision.steps.first?.kind.rawValue
+            var attached = input["earlierImages"] as? [String] ?? []
+            if let id = input["currentImage"] as? String, input["imageAlreadyProvided"] as? Bool != true {
+                attached.append(id)
+            }
+            output.metrics["imageObservations"] = attached
+            if choosing { output.metrics["visualChoice"] = input["observation"] }
+            output.metrics["obstacleCode"] = input["obstacleCode"]
+            if input["obstacle"] != nil { output.metrics["readOnly"] = input["readOnly"] }
+            output.metrics["sameView"] = input["sameView"]
+            return decision
+        }
+        // The host keeps receiving preview frames and AX events. Do not
+        // expire a reference partway through a decision or poll for an answer.
+        let inspecting = controller.repairHint == nil && !controller.proposed.isEmpty
+        let phase = inspecting ? "inspection" : (context["obstacle"] != nil || controller.repairHint != nil
+                                                 ? "correction" : "review")
+        return try joinReview(job, on: page, controller: controller, phase: phase,
+                              readOnly: input["readOnly"] as? Bool == true)
+    }
+
+    func joinReview(_ job: PlannerJob<TaskDecision>, on page: TaskPage?, controller: TaskController,
+                    phase: String, readOnly: Bool) throws -> TaskDecision {
+        let choosing = page?.frame.visualReview == true
+        let next = try controller.take(job, phase: phase, overlap: { [self] in
+            // Bring forward only the read a correction already needs. A
+            // partial response can never choose, target or dispatch an action.
+            guard let page, controller.standalone, current === page, !lastInputUnresolved,
+                  !readOnly, !atActionLimit,
+                  choosing || page.age > TaskPage.refreshInterval || page.frame.visual else { return }
+            let updated = try choosing ? choiceControls(after: page) : refresh(page, for: .decision)
+            updated.prefetch()
+        })
+        guard let page, !readOnly, next.steps.first?.kind != .refresh else { return next }
+        if next.outcome == .proceed || !next.steps.isEmpty, let live = current, !lastInputUnresolved,
+           live.frame.visualReview == true || live.age > TaskPage.refreshInterval || live.frame.visual {
+            let updated = try live.frame.visualReview == true ? choiceControls(after: live) : refresh(live)
+            updated.prefetch()
+        }
+        if next.steps.first?.kind == .gallery, let current, current !== page, !lastInputUnresolved {
+            current.galleryReview = TaskGalleryIndex.review(from: page, to: current)
+        }
+        return next
+    }
+
+}

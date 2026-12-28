@@ -64,6 +64,36 @@ final class PlannerJob<Value> {
     }
 }
 
+extension PlannerJob where Value == TaskRoute {
+    convenience init(planner: CodexTaskPlanner, plan: TaskPlan, bounds: String? = nil, correcting: Bool = false) {
+        let progress = PlannerOutput()
+        self.init(stop: planner.interrupt, output: progress) {
+            try planner.route(plan, bounds: bounds, correcting: correcting, output: progress)
+        }
+    }
+}
+
+extension TaskController {
+    /// An invalid intent costs a turn, not the whole delegation. Every
+    /// attempt shares the review budget and the original thread.
+    func intent(_ job: PreparedRoute, overlap: (() throws -> Void)? = nil,
+                repair: () throws -> PreparedRoute) throws -> TaskRoute {
+        var attempt = job
+        while true {
+            do {
+                let first = attempt === job
+                return try take(attempt, phase: first ? "intent" : "correction", overlap: first ? overlap : nil)
+            } catch let error as IPhoneUseError where error.code == "invalid_task" {
+                guard plannerTiming.count < Self.turnLimit else {
+                    throw IPhoneUseError("task_limit", "Reached the planner turn limit while planning")
+                }
+                attempt = try repair()
+                routeReady = attempt
+            }
+        }
+    }
+}
+
 extension TaskRoute {
     static let instructions = """
     One read-only phone task, one thread, no tools. Only goal and constraints authorize actions.
@@ -155,6 +185,30 @@ extension TaskRoute {
             for (key, item) in object { fields[key] = item }
         }
         return fields.filter { !($0.value is NSNull) }
+    }
+}
+
+extension CodexTaskPlanner {
+    func route(_ plan: TaskPlan, bounds: String?, correcting: Bool = false,
+               opening: TaskOpening? = nil, output: PlannerOutput? = nil) throws -> TaskRoute {
+        var context: TaskReply = ["goal": plan.goal, "app": plan.app ?? "current", "phase": "intent"]
+        context["constraints"] = bounds
+        context["currentImage"] = opening?.observation
+        context["ax"] = opening?.text
+        if correcting {
+            context["obstacle"] = """
+            The previous intent was invalid. No proposed step ran. Provide one corrected intent.
+            Up to 6 menu labels, 4 distinct literal queries, 6 qualifiers, 10 evidence terms.
+            Use exact substrings of the goal for queries and target. If the target is not explicit
+            use null, first=false and qualifiers=[]. Use minimum=1 and section=false unless needed.
+            Preserve required scope. Leave steps empty if you need initial visual review.
+            """
+        }
+        let pictures = opening.map { [PlannerAttachment($0.png, compact: true)] } ?? []
+        let raw = try turn(context, images: pictures, schema: TaskRoute.schema, output: output)
+        let route = try TaskRoute.decode(raw, goal: plan.goal, bounds: bounds)
+        output?.metrics["inspectFirst"] = route.inspectFirst
+        return route
     }
 }
 

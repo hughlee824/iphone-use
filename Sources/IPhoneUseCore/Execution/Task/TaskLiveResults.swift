@@ -58,3 +58,13 @@ struct TaskLiveResults {
         return !original.labels.contains { resultMarker($0.text) != nil }
     }
 }
+
+extension TaskExecution {
+    func confirmLiveResult(_ step: TaskStep, original: TaskPage, finished: TaskPage) {
+        guard controller?.entry == .delegated, step.submit,
+              TaskLiveResults.appeared(since: original, on: finished, query: step.text) else { return }
+        submitted = step.text
+        controller?.issued.insert(step.text)
+        trace[trace.count - 1]["progress"] = "live_search_result"
+    }
+}

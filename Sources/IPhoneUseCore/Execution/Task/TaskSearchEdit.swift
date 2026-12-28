@@ -134,3 +134,18 @@ struct TaskSearchEdit {
             && (page.frame.partial || !page.frame.stable || !page.frame.hasKeys)
     }
 }
+
+extension TaskExecution {
+    func confirmEdit(_ edit: TaskSearchEdit, on initial: TaskPage, allowReadback: Bool) throws -> TaskPage {
+        var page = initial
+        for attempt in 0...1 {
+            if edit.echo(on: page, delegated: controller?.entry == .delegated) != nil {
+                lastInputUnresolved = false
+                return page
+            }
+            guard allowReadback, attempt == 0, edit.delayed(on: page) else { break }
+            page = try refresh(page)
+        }
+        throw IPhoneUseError("task_query_unconfirmed", "Inspect the editor and input receipt. Do not retype.")
+    }
+}

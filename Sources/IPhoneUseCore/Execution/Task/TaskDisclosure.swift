@@ -102,3 +102,34 @@ extension TaskPage {
         return TaskTarget(point: hit.point, source: "inline_disclosure", label: row.label)
     }
 }
+
+extension TaskExecution {
+    /// Resolve on the current tree, inside the requested section. If the
+    /// row is unavailable the normal review still sees the collected evidence.
+    func expandIfNeeded(_ step: TaskStep, on page: TaskPage, found: inout TaskReadingEvidence) throws -> TaskPage {
+        guard let controller, controller.entry == .delegated, pending.count == 1,
+              controller.criteria.applies(to: step),
+              let field = controller.criteria.disclosure, controller.expansions.isEmpty else { return page }
+        var source = try full(page)
+        let image = try source.vision(wait: 0.12)
+        let continuing = found.supplement(source, image: image)
+        guard var target = try source.disclosure(field, in: step.terms, continuing: continuing) else { return source }
+        try remember(source, controller: controller)
+        controller.preserve(source, anchor: true)
+        let result: TaskPage
+        do {
+            result = try tap(target, on: source)
+        } catch let error as IPhoneUseError {
+            source = try afterRefusedTap(error, on: source)
+            let sameSection = try found.supplement(source, image: source.vision(wait: 0.25))
+            guard let fresh = try source.disclosure(field, in: step.terms, continuing: sameSection) else {
+                return source
+            }
+            target = fresh
+            try remember(source, controller: controller)
+            result = try tap(fresh, on: source)
+        }
+        controller.expansions.insert(field)
+        return try confirmTransition(from: source, to: result, target: target)
+    }
+}

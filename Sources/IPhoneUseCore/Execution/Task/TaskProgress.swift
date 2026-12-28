@@ -53,3 +53,70 @@ struct TaskProgress {
         moved = true
     }
 }
+
+extension TaskExecution {
+    func landing(from source: TaskPage, to destination: TaskPage, previous: TaskVision,
+                 move: TaskScroll, lookup: (label: String, first: Bool)?) throws -> TaskPage {
+        destination.prefetch()
+        if let lookup, destination.frame.visual, TaskString.latin(lookup.label) {
+            _ = destination.quickCaptions(wait: 0)
+        }
+        var page = destination
+        // A release and its new observation finish the gesture. Motion,
+        // page counters and OCR are reading evidence, not dispatch receipts.
+        let released = consumeRelease(on: destination)
+        if move.horizontal {
+            return try galleryLanding(on: destination, previous: previous, move: move)
+        }
+        var image = try readingImage(destination, wait: 0.45, following: source)
+        var verdict = TaskProgress(source, page, before: previous, after: image, upward: move.upward)
+        if released {
+            trace[trace.count - 1]["progress"] = verdict.method ?? (verdict.changed ? "body_changed" : "released")
+            if image.textAvailable { destination.readingSample = image }
+            return destination
+        }
+        if !verdict.changed && !verdict.moved && controller == nil { throw Self.readBoundary }
+        // Directional motion on an accepted reading frame stands on its
+        // own. Only a wholesale replacement needs a shared landmark.
+        let replacement = controller != nil && verdict.method == "ocr_body" && image.retainsHeader(of: previous)
+        let needsAnchor = !verdict.moved && !replacement
+        let delayed = controller != nil && !page.frame.stable && verdict.method == nil
+        if (page.frame.visual && needsAnchor) || delayed {
+            // Repeat only the observation. Recompute with the returned evidence.
+            page = try refresh(page)
+            image = try readingImage(page, wait: 0.35)
+            verdict = TaskProgress(source, page, before: previous, after: image, upward: move.upward)
+        }
+        if verdict.method == nil && (!image.textAvailable || !previous.textAvailable) {
+            // A late OCR result can supply a missing anchor only on its own page.
+            let origin = try source.vision(wait: 0.2)
+            image = try page.vision(wait: 0.55)
+            verdict = TaskProgress(source, page, before: origin, after: image, upward: move.upward)
+        }
+        if !verdict.changed && !verdict.moved { throw Self.readBoundary }
+        guard let method = verdict.method else {
+            throw IPhoneUseError("task_motion_unconfirmed", "Review the current screen before any further scrolling")
+        }
+        trace[trace.count - 1]["progress"] = method
+        // A pending recognizer can finish while we process motion. Reuse
+        // completed text on this page only. Never cache a timeout as text.
+        if image.textAvailable { page.readingSample = image }
+        return try lookupLanding(page, from: destination, image: image, previous: previous, lookup: lookup)
+    }
+
+    private func lookupLanding(_ page: TaskPage, from destination: TaskPage, image: TaskVision,
+                               previous: TaskVision, lookup: (label: String, first: Bool)?) throws -> TaskPage {
+        if let lookup {
+            // Reuse the exact pixels that established movement. A full
+            // observation already acquired to prove progress counts, too.
+            if lookup.first && page.frame.visual && !image.retainsHeader(of: previous) {
+                return try supplementLookup(page)
+            }
+            page.lookupSupplemented = page !== destination
+        }
+        return page
+    }
+
+    private static let readBoundary = IPhoneUseError("task_read_end",
+        "No body progress. Inspect the last page before further input.")
+}

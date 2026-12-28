@@ -152,3 +152,38 @@ struct TaskGalleryIndex: Hashable {
         return varied
     }
 }
+
+extension TaskScroll {
+    func confirmedTurn(on page: TaskPage, before: TaskVision, after: TaskVision) -> Bool {
+        guard !page.frame.interrupted, !page.frame.hasKeys, !after.possiblePrompt else { return false }
+        guard let gallery else { return before.turnedPage(to: after) }
+        let numbers = TaskGalleryIndex.visible(in: page.frame)
+        if let current = numbers.first {
+            guard numbers.count == 1, gallery.count == current.count, current.page == gallery.page + 1 else {
+                return false
+            }
+        }
+        if let current = after.counter {
+            return gallery.count == current.count && current.page == gallery.page + 1
+        }
+        return !numbers.isEmpty
+    }
+}
+
+extension TaskExecution {
+    /// A new, consecutive page number suffices even on two similar images.
+    /// A moving video or a fading counter alone cannot confirm a page turn.
+    func galleryLanding(on destination: TaskPage, previous: TaskVision, move: TaskScroll) throws -> TaskPage {
+        var page = destination
+        for attempt in 0...1 {
+            let image = try page.vision(wait: 1.2)
+            if move.confirmedTurn(on: page, before: previous, after: image) {
+                return page
+            }
+            guard controller?.entry == .delegated, attempt == 0, !image.possiblePrompt,
+                  !page.frame.hasKeys, !page.frame.interrupted else { break }
+            page = try refresh(page)
+        }
+        throw IPhoneUseError("task_gallery_unconfirmed", "Check page changes before another swipe")
+    }
+}

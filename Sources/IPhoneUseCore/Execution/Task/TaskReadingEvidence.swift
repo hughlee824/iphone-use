@@ -1,5 +1,40 @@
 import Foundation
 
+extension TaskExecution {
+    func collect(on page: TaskPage, image: TaskVision, identifiers: [TaskReadIdentity],
+                 found: inout TaskReadingEvidence, first: Bool) throws -> TaskPage? {
+        memory.collect(page, vision: image, terms: found.terms, identities: identifiers)
+        found.scan(page, image: image, identities: identifiers, delegated: controller?.entry == .delegated)
+        let anchor = first || found.adjoinsOpening || !identifiers.isEmpty || found.reason != nil
+        controller?.preserve(page, anchor: anchor, opening: found.isOpening)
+        guard let reason = found.reason else { return nil }
+        if reason.hasPrefix("short_scroll") && pending.count > 1 { throw Self.reviewBoundary }
+        if reason == "disclosure" || reason == "section_review" {
+            return try expandIfNeeded(found.step, on: page, found: &found)
+        }
+        return page
+    }
+
+    /// Preserve the current reading window and its exact remaining swipe
+    /// budget. Only a refused gesture has no effect to resolve. Re-scan the
+    /// destination before considering any *new* gesture on the current view.
+    func resumeReading(after failure: IPhoneUseError, on page: TaskPage, gallery: Bool) -> TaskPage? {
+        let available = lastFacts["controlAvailable"] as? Bool != false && lastFacts["sessionClosing"] as? Bool != true
+        guard available || current?.controlRestoredAfter == .refused,
+              canRecover(failure, from: page), let live = current, !live.frame.hasKeys else { return nil }
+        if gallery {
+            live.galleryReview = TaskGalleryIndex.review(from: page, to: live)
+            guard case .confirmed = live.galleryReview else { return nil }
+            trace[trace.count - 1]["progress"] = "gallery_rebound_after_refusal"
+            return live
+        }
+        // The gesture never left the host. Inspect the new page in the
+        // normal loop, without requiring the old toolbar or body to persist.
+        trace[trace.count - 1]["progress"] = "rebound_after_refusal"
+        return live
+    }
+}
+
 extension TaskFrame {
     var hasContentPanel: Bool {
         let middle = bounds.insetBy(dx: bounds.width * 0.2, dy: bounds.height * 0.25)

@@ -42,3 +42,88 @@ extension TaskPage {
         return String((compact.components(separatedBy: "\nscreenshot=").first ?? "").prefix(24_000))
     }
 }
+
+extension TaskExecution {
+    func resolveOpening(_ controller: TaskController, on page: TaskPage) throws {
+        let bounds = controller.options["bounds"] as? String
+        var opening: TaskOpening?
+        if let preparing = controller.preparing, let planner = planner as? CodexTaskPlanner {
+            let evidence = try TaskOpening(page)
+            opening = evidence
+            controller.delivered.insert(evidence.observation)
+            controller.deliveredImages.insert(evidence.observation)
+            _ = controller.history.rememberImage(evidence.observation, digest: page.frame.digest)
+            let request = plan
+            let output = PlannerOutput()
+            controller.routeReady = PreparedRoute(stop: planner.interrupt, output: output) {
+                try preparing.take()
+                return try planner.route(request, bounds: bounds, opening: evidence, output: output)
+            }
+            controller.preparing = nil
+        }
+        guard let route = controller.routeReady else { return }
+        decisions += 1
+        let resolved = try controller.intent(route, overlap: { [self] in
+            // Spend only the read already required for a stale opening.
+            // Stay on the device queue, do not inspect or execute deltas.
+            guard controller.standalone, controller.entry == .delegated, !controller.needsOpeningImage,
+                  current === page, page.age > TaskPage.refreshInterval, !lastInputUnresolved else { return }
+            let updated = try refresh(page, for: .decision)
+            updated.prefetch()
+            controller.initialContext?["refreshDuringIntent"] = updated.frame.observation
+        }, repair: {
+            guard let planner = self.planner as? CodexTaskPlanner else { throw TaskPlan.invalid }
+            try self.check()
+            self.decisions += 1
+            let request = self.plan
+            let output = PlannerOutput()
+            return PreparedRoute(stop: planner.interrupt, output: output) {
+                try planner.route(request, bounds: bounds, correcting: true, opening: opening, output: output)
+            }
+        })
+        controller.routeReady = nil
+        var steps = try resolved.compile()
+        if resolved.criteria.kind == .images, resolved.target == nil, !resolved.queries.isEmpty,
+           steps.last?.kind == .gallery {
+            // The first group is speculative. Let the planner inspect that
+            // evidence before taking a longer series of horizontal gestures.
+            var gallery = steps.removeLast().value
+            gallery["limit"] = min(resolved.limit, 2)
+            controller.galleryAfterChoice = try TaskStep(gallery, continuous: true)
+        }
+        controller.criteria = resolved.criteria
+        controller.originalQueries = resolved.queries
+        controller.proposed = resolved.inspectFirst ? steps : []
+        pending = resolved.inspectFirst ? [] : steps
+        if opening != nil { page.reviewedNavigation = TaskNavigationDecision(pending.first, on: page) }
+    }
+
+    func verifyOpening(_ controller: TaskController, on page: TaskPage) throws {
+        try controller.start?.verifyDestination(page)
+        try requireContext(controller.gate, on: page)
+        try verifyCriteria(controller, on: page)
+    }
+
+    func verifyCriteria(_ controller: TaskController, on page: TaskPage) throws {
+        guard controller.entry == .delegated, !pending.isEmpty else { return }
+        let checks = controller.criteria
+        let heading = checks.scopeTitle
+        let titleMenu = pending.first?.kind == .navigate && heading != nil &&
+            TaskString.key(heading ?? "") == TaskString.key(pending.first?.text ?? "")
+        let inspect = titleMenu || (pending.first?.kind == .query && page.scopeMenu(checks) != nil)
+        if checks.idle { controller.initialContext?["idleSearch"] = TaskStart.idle(on: page, inspectionOnly: inspect) }
+        if let heading {
+            let named = page.namedHeading(heading)
+            if !named, !page.matchesScopeTitle(heading, lines: (try? page.vision().lines) ?? []) {
+                // Keep the plan on hold if the opening title is only visible
+                // in one channel or the requested object isn't on this page.
+                controller.proposed = pending
+                pending.removeAll()
+                controller.stoppedAt = "task_initial_context"
+                return
+            }
+            controller.initialContext?["titleChecked"] = true
+        }
+        controller.initialContext?["checkedOn"] = page.frame.observation
+    }
+}

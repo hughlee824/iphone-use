@@ -107,3 +107,52 @@ struct TaskSearchAccessory: Codable {
         return votes >= 2
     }
 }
+
+extension TaskController {
+    // Remember only requested terms, never rows, coordinates or references.
+    // A prior match can inform whether to reveal suggestions. Only the new
+    // view can supply a suggestion for the next tap.
+    func rememberSuggestions(on page: TaskPage, remaining: ArraySlice<TaskStep>) {
+        guard entry == .delegated, !criteria.literalInput, let hint = page.frame.searchHint,
+              hint.suggestions != nil, hint.responder?.value == "" else { return }
+        for step in remaining.prefix(while: { $0.kind == .query })
+            where (try? page.visibleSuggestion(step, hint: hint)) != nil {
+            suggestedQueries.insert(step.text)
+        }
+    }
+}
+
+extension TaskExecution {
+    func revealSuggestion(_ step: TaskStep, field: TaskElement?, on page: TaskPage) throws -> TaskPage? {
+        guard let hint = page.frame.searchHint, hint.value != nil, step.before != nil,
+              hint.suggestions != nil || field?.focused != true || field?.state != "nonempty" else { return nil }
+        let replace = controller?.entry == .delegated && hint.toolbar == .visual
+            && field?.state == "nonempty" && field?.value == step.before && submitted == step.before
+        if replace, controller?.suggestedQueries.contains(step.text) != true { return nil }
+        guard let target = try clearTarget(step, on: page) else {
+            if replace { return nil }
+            throw TaskPage.noSearch
+        }
+        let updated = try tap(target, on: page)
+        guard let now = updated.frame.searchHint, now.field.matches(hint.field), now.value?.isEmpty != false,
+              try !updated.vision().lines.contains(where: {
+                  $0.key == TaskString.key(target.label)
+                      && now.field.cgRect.contains(CGPoint(x: $0.box.midX, y: $0.box.midY))
+              }) else {
+            throw IPhoneUseError("task_query_unconfirmed", "Inspect the search editor. Do not clear again.")
+        }
+        lastInputUnresolved = false
+        submitted = nil
+        return updated
+    }
+
+    private func clearTarget(_ step: TaskStep, on page: TaskPage) throws -> TaskTarget? {
+        guard let prior = step.before, submitted == prior, prior != step.text, step.submit,
+              let hint = page.frame.searchHint, let button = hint.clear,
+              try page.ownsSearchValue(prior, hint: hint) else { return nil }
+        let point = CGPoint(x: button.cgRect.midX, y: button.cgRect.midY)
+        guard page.clear(point), try TaskSearchAccessory.hasCross(ScreenImage(png: page.png()), box: button,
+                                                                  screen: page.frame.screen) else { return nil }
+        return TaskTarget(point: point, source: "clear_glyph", label: prior)
+    }
+}

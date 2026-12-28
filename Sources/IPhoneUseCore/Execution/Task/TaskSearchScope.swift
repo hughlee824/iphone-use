@@ -153,3 +153,27 @@ extension TaskPage {
         }
     }
 }
+
+extension TaskExecution {
+    /// A title tap only opens navigation. Typing still requires a fresh
+    /// scoped search control on the page actually reached.
+    func searchMenu(on page: TaskPage) throws -> TaskPage {
+        guard let controller, controller.entry == .delegated, !controller.openedMenu,
+              completed.isEmpty, submitted == nil, let target = page.scopeMenu(controller.criteria)
+        else { return page }
+        controller.openedMenu = true
+        var source = page, menu = target
+        let result: TaskPage
+        do {
+            result = try tap(menu, on: source)
+        } catch let failure as IPhoneUseError {
+            source = try afterRefusedTap(failure, on: page)
+            try requireContext(controller.gate, on: source)
+            if try source.scopedEntry(controller.criteria) != nil { return source }
+            guard let fresh = source.scopeMenu(controller.criteria) else { throw failure }
+            menu = fresh
+            result = try tap(menu, on: source)
+        }
+        return try confirmTransition(from: source, to: result, target: menu)
+    }
+}

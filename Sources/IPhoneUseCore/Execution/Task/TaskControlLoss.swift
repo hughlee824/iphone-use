@@ -67,3 +67,39 @@ enum TaskControlLoss: String {
         }
     }
 }
+
+extension TaskExecution {
+    func controlLoss(_ operation: String, reply: TaskReply, source: String?) -> TaskControlLoss? {
+        guard controller?.standalone == true, controller?.entry == .delegated, !controlRecoveryAttempted,
+              let facts = reply["result"] as? TaskReply, let kind = facts["taskControlLoss"] as? String,
+              let loss = TaskControlLoss(operation, reply: reply, facts: facts), kind == loss.rawValue,
+              let current = loss == .refused ? source
+                : facts[loss == .observed ? "observation" : "afterObservationID"] as? String,
+              loss.matches(current: current, source: source, facts: facts) else { return nil }
+        return loss
+    }
+
+    /// This request can only observe. A sent input remains unresolved
+    /// until the caller verifies the intended effect on the live page.
+    func restoreControl(after previous: TaskPage, reply: TaskReply, loss: TaskControlLoss) throws -> TaskPage {
+        guard !controlRecoveryAttempted, let requestID = reply["id"] as? String, !requestID.isEmpty,
+              reply["session"] as? String == session, !previous.frame.interrupted,
+              previous.frame.visual || scope == nil || previous.frame.bundle == scope else {
+            throw NativeHIDRecovery.unavailable
+        }
+        controlRecoveryAttempted = true
+        let page = try readPage(after: previous, recovery: requestID)
+        guard latest?["session"] as? String == session, let result = latest?["result"] as? TaskReply,
+              result["controlAvailable"] as? Bool != false,
+              let facts = result["taskControlRecovery"] as? TaskReply,
+              facts["interruptedRequest"] as? String == requestID, facts["replaced"] as? Bool == true,
+              facts["surfaceMatched"] as? Bool == true, facts["inputReportsSent"] as? Int == 0,
+              !page.frame.visual, !page.frame.interrupted, !page.frame.partial,
+              let bundle = page.frame.bundle, bundle == (scope ?? previous.frame.bundle) else {
+            current = nil
+            throw NativeHIDRecovery.unavailable
+        }
+        page.controlRestoredAfter = loss
+        return page
+    }
+}

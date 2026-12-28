@@ -90,3 +90,16 @@ struct TaskReviewMemory {
         return (try? image.rgb(rect: ScreenRect(rect), screen: screen, columns: 128, rows: 256)) ?? Data()
     }
 }
+
+extension TaskExecution {
+    /// The image and AX can stay identical when a lookup failed or a
+    /// requested refresh finished. That outcome is new information. Only
+    /// the thread can decide whether to finish or use a different route.
+    func recordView(_ page: TaskPage, controller: TaskController) {
+        guard controller.entry == .delegated else { return }
+        let completedWork = completed.filter { ($0["step"] as? TaskReply)?["op"] as? String != "refresh" }
+        let progress = TaskReviewMemory.Progress(completed: completedWork.count, edits: Set(controller.edits.keys),
+            issued: controller.issued, evidence: memory.hits, readOnly: lastInputUnresolved)
+        controller.sameView = !controller.reviews.register(page, progress: progress)
+    }
+}

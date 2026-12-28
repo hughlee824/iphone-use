@@ -45,6 +45,29 @@ enum TaskSearchPhrase {
     }
 }
 
+extension TaskExecution {
+    func canRepairPhrase(_ step: TaskStep) -> Bool {
+        guard let controller, controller.entry == .delegated, step.before == nil else { return false }
+        let intent = controller.criteria
+        return !intent.literalInput && intent.scopeTitle == nil && intent.scopeType == nil
+            && intent.searchScopes.isEmpty && TaskSearchPhrase.words(step.text)
+    }
+
+    func preferSearchKeys(_ step: TaskStep, field: TaskElement, on page: TaskPage) -> Bool {
+        guard canRepairPhrase(step),
+              field.focused, field.role == "search_field", field.identity != nil,
+              field.state == "empty", field.value == "" else { return false }
+        // A native search editor identifies its purpose even when the
+        // submit key is hidden or disabled until something is entered.
+        let bottom = page.frame.elements.filter { $0.role == "key" }.map(\.box.minY).min() ?? 0
+        return page.frame.elements.contains {
+            ["cell", "row", "list_item", "table_row"].contains($0.role)
+                && !$0.disabled && !$0.changesState && $0.box.minY > field.box.maxY
+                && $0.box.maxY < bottom && page.frame.bounds.contains($0.center)
+        }
+    }
+}
+
 extension TaskPage {
     func phraseSuggestion(_ text: String, editor: TaskElement) -> TaskTarget? {
         guard !frame.interrupted else { return nil }

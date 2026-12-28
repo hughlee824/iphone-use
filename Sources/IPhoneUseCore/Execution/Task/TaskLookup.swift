@@ -88,6 +88,41 @@ extension TaskVision {
     }
 }
 
+extension TaskExecution {
+    func supplementLookup(_ page: TaskPage) throws -> TaskPage {
+        let live = try refresh(page)
+        try validate(live)
+        guard !live.frame.visual else { throw Self.noFrame }
+        live.lookupSupplemented = true
+        return live
+    }
+
+    /// After an AX miss, either find the requested row on the current
+    /// observation (nil), or give the reader the pixels for its next move.
+    /// Re-enter at the lookup, not at the swipe, after each supplement.
+    func lookupRow(_ step: TaskStep, on page: inout TaskPage) throws -> TaskVision? {
+        if !page.lookupSupplemented && page.frame.awaitingRow(step.text) {
+            page = try supplementLookup(page)
+            if try page.target(step, allowVision: false) != nil { return nil }
+        }
+        var image = try readingImage(page, wait: page.labels.count < 3 ? 1.2 : 0.35)
+        let next = pending.first?.kind == .find ? pending.dropFirst().first : pending.first
+        let navigating = next?.kind == .navigate && next?.text == step.text
+        if try page.shouldSupplement(step, image: image, navigating: navigating) {
+            page = try supplementLookup(page)
+            if try page.target(step, allowVision: false) != nil { return nil }
+            image = try readingImage(page, wait: 0.55)
+        }
+        guard !page.frame.visual else { return image }
+        if !image.textAvailable || (image.fastReading && image.suggestsRow(step.text)) {
+            let accurate = try page.vision(wait: 0.45)
+            if accurate.textAvailable { image = accurate }
+        }
+        if !image.fastReading, try page.visualFind(step, image: image) != nil { return nil }
+        return image
+    }
+}
+
 extension TaskPage {
     func shouldSupplement(_ step: TaskStep, image: TaskVision, navigating: Bool) throws -> Bool {
         guard !lookupSupplemented else { return false }

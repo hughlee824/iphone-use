@@ -63,3 +63,39 @@ struct TaskSearchEvidence {
         return ["query": query, "observation": page.frame.observation, "live": live, "hint": signal(on: page).rawValue]
     }
 }
+
+extension TaskExecution {
+    func describeSearch(on page: TaskPage?, context: inout TaskReply) {
+        guard controller?.entry == .delegated, let submitted else { return }
+        let relevant = searchEvidence?.query == submitted
+        if !relevant || searchEvidence?.live != true { context["submitted"] = submitted }
+        if relevant, let page { context["searchEvidence"] = searchEvidence?.context(on: page) }
+    }
+
+    func searchLanding(_ step: TaskStep, from start: TaskPage, on page: TaskPage,
+                       controller: TaskController) throws -> TaskPage {
+        let live = trace.last?["progress"] as? String == "live_search_result" || !step.submit
+        if live, searchEvidence?.query == step.text, searchEvidence?.live == true {
+            searchEvidence?.include(start)
+        } else {
+            searchEvidence = TaskSearchEvidence(step.text, live: live, original: start)
+        }
+        // Only an immediate final edit can benefit from a single later view.
+        // Reuse any existing readback, explicit response or planned next step.
+        guard !step.submit, controller.standalone, pending.count == 1, !lastInputUnresolved, !atActionLimit,
+              justEdited,
+              lastFacts["afterObservationID"] as? String == page.frame.observation,
+              (try? page.searchField())?.value == step.text else { return page }
+        switch searchEvidence?.signal(on: page) {
+        case .loading, .noResponseDetected, .priorTextOnly: return try refresh(page, for: .searchResult)
+        default: return page
+        }
+    }
+
+    private var justEdited: Bool {
+        if trace.last?["selection"] as? String == "ime_candidate" {
+            return lastFacts["contactReleaseQueued"] as? Bool == true
+        }
+        return trace.last?["op"] as? String == "type" && lastFacts["keyboardReleaseQueued"] as? Bool == true
+    }
+}
