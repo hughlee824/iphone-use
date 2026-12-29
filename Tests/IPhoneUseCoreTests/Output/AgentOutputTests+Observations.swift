@@ -2,6 +2,21 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension AgentOutputTests {
+    func testObservedTextIsEvidenceEvenWithoutAStabilityReceiptButNeverAcknowledgesDispatch() throws {
+        var frame = observation
+        frame.removeValue(forKey: "phase")
+        let action: TaskReply = [
+            "mode": "standard", "outcome": "unknown", "requiresObservation": true, "ok": false,
+            "error": ["code": "native_input_unacknowledged"],
+            "result": ["afterObservationID": "o3", "transportStatus": "sent", "observedEditorTextMatches": true]
+        ]
+        let reply = AgentOutput.summarize(["action": action, "observation": frame])
+        let summary = try XCTUnwrap(reply["agentSummary"] as? TaskReply)
+        XCTAssertTrue(try XCTUnwrap(summary["recoveryHint"] as? String).contains("exact requested text"))
+        XCTAssertEqual(summary["outcome"] as? String, "unknown")
+        XCTAssertEqual(summary["automaticReplayAllowed"] as? Bool, false)
+        XCTAssertEqual((reply["action"] as? TaskReply)?["ok"] as? Bool, false)
+    }
 
     func testUnstableObservationDoesNotRecommendCaptureLoopOrReplay() throws {
         var source = response(outcome: "unknown")

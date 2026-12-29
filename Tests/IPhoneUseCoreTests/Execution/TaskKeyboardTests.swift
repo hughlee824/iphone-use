@@ -89,6 +89,21 @@ final class TaskKeyboardTests: XCTestCase {
         XCTAssertNil(ambiguous.prefix(of: "海水"[...]))
     }
 
+    func testFloatingShortcutIsMetadataOfTheVisibleCandidate() {
+        let strip = node(1, role: "unknown", type: "UIKeyboardCandidateInlineFloatingView", frame: cell)
+        let candidate = node(2, role: "cell", type: "TUICandidateCell", frame: cell, parent: 1,
+                             changes: ["identifier": "水果"])
+        let label = digit("4", attributes: ["visible": false])
+        let nodes = [layout()[0], strip, candidate, label]
+        let keyboard = SystemKeyboard.project(nodes, screen: screen)
+        XCTAssertEqual(keyboard?.choices, [.init(key: "4", word: "水果")])
+        XCTAssertEqual(SystemKeyboard.project(layout() + [label], screen: screen)?.choices, [])
+        let other = digit("7", attributes: ["visible": false])
+        XCTAssertEqual(SystemKeyboard.project(nodes + [other], screen: screen)?.choices, [])
+        let concealed = digit("4", attributes: ["visible": false, "hidden": true])
+        XCTAssertEqual(SystemKeyboard.project(Array(nodes.dropLast()) + [concealed], screen: screen)?.choices, [])
+    }
+
     func testMissingChildrenNeedOneVisibleSystemHighlightForSpace() throws {
         let nodes = layout(attributes: ["attributeSource": "axp-semantic-supplement"])
         let blue: [UInt8] = [60, 116, 251]

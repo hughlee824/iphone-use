@@ -116,7 +116,7 @@ extension AppleInputAttempt {
         // HID registration may hide the software keyboard and move the field.
         // The live AX read already supplies its empty value and active responder.
         // A second element snapshot would also require identical layout.
-        let insert = search && plan?.empty == true && stage == "before_input" && textInput?.usesPasteboard == false
+        let insert = plan?.empty == true && stage == "before_input" && textInput?.usesPasteboard == false
         let confirmEditor = action.expectedText != nil && !(submission && action.taskSearchReturn) && !insert
         let lease = submission || search ? editor.lease : plan?.lease
         var checkedAt: Double?
@@ -143,13 +143,14 @@ extension AppleInputAttempt {
             && action.matchesEditorValue(snapshot.nodes, editor: editor, empty: plan?.empty == true)
         let comparison = editorContext?.compare(snapshot.nodes, collection: snapshot.collection)
         var facts: [String: Any] = ["stage": stage, "sameTextResponderConfirmed": confirmed,
-                                    "validation": "foreground_text_responder"]
+                                    "validation": "foreground_text_responder", "joinedRegistration": joined,
+                                    "selectiveEditorRead": lease != nil]
         facts["editorContext"] = comparison?.result
-        facts["focusValidationMs"] = (ProcessInfo.processInfo.systemUptime - started) * 1000
-        facts["focusReadAgeMs"] = (ProcessInfo.processInfo.systemUptime - cutoff) * 1000
-        facts["joinedRegistration"] = joined
+        let now = ProcessInfo.processInfo.systemUptime
+        facts["focusValidationMs"] = (now - started) * 1000
+        let lastRead = responderTime(payload, stage: stage, range: cutoff...now)
+        facts["focusReadAgeMs"] = (now - lastRead) * 1000
         facts["liveEditorConfirmed"] = confirmEditor ? payload["editorConfirmed"] : nil
-        facts["selectiveEditorRead"] = lease != nil
         facts["emptyInsertion"] = plan?.empty
         facts["deferredVisibilityCount"] = snapshot.collection["deferredVisibilityCount"]
         preInputChecks.append(facts)
@@ -157,8 +158,30 @@ extension AppleInputAttempt {
         guard comparison?.accepted != false else {
             throw focusFailure("The observed editor context changed before text input")
         }
-        if stage != "after_keyboard_registration" { budget.focusCheckUptime = cutoff }
+        if stage != "after_keyboard_registration" { budget.focusCheckUptime = lastRead }
         return facts
+    }
+
+    private func responderTime(_ payload: [String: Any], stage: String, range: ClosedRange<Double>) -> Double {
+        guard stage == "before_input", textInput?.usesPasteboard == false,
+              payload["editorConfirmed"] as? Bool == true, let recheck = payload["responderRecheckUptime"] as? Double,
+              range.contains(recheck) else { return range.lowerBound }
+        return recheck
+    }
+
+    // An AX round trip may itself take longer than the refresh interval. Renew
+    // evidence once, on the original lease, without re-entering focus or dispatch.
+    func finalInputCheck(_ check: [String: Any]) throws -> [String: Any] {
+        let direct = validatesTextResponder && textInput?.usesPasteboard == false
+        var now = ProcessInfo.processInfo.systemUptime
+        var result = check
+        if direct, let budget = inputBudget, timing.needsFreshFocus(budget, now: now, direct: true) {
+            result = try checkEditorFocus(stage: "before_input", budget: budget, plan: editorCheck, joined: false)
+            try checkInputControl()
+            now = ProcessInfo.processInfo.systemUptime
+        }
+        try timing.checkBeforeDispatch(now: now, direct: direct)
+        return result
     }
 
     func focusedNode(_ editor: NativeTextResponder, in snapshot: AXPSnapshot) -> AXNode? {
@@ -172,6 +195,7 @@ extension AppleInputAttempt {
         if stage == "before_input", case .composition = textInput {
             valueBeforeComposition = focused.attributes["textState"] as? String == "empty"
                 ? "" : focused.value as? String
+            selectionBeforeComposition = snapshot.editorSelection
         }
         return true
     }

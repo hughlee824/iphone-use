@@ -306,31 +306,44 @@ static void IndexWindowNodes(NSDictionary *node, NSMutableDictionary *index) {
     for (NSDictionary *child in node[@"children"]) IndexWindowNodes(child, index);
 }
 
-static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXCollectionRead read, BOOL deduplicated) {
+static id FindKeyboardWindow(id root, NSDictionary *options, ASAXCollectionRead read,
+                             NSString *windowClass, NSString **bundle) {
     NSMutableDictionary *shallow = [options mutableCopy];
     shallow[@"maxDepth"] = @2; // AXP depth 1 returns only the root.
-    shallow[@"attributes"] = @[@5003];
+    shallow[@"attributes"] = bundle ? @[@5003, @3003] : @[@5003];
     id top = read(52, @{@"parameter": shallow}, root, @"ax.candidate_visibility");
     if (![top isKindOfClass:NSDictionary.class] || !ASAXSame(top[@"UIAccessibilitySnapshotKeyElement"], root))
         ASAXFail(@"AX shallow application root changed");
     NSArray *children = top[@"UIAccessibilitySnapshotKeyChildren"];
     NSNumber *count = top[@"UIAccessibilitySnapshotKeyChildrenCount"];
     if (![children isKindOfClass:NSArray.class] || children.count > 512 || ![count isKindOfClass:NSNumber.class]
-        || CFGetTypeID((__bridge CFTypeRef)count) == CFBooleanGetTypeID() || count.doubleValue != children.count)
+        || CFGetTypeID((__bridge CFTypeRef)count) == CFBooleanGetTypeID() || count.doubleValue != children.count) {
+        // An incomplete optional window list can fall back to the application read.
+        if (bundle) return nil;
         ASAXFail(@"AX invalid shallow application children");
+    }
     NSMutableArray *windows = [NSMutableArray new];
     for (NSDictionary *child in children) {
         if (![child isKindOfClass:NSDictionary.class]
             || ![child[@"UIAccessibilitySnapshotKeyAttributes"] isKindOfClass:NSDictionary.class])
             ASAXFail(@"AX invalid shallow application child");
-        if (![child[@"UIAccessibilitySnapshotKeyAttributes"][@5003] isEqual:@"UIRemoteKeyboardWindow"]) continue;
+        if (![child[@"UIAccessibilitySnapshotKeyAttributes"][@5003] isEqual:windowClass]) continue;
         id token = child[@"UIAccessibilitySnapshotKeyElement"];
         if (!ASAXToken(token) || ![[token valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]]
             || [[token valueForKey:@"isApplicationElement"] boolValue]) ASAXFail(@"AX invalid keyboard window");
         [windows addObject:token];
     }
-    if (windows.count != 1) return @{};
-    id window = windows.firstObject;
+    if (bundle) {
+        NSDictionary *fields = top[@"UIAccessibilitySnapshotKeyAttributes"];
+        if (![fields isKindOfClass:NSDictionary.class]) return nil;
+        *bundle = fields[@3003];
+    }
+    return windows.count == 1 ? windows.firstObject : nil;
+}
+
+static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXCollectionRead read, BOOL deduplicated) {
+    id window = FindKeyboardWindow(root, options, read, @"UIRemoteKeyboardWindow", NULL);
+    if (!window) return @{};
     NSMutableDictionary *batch = [options mutableCopy];
     batch[@"attributes"] = [options[@"attributes"] arrayByAddingObject:@2025];
     id record = read(52, @{@"parameter": batch}, window, @"ax.candidate_visibility");
@@ -344,6 +357,42 @@ static NSDictionary *ReadKeyboardWindow(id root, NSDictionary *options, ASAXColl
     NSMutableDictionary *index = [NSMutableDictionary new];
     IndexWindowNodes(tree, index);
     return index;
+}
+
+// The hardware keyboard presents numbered IME choices in a floating system
+// window. Read that window plus the live responder, never application rows.
+// This private projection must not be published as a full AX observation.
+static NSDictionary *KeyboardProjection(id root, NSDictionary *options, ASAXCollectionRead read) {
+    NSString *bundle = nil;
+    id window = FindKeyboardWindow(root, options, read, @"UITextEffectsWindow", &bundle);
+    if (!window || ![bundle isKindOfClass:NSString.class] || !bundle.length) return nil;
+    NSMutableDictionary *request = [options mutableCopy];
+    request[@"attributes"] = SnapshotAttributes();
+    id record = read(52, @{@"parameter": request}, window, @"ax.keyboard_visibility");
+    if (![record isKindOfClass:NSDictionary.class] || !ASAXSame(record[@"UIAccessibilitySnapshotKeyElement"], window)
+        || ![record[@"UIAccessibilitySnapshotKeyAttributes"][@5003] isEqual:@"UITextEffectsWindow"]) return nil;
+    NSUInteger count = 2;
+    NSDictionary *strip = ExportBranch(record, window, 1, &count,
+        [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality]);
+    if (!strip || !IndexConsistentNodes(strip, [NSMutableDictionary new])) return nil;
+    id responder = read(63, @{@"parameter": @3002}, root, @"ax.text_responder");
+    NSNumber *pid = [root valueForKey:@"pid"];
+    if (!ASAXToken(responder) || ![[responder valueForKey:@"pid"] isEqual:pid]
+        || ![[responder valueForKey:@"isApplicationElement"] isEqual:@NO]) return nil;
+    request[@"maxDepth"] = @0;
+    id editor = read(52, @{@"parameter": request}, responder, @"ax.editor_confirmation");
+    if (![editor isKindOfClass:NSDictionary.class] || !ASAXSame(editor[@"UIAccessibilitySnapshotKeyElement"], responder))
+        return nil;
+    ValidateSingleRecord(editor, responder);
+    NSDictionary *fields = ExportAttributes(editor[@"UIAccessibilitySnapshotKeyAttributes"]);
+    if (!NonSecureEditor(fields)) return nil;
+    NSDictionary *field = @{@"element": @{@"pid": pid, @"application": @NO,
+        @"objectID": [[responder valueForKey:@"objectID"] stringValue]}, @"attributes": fields,
+        @"childCount": @0, @"children": @[]};
+    NSDictionary *tree = @{@"element": @{@"pid": pid, @"application": @YES,
+        @"objectID": [[root valueForKey:@"objectID"] stringValue]}, @"attributes": @{@"3003": bundle},
+        @"childCount": @2, @"children": @[field, strip]};
+    return @{@"tree": tree, @"keyboardProjection": @YES};
 }
 
 static NSDictionary *Supplement(NSDictionary *element, NSDictionary *fields, NSNumber *childCount) {
@@ -479,6 +528,11 @@ NSDictionary *ASAXCollectObservation(id root, ASAXPushCache *pushes, NSString *d
     NSArray *attributes = @[@2001, @2002, @2003, @2004, @5019, @2006, @5003, @5004, @3003];
     NSDictionary *options = @{@"attributes": attributes, @"maxDepth": @48, @"maxChildren": @512,
         @"maxArrayCount": @512, @"traverseFromParentsToChildren": @YES, @"snapshotKeyHonorModalViews": @NO};
+    if ([demand isEqual:@"keyboard"]) {
+        NSDictionary *projection = KeyboardProjection(root, options, read);
+        if (projection) return projection;
+        demand = nil; // No supported window. Use the normal observation in this request.
+    }
     NSMutableDictionary *timings = [NSMutableDictionary new];
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
     NSMutableDictionary *structure = [options mutableCopy];

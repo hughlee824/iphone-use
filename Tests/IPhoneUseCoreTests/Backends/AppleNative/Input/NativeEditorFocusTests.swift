@@ -119,21 +119,6 @@ final class NativeEditorFocusTests: XCTestCase {
         }
     }
 
-    func testDispatchUsesResponderReadStartEvenWhenAXReplyIsSlow() throws {
-        var timing = try NativeInputTiming(captured: 1, now: 2, policy: .keyboard)
-        let budget = try timing.captureBudget(now: 2)
-        try budget.beginValidation(now: 2, source: NativeCaptureBudget.focusSource)
-        for invalid in [nil, 1.99, Double.nan, .infinity, 3.51] as [Double?] {
-            budget.focusCheckUptime = invalid
-            XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 3.5))
-        }
-        budget.focusCheckUptime = 3
-        XCTAssertNoThrow(try timing.checkBeforeDispatch(now: 3.5))
-        XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 3.501)) { error in
-            XCTAssertEqual((error as? ActionFailure)?.code, "native_keyboard_focus_unverified")
-        }
-    }
-
     func testSlowClipboardReadCannotAuthorizePasteAfterFocusChange() throws {
         var timing = try NativeInputTiming(captured: 1, now: 2, policy: .keyboard)
         let first = try timing.captureBudget(now: 2)

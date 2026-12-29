@@ -4,6 +4,27 @@ import IPhoneUseRunnerSupport
 @testable import IPhoneUseCore
 
 extension NativeEditorFocusTests {
+    func testDispatchUsesResponderReadStartEvenWhenAXReplyIsSlow() throws {
+        var timing = try NativeInputTiming(captured: 1, now: 2, policy: .keyboard)
+        let budget = try timing.captureBudget(now: 2)
+        try budget.beginValidation(now: 2, source: NativeCaptureBudget.focusSource)
+        for invalid in [nil, 1.99, Double.nan, .infinity, 3.51] as [Double?] {
+            budget.focusCheckUptime = invalid
+            XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 3.5))
+            XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 3.5, direct: true))
+            XCTAssertFalse(timing.needsFreshFocus(budget, now: 3.5, direct: true))
+        }
+        budget.focusCheckUptime = 3
+        XCTAssertFalse(timing.needsFreshFocus(budget, now: 3.5, direct: true))
+        XCTAssertTrue(timing.needsFreshFocus(budget, now: 3.501, direct: true))
+        XCTAssertNoThrow(try timing.checkBeforeDispatch(now: 3.535, direct: true))
+        XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 10, direct: true))
+        XCTAssertNoThrow(try timing.checkBeforeDispatch(now: 3.5))
+        XCTAssertThrowsError(try timing.checkBeforeDispatch(now: 3.501)) { error in
+            XCTAssertEqual((error as? ActionFailure)?.code, "native_keyboard_focus_unverified")
+        }
+    }
+
     func testInsertionIgnoresCoverageOnlyForTheSameOnscreenLocalFocus() throws {
         let target = try original()
         let attrs: TaskReply = ["visible": false, "externalProcessReference": false]

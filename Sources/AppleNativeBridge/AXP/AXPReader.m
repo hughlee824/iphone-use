@@ -120,7 +120,7 @@ static BOOL HasTextEditor(NSDictionary *record) {
 // On the supported iOS AXP version, application attribute 3002 reads the responder element.
 // A refused optional read leaves focus unknown. Transport and correlation failures still retire the read.
 static NSDictionary *TextResponder(id connection, ASAXReaderTarget *target, ASDTXReadConnectionState *state,
-                                   id root, NSDictionary *confirmTree) {
+                                   id root, NSDictionary *confirmTree, NSMutableDictionary *result) {
     @try {
         id responder = ReadAttribute(connection, target, state, 2, @{@"parameter": @3002}, root, 63, nil);
         if (!ASAXToken(responder) || ![[responder valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]]) return nil;
@@ -129,8 +129,13 @@ static NSDictionary *TextResponder(id connection, ASAXReaderTarget *target, ASDT
                                                                          id token, NSString *readStage) {
                 return ReadAttribute(connection, target, state, 2, parameters, token, attribute, nil);
             });
-            if (!matches || !ASAXSame(responder, ReadAttribute(connection, target, state, 2,
-                                                                 @{@"parameter": @3002}, root, 63, nil))) return nil;
+            if (!matches) return nil;
+            // Time the final live query, not the arrival of its reply. The
+            // original read start remains available for clipboard transactions.
+            NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+            if (!ASAXSame(responder, ReadAttribute(connection, target, state, 2,
+                                                    @{@"parameter": @3002}, root, 63, nil))) return nil;
+            result[@"responderRecheckUptime"] = @(start);
         }
         id front = Read(connection, target, state, 4, @{}, nil);
         if (!ASAXSame(front, root) || ![[front valueForKey:@"isApplicationElement"] boolValue]) return nil;
@@ -265,7 +270,8 @@ NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^d
         result[@"focusCheckUptime"] = @(NSProcessInfo.processInfo.systemUptime);
         stage = @"ax.text_responder";
         if (HasTextEditor(collection[@"tree"])) {
-            NSDictionary *responder = TextResponder(connection, target, state, root, confirmEditor ? collection[@"tree"] : nil);
+            NSDictionary *responder = TextResponder(connection, target, state, root,
+                                                     confirmEditor ? collection[@"tree"] : nil, result);
             result[@"textResponder"] = responder;
             if (confirmEditor) result[@"editorConfirmed"] = @(responder != nil);
         }

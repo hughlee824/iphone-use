@@ -14,6 +14,7 @@ extension HostRequestExecution {
             let (after, capture) = try engine.observe(afterAction: true) { try plan.capture(using: backend) }
             attach(after, capture: capture)
             result["afterObservationID"] = after["observation"]
+            if plan.observedRequestedValue(in: capture) { result["observedEditorTextMatches"] = true }
             response["result"] = result
         } catch {
             recordCaptureFailure(error)

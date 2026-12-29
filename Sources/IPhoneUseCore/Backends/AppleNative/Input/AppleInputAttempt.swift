@@ -36,6 +36,7 @@ final class AppleInputAttempt {
     var focusTapQueued = false
     var editorContext: NativeEditorContext?
     var valueBeforeComposition: String?
+    var selectionBeforeComposition: Range<Int>?
     var captures = 0
     var preInputChecks: [[String: Any]] = []
     var inputBudget: NativeCaptureBudget?
@@ -154,7 +155,7 @@ final class AppleInputAttempt {
             } else {
                 try checkInputControl()
             }
-            try timing.checkBeforeDispatch(now: ProcessInfo.processInfo.systemUptime)
+            check = try finalInputCheck(check)
         } catch let failure as ActionFailure {
             var result = failure.result ?? [:]
             result["inputTiming"] = timing.result

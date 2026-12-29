@@ -55,6 +55,17 @@ struct ActionObservationPlan {
 }
 
 extension ActionObservationPlan {
+    // This is an observation of the whole value, not a HID acknowledgement
+    // or proof that an edit was submitted, persisted, or caused by this action.
+    func observedRequestedValue(in capture: CapturedObservation) -> Bool {
+        guard standard, let action, action.kind == "type", !action.taskSearchSpelling,
+              facts?["transportStatus"] as? String == "sent", facts?["keyboardReleaseQueued"] as? Bool == true,
+              let editor, editor.sameEditor(as: NativeTextResponder(capture, use: .focusedEditor)),
+              let text = action.fields["text"] as? String,
+              let mode = action.fields["mode"] as? String, mode == "replace" || mode == "insert" else { return false }
+        return BatchFrame.matchesExpectedText(text, in: capture.nodes)
+    }
+
     // A committed task search has its own result observer. Composition keys,
     // ordinary Return and unfinished dispatch still use the normal sampling path.
     func keyboardPolicy(adaptive: Bool) -> KeyboardObservationPolicy {

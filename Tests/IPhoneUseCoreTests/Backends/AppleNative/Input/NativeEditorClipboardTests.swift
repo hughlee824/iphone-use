@@ -212,7 +212,8 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         return SessionHost(config: config, paths: paths, backend: backend)
     }
 
-    func editorWorker(search: Bool = false, keyboard: String = "") throws -> NativeObservationWorker {
+    func editorWorker(search: Bool = false, keyboard: String = "", afterFocus: String = "pass") throws
+        -> NativeObservationWorker {
         // Keep both editors and the title's identity fixed. Only the staged write changes the title.
         try worker(startup: "responder = '1'", behavior: """
             def node(i, role, label, y):
@@ -252,6 +253,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
                 assert json.loads(sys.stdin.readline())['op'] == 'focusReady'
                 value['focusCheckUptime'] = time.clock_gettime(time.CLOCK_UPTIME_RAW)
                 value['editorConfirmed'] = command.get('confirmEditor', False)
+                \(afterFocus)
             emit({'event':'result','id':command['id'],'value':value})
             continue
             """.replacingOccurrences(of: "\n", with: "\n    "))

@@ -32,6 +32,19 @@ extension AXPObservationTests {
         try AXPSnapshot.decode(editorPayload(overrides, focused: focused), device: "device").nodes[1]
     }
 
+    func testSelectionIsPrivateAndOnlyAvailableForTheFullyVisibleFocusedValue() throws {
+        let fields: [String: Any] = ["2006": "abc", "2216": range(0, 3), "2005": range(1, 2)]
+        let source = editorPayload(fields)
+        let snapshot = try AXPSnapshot.decode(source, device: "device")
+        XCTAssertEqual(snapshot.editorSelection, 1..<3)
+        XCTAssertNil((snapshot.nodes[1].attributes["nativeAttributes"] as? TaskReply)?["2005"])
+        XCTAssertNil(try AXPSnapshot.decode(editorPayload(fields, focused: false), device: "device").editorSelection)
+        let partial = editorPayload(fields.merging(["2216": range(1, 2)]) { $1 })
+        XCTAssertNil(try AXPSnapshot.decode(partial, device: "device").editorSelection)
+        let privateRead = source.merging(["keyboardProjection": true]) { $1 }
+        XCTAssertThrowsError(try AXPSnapshot.decode(privateRead, device: "device"))
+    }
+
     func testTextStateSeparatesMissingValueEmptyStringPlaceholderAndRealContent() throws {
         let zero = range(0, 0)
         let chat = try editor(["5004": "UITextView", "2216": zero, "2005": zero])

@@ -25,10 +25,11 @@ extension NativeKeyboardTests {
         XCTAssertEqual(normal.0, marked.0)
         XCTAssertEqual(normal.0.count, keys.count * 2)
         let end = keys.count * 2
-        XCTAssertEqual(marked.1[end] - marked.1[end - 1], marked.1[2] - marked.1[1], accuracy: 0.001)
+        XCTAssertEqual(marked.1[2] - marked.1[1], 0.090, accuracy: 0.001)
+        XCTAssertEqual(marked.1[end] - marked.1[end - 1], 0.045, accuracy: 0.001)
         for (index, pair) in zip(normal.1, marked.1).enumerated().dropFirst() {
             let ordinary = pair.0 - normal.1[index - 1], composing = pair.1 - marked.1[index - 1]
-            if index.isMultiple(of: 2) {
+            if index == 2 || index == end {
                 XCTAssertGreaterThan(composing, ordinary)
             } else {
                 XCTAssertEqual(composing, ordinary, accuracy: 0.001)

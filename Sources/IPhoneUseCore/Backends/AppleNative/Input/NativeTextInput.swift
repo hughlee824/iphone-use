@@ -82,15 +82,15 @@ struct NativeInputTiming {
 
     // Only a successful read that aged out inside this very same phase can be refreshed.
     // Missing timestamps, a reset clock or an expired request must fail closed.
-    func needsFreshFocus(_ budget: NativeCaptureBudget, now: TimeInterval) -> Bool {
-        guard policy == .keyboard, capturePhases == 2, budget === finalCaptureBudget,
+    func needsFreshFocus(_ budget: NativeCaptureBudget, now: TimeInterval, direct: Bool = false) -> Bool {
+        guard policy == .keyboard, direct || capturePhases == 2, budget === finalCaptureBudget,
               budget.validationSource == NativeCaptureBudget.focusSource,
               let start = budget.validationStartedAt, let cutoff = budget.focusCheckUptime,
               now.isFinite, cutoff >= start, cutoff <= now, now < budget.deadline else { return false }
         return now - cutoff > Self.focusLifetime
     }
 
-    func checkBeforeDispatch(now: TimeInterval) throws {
+    func checkBeforeDispatch(now: TimeInterval, direct: Bool = false) throws {
         // Clipboard ownership checks also consume the final validation's lifetime.
         guard let budget = finalCaptureBudget, budget.validationStartedAt != nil, now.isFinite,
             now < budget.deadline
@@ -102,7 +102,7 @@ struct NativeInputTiming {
         }
         if budget.validationSource == NativeCaptureBudget.focusSource {
             guard let cutoff = budget.focusCheckUptime, let start = budget.validationStartedAt,
-                cutoff >= start, cutoff <= now, now - cutoff <= Self.focusLifetime else {
+                cutoff >= start, cutoff <= now, direct || now - cutoff <= Self.focusLifetime else {
                 throw ActionFailure(
                     code: "native_keyboard_focus_unverified",
                     description: "Editor focus evidence expired; observe again before input",

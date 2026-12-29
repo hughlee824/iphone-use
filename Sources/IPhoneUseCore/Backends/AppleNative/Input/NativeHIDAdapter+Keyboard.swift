@@ -120,11 +120,11 @@ extension NativeHIDAdapter {
         }
     }
 
-    // The first letter opens the marked range. The last one can reorder
-    // the candidate strip before the next AX request. Give both the same
-    // key-up interval. Literal keys and selection shortcuts keep their cadence.
+    // Give the IME time to start a marked range. The final key-up overlaps
+    // with the AX worker locating the current keyboard window. Keep numeric
+    // selections, literal keys and editing shortcuts at their original pace.
     private func releaseGap(_ composing: Bool, typed: Int, total: Int, health: () throws -> Void) throws {
-        let gap = composing ? (typed <= 1 || typed == total ? 0.090 : 0.050) : 0.025
+        let gap = composing ? (typed <= 1 ? 0.090 : (typed == total ? 0.045 : 0.025)) : 0.025
         try pauseKeyboard(gap, checkHealth: health)
     }
 

@@ -44,6 +44,12 @@ final class AXPReader {
                                         frame: frame, cancelled: cancelled)
     }
 
+    func readKeyboard(device: String, lease: String, scoped: Bool,
+                      cancelled: () -> Bool) throws -> [String: Any] {
+        guard let persistent, persistent.device == device else { throw NativeInputFrames.stale }
+        return try persistent.readKeyboard(lease: lease, scoped: scoped, cancelled: cancelled)
+    }
+
     func readTapPoint(device: String, point: CGPoint, cancelled: () -> Bool) throws -> [String: Any] {
         guard let persistent, persistent.device == device else { throw NativeInputFrames.stale }
         return try persistent.readTapPoint(point, cancelled: cancelled)

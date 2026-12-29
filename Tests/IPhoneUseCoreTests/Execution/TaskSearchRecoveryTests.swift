@@ -17,6 +17,25 @@ final class TaskSearchRecoveryTests: XCTestCase {
         try TaskController(entry: .local, fields: ["goal": "Find a guide", "queries": ["guide"], "live": true])
     }
 
+    func testLocalSearchCanRebindTheSameFocusedEditorAfterKeyboardLayoutMoves() throws {
+        let host = try TaskHarness()
+        var original = field("")
+        original.identity = "same"
+        var source = host.frame(1, [original])
+        source.axLease = "current"
+        let page = TaskPage(source, result: [:])
+        for change in ["layout", "lease", "nonempty", "identity", "focus"] {
+            var moved = TaskHarness.row("Search", 620, role: "search_field", ref: "e9",
+                                        value: change == "nonempty" ? "x" : "", focused: change != "focus")
+            moved.identity = ["identity", "lease"].contains(change) ? "other" : "same"
+            var next = host.frame(2, [moved])
+            next.axLease = ["nonempty", "lease"].contains(change) ? "new" : "current"
+            let fresh = TaskPage(next, result: [:])
+            XCTAssertEqual(try fresh.reboundSearchField(original, from: page)?.ref,
+                           ["layout", "lease"].contains(change) ? "e9" : nil, change)
+        }
+    }
+
     func testAlreadyFocusedSearchAfterRefusalUsesTheNewFieldWithoutAnotherTap() throws {
         let host = try TaskHarness()
         var ready = host.frame(2, [field("")])
