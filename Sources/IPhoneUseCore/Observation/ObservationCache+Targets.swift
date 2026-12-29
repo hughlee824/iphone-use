@@ -195,7 +195,9 @@ extension ObservationCache {
             let editor = NativeTextResponder.focusedInsert(capture) {
             return editor
         }
-        let editor = NativeTextResponder(capture, preparingKeyboard: action.kind == "type")
+        let use: NativeTextResponder.Use = action.insertsAtFocus ? .focusedEditor
+            : (action.kind == "type" ? .keyboardSetup : .target)
+        let editor = NativeTextResponder(capture, use: use)
         // An identified but unusable focus must not downgrade Backspace to a screenshot comparison.
         if editor == nil, capture.nodes.filter({ $0.attributes["keyboardFocus"] as? Bool == true }).count == 1 {
             throw ActionFailure(code: "native_keyboard_focus_unverified",

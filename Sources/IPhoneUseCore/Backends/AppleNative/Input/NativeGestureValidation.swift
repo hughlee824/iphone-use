@@ -22,9 +22,12 @@ struct NativeGestureValidation {
     private let diagnosticGlobal: Bool
     private let diagnosticRegions: [Int]
     private let tapPoint: CGPoint?
+    private let tapSource: CapturedObservation?
+    private let observationID: String
     private let confirmButton: ((CGPoint) -> Bool)?
 
-    init(action: DeviceAction, gesture: CoordinateGesture, verifiedReading: Bool = false,
+    init(action: DeviceAction, gesture: CoordinateGesture, tapSource: CapturedObservation? = nil,
+         verifiedReading: Bool = false,
          gallery: NativeGallerySurface? = nil,
          confirmButton: ((CGPoint) -> Bool)? = nil) throws {
         guard action.isNativeCoordinateGesture else {
@@ -41,6 +44,8 @@ struct NativeGestureValidation {
         tapPoint = action.kind == "tap" && diagnosticGlobal && action.ignoredScreenRect == nil
             && action.dynamicRects == nil && action.protectedReferences.isEmpty
             && !action.explicitRegionGuard ? gesture.start : nil
+        self.tapSource = tapSource
+        observationID = action.reference.observation
         self.confirmButton = confirmButton
     }
 
@@ -53,10 +58,15 @@ struct NativeGestureValidation {
             check.diagnosticOnlyRegions.append(0)
             return
         }
-        // A failed default tap can be corroborated only on a slight change to an existing edge.
-        guard !check.accepted, let point = tapPoint, let confirmButton,
-            check.regionChanges.count == 1, check.regionChanges[0] <= 0.05,
-            baseline.regions.count == 1, baseline.ignoredRect == nil,
+        guard !check.accepted, let point = tapPoint, check.regionChanges.count == 1,
+              baseline.regions.count == 1, baseline.ignoredRect == nil else { return }
+        if let tapSource, let caret = try? NativeBoundCaretGuard.forTap(
+            point, source: tapSource, observationID: observationID, baseline: baseline, current: image) {
+            check.apply(.caret, caret: caret)
+            return
+        }
+        // A slight displacement of an existing edge can be resolved by the same button.
+        guard let confirmButton, check.regionChanges[0] <= 0.05,
             NativeTapEdge.matches(baseline.regions[0], image: image, screen: baseline.context.screen, point: point),
             confirmButton(point) else { return }
         check.diagnosticOnlyRegions = [0]

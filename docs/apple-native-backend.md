@@ -44,9 +44,11 @@ A delegated search paste can also combine keyboard registration and the pre-stag
 
 With clipboard preservation enabled for a delegated search, a promised clipboard flavor can be read once more before any write if the clipboard identity is unchanged. If the original still cannot be resolved, an already focused, empty search editor can use printable ASCII keys after a fresh preflight. An incomplete backup never permits a clipboard write. A pending transaction, uncertain dispatch, explicit single-step paste or non-ASCII input cannot switch to this fallback.
 
-A focused
-editor may move partly offscreen. Typing and default Backspace stop if that editor becomes
-hidden or moves fully offscreen. For landscape typing, prepare the keyboard with
+A focused editor may move partly offscreen. After the keyboard or edit menu closes, AX can
+still report `visible=false` for the keyboard recipient. Plain `type oN --mode insert` can
+follow the same unique, local responder without software key labels. It must still intersect
+the display and match the live focus. This does not establish an empty value, authorize a
+focus tap, or relax replacement, append or Backspace. For landscape typing, prepare the keyboard with
 `text-prepare`, visually confirm focus and supply the full field bounds with `--field-rect`. Explicit `--field-rect` on `type oN` retains visual checks. Subsequent actions reuse the prepared keyboard.
 `text-prepare --rsd-keyboard` remains a compatibility alias. A connection used only for
 observation or touch leaves the keyboard unregistered. After preparation, status

@@ -47,10 +47,7 @@ extension AppleInputAttempt {
         }
         let snapshot = try AXPSnapshot.decode(payload, device: device)
         try checkEditorDisplay(budget)
-        let screen = screenContext.screen.cgRect
-        guard let input = editor.focusedNode(snapshot, source: target.context, screen: screen) else {
-            throw NativeInputFrames.stale
-        }
+        guard let input = focusedNode(editor, in: snapshot) else { throw NativeInputFrames.stale }
         return (snapshot, input)
     }
 

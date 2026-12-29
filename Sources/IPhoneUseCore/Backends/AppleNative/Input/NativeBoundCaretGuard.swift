@@ -1,11 +1,9 @@
 import IPhoneUseRunnerSupport
 import Foundation
 
-// An explicit visual assertion by the Agent, bound to the original observation.
-// Only geometry is validated here. One native pixel at each vertical tip absorbs
-// preview-coordinate rounding; lateral edges never expand. The mask is fixed at
-// admission, clipped to the field, and never learned from a subsequent frame.
-// The host does not infer a caret, background, color or opacity from those pixels.
+// Bound to the original observation, never learned from a subsequent frame.
+// Text input uses an explicit assertion by the Agent. A default tap can use a
+// unique caret in the original focused field. The lateral edges never expand.
 struct NativeBoundCaretGuard {
     let observationID: String
     let caret: ScreenRect
@@ -24,6 +22,25 @@ struct NativeBoundCaretGuard {
         bounds = rect.insetBy(dx: 0, dy: -1).intersection(
             CGRect(x: 0, y: 0, width: field.width, height: field.height))
         exclusion = field.screenRect(bounds)
+    }
+
+    // Reuse the two gesture frames. Check the complete field for a changed selection,
+    // then the original touch crop as well, since it can extend outside the field.
+    static func forTap(_ point: CGPoint, source: CapturedObservation, observationID: String,
+                       baseline: ScreenGuard, current: ScreenImage) throws -> Self? {
+        let context = baseline.context
+        guard let editor = NativeTextResponder(source, use: .focusedEditor),
+              editor.field.cgRect.contains(point),
+              let anchor = try NativeCaretGuard(png: source.screenshot, context: context,
+                                                field: editor.field, allowsAdjacentText: true),
+              baseline.regions.first?.rect.cgRect.intersects(anchor.caret.cgRect) == true else { return nil }
+        let field = try NativeTextFieldGuard(png: source.screenshot, context: context, field: editor.field)
+        let caret = try Self(field: field, caret: anchor.caret, observationID: observationID)
+        let pixels = try current.rgb(rect: editor.field, screen: context.screen,
+                                     columns: field.width, rows: field.height)
+        guard field.appearance(field.source, pixels, ignoring: caret.bounds) else { return nil }
+        let comparison = try field.screenComparisonImage(current, caret: caret, context: context)
+        return try baseline.check(image: comparison, context: context).regionsAccepted ? caret : nil
     }
 }
 

@@ -180,7 +180,8 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
     }
 
     func makeHost(_ reader: NativeObservationWorker, clipboard: TouchPasteTestIO,
-                  transport: KeyboardTransport, policy: NativeTextPasteboard.Policy = .preserve) throws -> SessionHost {
+                  transport: KeyboardTransport, policy: NativeTextPasteboard.Policy = .preserve,
+                  screenshot: (() -> Data)? = nil) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try SessionPaths.secureDirectory(root)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -201,7 +202,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         }
         let png = try screenPNG().base64EncodedString()
         cli.nativeScreenshot = NativeScreenshotReader(device: reader.device, read: { _ in
-            ["displayBefore": display, "display": display, "png": png]
+            ["displayBefore": display, "display": display, "png": screenshot?().base64EncodedString() ?? png]
         })
         backend.cli = cli
         backend.pasteboard = NativeTextPasteboard(pasteboardIO: clipboard, policy: policy)

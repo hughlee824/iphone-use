@@ -44,7 +44,7 @@ extension AppleInputAttempt {
             maximumCaptures: 1, fieldGuard: attachment?.fieldGuard ?? (keyboardAction ? target.textFieldGuard : nil),
             caretGuard: keyboardAction ? target.textCaretGuard : nil, budget: budget,
             gestureValidation: try target.gesture.map {
-                try NativeGestureValidation(action: action, gesture: $0,
+                try NativeGestureValidation(action: action, gesture: $0, tapSource: target.tapSource,
                     verifiedReading: backend.adaptiveExecution && target.readingSurface,
                     gallery: backend.adaptiveExecution ? target.gallerySurface : nil) { point in
                     self.confirmTapButton(point, budget: budget, diagnostics: &tapRecheck)

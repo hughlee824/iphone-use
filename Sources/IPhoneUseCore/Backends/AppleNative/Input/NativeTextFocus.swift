@@ -30,7 +30,8 @@ extension AppleInputAttempt {
         guard let editor = target.textEditor, let source = target.textSource else {
             throw focusFailure("Observe a unique, focused native text editor before typing")
         }
-        if target.focusedTextContext != nil || editor.sameEditor(as: NativeTextResponder(source)) { return }
+        let use: NativeTextResponder.Use = action.insertsAtFocus ? .focusedEditor : .target
+        if target.focusedTextContext != nil || editor.sameEditor(as: NativeTextResponder(source, use: use)) { return }
         guard let index = action.reference.node, source.nodes.indices.contains(index) else {
             throw focusFailure("The original observation does not identify the focused editor")
         }
@@ -160,9 +161,13 @@ extension AppleInputAttempt {
         return facts
     }
 
+    func focusedNode(_ editor: NativeTextResponder, in snapshot: AXPSnapshot) -> AXNode? {
+        editor.focusedNode(snapshot, source: target.context, screen: screenContext.screen.cgRect,
+                           inserting: action.insertsAtFocus)
+    }
+
     private func matchFocus(_ editor: NativeTextResponder, in snapshot: AXPSnapshot, stage: String) -> Bool {
-        let screen = screenContext.screen.cgRect
-        guard let focused = editor.focusedNode(snapshot, source: target.context, screen: screen) else { return false }
+        guard let focused = focusedNode(editor, in: snapshot) else { return false }
         // Keep the baseline within this edit. Do not add editor contents to the receipt.
         if stage == "before_input", case .composition = textInput {
             valueBeforeComposition = focused.attributes["textState"] as? String == "empty"
