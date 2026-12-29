@@ -171,10 +171,17 @@ extension AgentOutput {
               let id = details["afterObservationID"] as? String,
               id.range(of: #"^o[1-9][0-9]*\z"#, options: .regularExpression) != nil,
               observation?["phase"] == nil,
-              (observation?["stability"] as? [String: Any])?["stable"] as? Bool == true,
+              observation?["ok"] as? Bool == true,
               let frame = observation?["result"] as? [String: Any], frame["refs"] as? String == "current",
               frame["observation"] as? String == id, (frame["screenshot"] as? String)?.isEmpty == false,
               (frame["text"] as? String)?.isEmpty == false else { return nil }
+        let stable = (observation?["stability"] as? [String: Any])?["stable"] as? Bool
+        if details["observedEditorTextMatches"] as? Bool == true, stable != false {
+            return "The same focused editor in observation \(id) contains the exact requested text. "
+                + "Check the attached image and AX. If clear, continue from this observation. "
+                + "HID delivery is unacknowledged. Never replay the input."
+        }
+        guard stable == true else { return nil }
         return "Inspect the attached post-input observation \(id) now. The effect is unconfirmed. "
             + "Observe again if the result or target is unclear, evidence conflicts, or a fresh read is required. "
             + "Never replay this input."

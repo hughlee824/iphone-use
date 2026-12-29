@@ -2,7 +2,8 @@ import Foundation
 
 extension AXPSnapshot {
     // Keep transient text evidence out of identity comparisons and cached native attributes.
-    static func annotateEditors(_ nodes: inout [AXNode], screen: CGRect, collection: [String: Any]) {
+    static func annotateEditors(_ nodes: inout [AXNode], screen: CGRect, collection: [String: Any]) -> Range<Int>? {
+        var selection: Range<Int>?
         let complete = collection["visibilityCoverage"] as? String == "semantic_candidates"
             && collection["omittedSupplementalCandidateCount"] as? Int == 0
         for index in nodes.indices {
@@ -10,11 +11,17 @@ extension AXPSnapshot {
             guard ["text_field", "text_view", "search_field"].contains(node.role),
                   var native = node.attributes["nativeAttributes"] as? [String: Any] else { continue }
             var fields = node.attributes
-            fields["textState"] = complete ? editorState(node, native: native, in: nodes, screen: screen) : "unknown"
+            let state = complete ? editorState(node, native: native, in: nodes, screen: screen) : "unknown"
+            fields["textState"] = state
+            if state == "nonempty", let value = node.value as? String,
+               textRange(native["2216"]) == 0..<value.utf16.count {
+                selection = textRange(native["2005"])
+            }
             for key in ["2216", "2005", "5043", "valueMatchesPlaceholder"] { native.removeValue(forKey: key) }
             fields["nativeAttributes"] = native
             nodes[index] = AXNode(index: index, parent: node.parent, role: node.role, attributes: fields)
         }
+        return selection
     }
 
     private static func editorState(

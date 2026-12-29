@@ -125,6 +125,12 @@ final class NativeObservationWorker {
         return try readAXGuard(command, frame: frame, lease: editorLease, cancelled: cancelled)
     }
 
+    func readKeyboard(lease: String, scoped: Bool, cancelled: () -> Bool) throws -> [String: Any] {
+        var command = ["op": "capture"]
+        if scoped { command["axDemand"] = "keyboard" }
+        return try readAXGuard(command, lease: lease, cancelled: cancelled)
+    }
+
     func readTapPoint(_ point: CGPoint, cancelled: () -> Bool) throws -> [String: Any] {
         guard point.x.isFinite, point.y.isFinite else { throw NativeInputFrames.stale }
         return try readAXGuard(["op": "tapPoint", "point": ["x": point.x, "y": point.y]], cancelled: cancelled)

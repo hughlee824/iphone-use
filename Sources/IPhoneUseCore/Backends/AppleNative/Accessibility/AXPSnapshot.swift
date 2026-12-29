@@ -12,6 +12,8 @@ struct AXPSnapshot {
     let finished: Double
     let cleanup: [String: Any]
     let collection: [String: Any]
+    // Private to this live read. Never persist the caret in observation metadata.
+    var editorSelection: Range<Int>?
 
     private struct Entry {
         let record: [String: Any]
@@ -19,8 +21,9 @@ struct AXPSnapshot {
         let depth: Int
     }
 
-    static func decode(_ payload: [String: Any], device: String) throws -> AXPSnapshot {
-        guard payload["version"] as? Int == 1, payload["deviceID"] as? String == device,
+    static func decode(_ payload: [String: Any], device: String, keyboard: Bool = false) throws -> AXPSnapshot {
+        guard keyboard || payload["keyboardProjection"] == nil,
+            payload["version"] as? Int == 1, payload["deviceID"] as? String == device,
             let cleanup = connectionEvidence(payload),
             payload["rootStable"] as? Bool == true, payload["selectionStable"] as? Bool == true,
             let started = payload["startedAt"] as? Double, started.isFinite,
@@ -39,7 +42,7 @@ struct AXPSnapshot {
         var nodes = try decodeTree(root, pid: pid)
         let aliases = markTextResponder(payload, pid: pid, nodes: &nodes)
         var collection = try appendSupplements(payload, pid: pid, nodes: &nodes)
-        annotateEditors(&nodes, screen: screen, collection: collection)
+        let selection = annotateEditors(&nodes, screen: screen, collection: collection)
         collection["responderAliases"] = aliases
         collection["focusHit"] = payload["focusHit"]
         collection["receiveBudget"] = payload["receiveBudget"]
@@ -52,7 +55,7 @@ struct AXPSnapshot {
         return AXPSnapshot(
             nodes: nodes, bundle: bundle, screen: screen, displayID: numericDisplayID,
             displayUniqueID: display["displayUniqueID"] as? String, started: started, finished: finished,
-            cleanup: cleanup, collection: collection)
+            cleanup: cleanup, collection: collection, editorSelection: selection)
     }
 
     private static func decodeTree(_ root: [String: Any], pid: Int) throws -> [AXNode] {

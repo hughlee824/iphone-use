@@ -13,6 +13,27 @@ extension TaskPage {
         return try nativeSearch.get()
     }
 
+    func reboundSearchField(_ field: TaskElement, from source: TaskPage) throws -> TaskElement? {
+        // After a known non-dispatch, a new AX connection can describe the
+        // focused search independently. Never compare object IDs across leases.
+        if let prior = source.frame.axLease, let current = frame.axLease, prior != current,
+           field.role == "search_field", field.focused, field.state == "empty" {
+            guard let live = try nativeSearch.get(), live.role == field.role, live.focused,
+                  live.state == "empty", live.identifier == field.identifier, live.label == field.label,
+                  live.identity != nil else { return nil }
+            return live
+        }
+        guard let candidate = try searchField(), candidate.role == field.role else { return nil }
+        if let identity = field.identity {
+            guard candidate.identity == identity else { return nil }
+            if source.delegated || (field.focused && candidate.focused &&
+                frame.axLease != nil && frame.axLease == source.frame.axLease) { return candidate }
+        }
+        guard candidate.identifier == field.identifier, candidate.label == field.label,
+              candidate.rect.matches(field.rect) else { return nil }
+        return candidate
+    }
+
     func resolveSearchField() throws -> TaskElement? {
         let fields = frame.elements.filter { item in
             guard item.isEditor, !item.disabled, frame.bounds.contains(item.center) else { return false }
@@ -187,10 +208,8 @@ extension TaskExecution {
         do {
             (edited, keyboard) = try edit(step, before: before, in: field, page: page)
         } catch let failure as IPhoneUseError {
-            guard canRecover(failure, from: page), let fresh = current, let rebound = try fresh.searchField(),
-                  rebound.role == field.role, field.identity == nil || field.identity == rebound.identity,
-                  (page.delegated && field.identity != nil) || (rebound.identifier == field.identifier &&
-                    rebound.label == field.label && rebound.rect.matches(field.rect)) else { throw failure }
+            guard canRecover(failure, from: page), let fresh = current,
+                  let rebound = try fresh.reboundSearchField(field, from: page) else { throw failure }
             source = fresh
             target = rebound
             (edited, keyboard) = try edit(step, before: before, in: rebound, page: fresh)

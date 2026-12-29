@@ -745,7 +745,52 @@ static void CheckIncompleteApplication(void) {
     Reject(^{ ASAXCollectObservation(root, nil, @"receipt", display, read); });
 }
 
+static void CheckKeyboardProjection(void) {
+    id app = Token(1), editor = Token(2), window = Token(3);
+    NSDictionary *candidate = Node(Token(4), @"TUICandidateCell", @[Node(Token(5), @"UILabel", @[], nil)], @YES);
+    NSDictionary *strip = Node(window, @"UITextEffectsWindow", @[candidate], nil);
+    NSDictionary *field = Editor(editor, @"UITextView", @0, [NSValue valueWithRange:NSMakeRange(0, 2)]);
+    field[@"UIAccessibilitySnapshotKeyAttributes"][@2025] = @YES;
+    for (NSString *variant in @[@"numbered", @"dismissed", @"clipped", @"duplicate", @"differentWindow", @"differentField"]) {
+        __block NSUInteger full = 0, shallow = 0, inventory = 0;
+        NSDictionary *result = ASAXCollectObservation(app, nil, @"keyboard", NSMakeRect(0, 0, 390, 844),
+            ^id(NSUInteger attribute, NSDictionary *params, id target, NSString *stage) {
+            if (attribute == 63) {
+                if ([params[@"parameter"] isEqual:@3002]) return editor;
+                if ([params[@"parameter"] isEqual:@3015]) { inventory++; return @[editor]; }
+                return @YES;
+            }
+            Check(attribute == 52);
+            if (target == app) {
+                if ([params[@"parameter"][@"maxDepth"] isEqual:@2]) {
+                    shallow++;
+                    NSArray *children = [variant isEqual:@"dismissed"] ? @[] :
+                        ([variant isEqual:@"duplicate"] ? @[strip, strip] : @[strip]);
+                    NSMutableDictionary *top = [Node(app, @"UIApplication", children, nil) mutableCopy];
+                    if ([variant isEqual:@"clipped"]) top[@"UIAccessibilitySnapshotKeyChildrenCount"] = @5;
+                    return top;
+                }
+                full++;
+                return Node(app, @"UIApplication", @[field], nil);
+            }
+            if (target == window) return [variant isEqual:@"differentWindow"] ? field : strip;
+            Check(target == editor && [params[@"parameter"][@"maxDepth"] isEqual:@0]);
+            return [variant isEqual:@"differentField"] ? strip : field;
+        });
+        Check(shallow == 1);
+        if ([variant isEqual:@"numbered"]) {
+            Check(full == 0 && inventory == 0 && [result[@"keyboardProjection"] isEqual:@YES]);
+            Check(!result[@"visibilityCoverage"] && [result[@"tree"][@"children"] count] == 2);
+            Check([result[@"tree"][@"children"][0][@"element"][@"objectID"] isEqual:@"2"]);
+        } else {
+            Check(!result[@"keyboardProjection"] && full == 1 && inventory == 1);
+            Check([result[@"visibilityCoverage"] isEqual:@"semantic_candidates"]);
+        }
+    }
+}
+
 int main(void) { @autoreleasepool {
+    CheckKeyboardProjection();
     CheckVisualReview();
     CheckWideCollection();
     CheckIncompleteApplication();

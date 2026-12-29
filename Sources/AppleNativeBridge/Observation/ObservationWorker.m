@@ -81,7 +81,7 @@
             // confirmation. Neither policy is valid for hit testing or input state.
             if (_axDemand && (_inputState || tap || point || cutoff ||
                 !(_focusFrame ? [_axDemand isEqual:@"editor"] :
-                    [@[@"receipt", @"reading", @"navigation", @"visual_review"] containsObject:_axDemand])))
+                    [@[@"receipt", @"reading", @"navigation", @"visual_review", @"keyboard"] containsObject:_axDemand])))
                 ASAXFail(@"Invalid AX collection policy");
             _screenshotStartDeadline = cutoff;
             _request = command[@"id"]; return YES;

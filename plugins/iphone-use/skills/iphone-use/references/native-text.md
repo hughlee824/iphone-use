@@ -23,7 +23,7 @@ Check `result.support.actionTargets.type` in the existing `connect` receipt. Wit
 
 For other AX-based edits, observe again on `ax=partial`, `ax=unavailable`, `refs=inspect_only` or `truncated=true`. Neither `keyboard_focus_at_capture` nor a row showing `keyboard_focus=true` alone enables input on a partial tree. Stop if the new observation still lacks the evidence required for the intended edit. A single `[eN?]` marks unknown visibility for that node only.
 
-The host verifies the foreground editor's identity and focus before sending keys. For clipboard input it checks before and after staging. It does not compare the original text or selection. Before replacing, check the current contents and confirm the task permits overwriting the entire field. If you must guarantee the original text has not changed, stop before overwriting it.
+The host verifies the foreground editor's identity and focus before sending keys. For clipboard input it checks before and after staging. Focus alone cannot guarantee unchanged text or selection. Before replacing, check the current contents and confirm the task permits overwriting the entire field. If you must guarantee the original text has not changed, stop before overwriting it.
 
 Commands follow `iphone-use --session SESSION`. Use `--observe` and `--agent-output` when supported. In Codex use the corresponding plugin tool with the same reference and mode.
 
@@ -36,7 +36,7 @@ Commands follow `iphone-use --session SESSION`. Use `--observe` and `--agent-out
 
 To clear the whole field, prefer empty-string replacement. In Codex, pass `mode="replace"` and an explicit `text=""` to `type`. This selects all and deletes in one call, without a long press, a selection menu or a separate Backspace. Verify the field is empty in the returned observation. If already empty, no edit is needed.
 
-`replace` always selects all, so use it only for whole-field edits. `append` requests the end of the document. Verify the result on the returned observation.
+Use `replace` only for whole-field edits. The host normally selects all. It can reuse an existing selection if typing just the changed part produces the requested whole value. `append` requests the end of the document. Verify the result on the returned observation.
 
 ## Other targets and visual checks
 
@@ -50,7 +50,7 @@ To clear the whole field, prefer empty-string replacement. In Codex, pass `mode=
 
 ## Verify and finish
 
-Inspect the returned PNG and AX even when the HID outcome is `unknown`. The virtual keyboard sends Command-V for clipboard input. An app can also request clipboard access later, including after a requested restore. If a paste permission dialog appears, resolve it within the user's authorization and inspect the result. Permission approval alone cannot establish that text reached the field. If the editor closed or the text is hidden, use bounded UI recovery to reopen the same draft and verify it without typing again or submitting to test the result.
+Inspect the returned PNG and AX even when the HID outcome is `unknown`. When `observedEditorTextMatches=true`, the same focused editor showed the exact requested value. Continue from that observation if the evidence is clear. Saving or submitting still needs its own evidence. The virtual keyboard sends Command-V for clipboard input. An app can also request clipboard access later, including after a requested restore. If a paste permission dialog appears, resolve it within the user's authorization and inspect the result. Permission approval alone cannot establish that text reached the field. If the editor closed or the text is hidden, use bounded UI recovery to reopen the same draft and verify it without typing again or submitting to test the result.
 
 An `ime-hid` receipt describes keyboard composition. If it stops partway, inspect the current text and candidates before deciding what remains. Never replay uncertain input. Keyboard-only edits have no clipboard transaction.
 

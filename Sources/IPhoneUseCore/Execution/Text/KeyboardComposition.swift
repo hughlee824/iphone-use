@@ -16,11 +16,12 @@ final class KeyboardComposition {
     }
 
     typealias Facts = [String: Any]
-    private let read: () throws -> View
+    private let read: (Substring) throws -> View
     private let send: (Operation) throws -> Facts
     private let clock: () -> TimeInterval
     private let mode: String
     private let originalValue: String?
+    private let reusingSelection: Bool
     private var reports = 0
     private var touches = 0
     private var scrolls = 0
@@ -32,11 +33,12 @@ final class KeyboardComposition {
     private var editingQueued = false
     private var started: TimeInterval = 0
 
-    init(mode: String, originalValue: String? = nil,
-         read: @escaping () throws -> View, send: @escaping (Operation) throws -> Facts,
+    init(mode: String, originalValue: String? = nil, reusingSelection: Bool = false,
+         read: @escaping (Substring) throws -> View, send: @escaping (Operation) throws -> Facts,
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.mode = mode
         self.originalValue = originalValue
+        self.reusingSelection = reusingSelection
         self.read = read
         self.send = send
         self.clock = clock
@@ -98,17 +100,19 @@ final class KeyboardComposition {
                             "lineBreaks": lineBreaks, "keyboardReads": observations, "touches": touches,
                             "scrolls": scrolls]
         ]
+        if reusingSelection { result["usedExistingSelection"] = true }
         if touches > 0 { result["contactReleaseQueued"] = true }
         return result
     }
 
-    private func observe() throws -> View {
+    private func observe(_ remaining: Substring) throws -> View {
         observations += 1
-        return try read()
+        return try read(remaining)
     }
 
     private func queue(_ keys: [[UInt8]], spelling: Bool) throws {
-        let fact = try send(.keys(keys, mode: reports == 0 ? mode : "insert", spelling: spelling))
+        let initialMode = reports == 0 && !reusingSelection ? mode : "insert"
+        let fact = try send(.keys(keys, mode: initialMode, spelling: spelling))
         reports += keys.count
         editingQueued = editingQueued || fact["editingShortcutQueued"] as? Bool == true
     }
@@ -139,7 +143,7 @@ final class KeyboardComposition {
     // while its new spelling is still active. Compare just the edited span.
     private func echoes(_ remaining: Substring, in value: String?) -> Bool {
         guard let value else { return false }
-        guard mode == "insert", let before = originalValue, !before.isEmpty else {
+        guard mode == "insert" || reusingSelection, let before = originalValue, !before.isEmpty else {
             return value.hasSuffix(remaining)
         }
         if value.hasSuffix(remaining), !before.hasSuffix(remaining) { return true }
@@ -151,7 +155,7 @@ final class KeyboardComposition {
         var pages = KeyboardPages()
         var idleReads = 0
         while idleReads < 3 {
-            let view = try observe()
+            let view = try observe(remaining)
             let echo = echoes(remaining, in: view.value)
             if echo && !literal { return nil }
             if let keyboard = view.keyboard {

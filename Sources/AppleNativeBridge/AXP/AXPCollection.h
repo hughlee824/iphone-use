@@ -4,7 +4,7 @@ FOUNDATION_EXPORT BOOL ASAXToken(id _Nullable value);
 FOUNDATION_EXPORT BOOL ASAXSame(id _Nullable left, id _Nullable right);
 // Every available selection witness must agree with the application root.
 FOUNDATION_EXPORT BOOL ASAXSelectionMatches(id root, id _Nullable hit, id _Nullable frontmost);
-// Only attribute 52 (snapshot), or 63 with native 3015/2025, may be read.
+// Only attribute 52 (snapshot), or 63 with native 3015/2025/3002, may be read.
 // The same snapshot attribute serves several phases. The collector knows which one is active.
 typedef id _Nullable (^ASAXCollectionRead)(NSUInteger attribute, NSDictionary *parameters, id token, NSString *stage);
 FOUNDATION_EXPORT NSDictionary * _Nullable ASAXCollectTapHit(id _Nullable hit, NSPoint point, ASAXCollectionRead read);

@@ -122,20 +122,31 @@ struct SystemKeyboard: Codable {
         (node.attributes["nativeAttributes"] as? [String: Any])?["5003"] as? String
     }
 
-    /// Read the number actually rendered by iOS. A cropped or reordered
-    /// candidate strip must never turn the array index into a shortcut.
+    // iOS can mark a floating candidate's shortcut label as non-visible
+    // even while its owning cell is visible. The label is metadata only.
+    private static func floating(_ cell: AXNode, in nodes: [AXNode]) -> Bool {
+        var current = cell
+        while let parent = current.parent, parent < current.index, nodes.indices.contains(parent) {
+            current = nodes[parent]
+            if elementClass(current) == "UIKeyboardCandidateInlineFloatingView" { return true }
+        }
+        return false
+    }
+
+    /// Take the shortcut from the visible system candidate. Never infer it from order.
     private static func choice(_ cell: AXNode, nodes: [AXNode], pid: Int) -> Choice? {
         guard !cell.identifier.isEmpty, let frame = NativeTextResponder.rect(cell),
               cell.attributes["attributeSource"] as? String == "axp-native-snapshot" else { return nil }
         var numbers = Set<String>()
         for node in nodes where node.role == "text" && node.label.utf8.count == 1 {
             guard let digit = node.label.utf8.first, (49...57).contains(digit),
-                  node.attributes["visible"] as? Bool != false, node.attributes["hidden"] as? Bool != true,
+                  node.attributes["hidden"] as? Bool != true,
                   elementClass(node) == "UILabel",
                   let parent = node.parent, nodes.indices.contains(parent),
                   parent == cell.index || nodes[parent].parent == cell.index,
                   node.confirmedLocalProcessID == pid, let box = NativeTextResponder.rect(node),
-                  frame.contains(CGPoint(x: box.midX, y: box.midY)) else { continue }
+                  frame.contains(CGPoint(x: box.midX, y: box.midY)),
+                  node.attributes["visible"] as? Bool != false || floating(cell, in: nodes) else { continue }
             numbers.insert(node.label)
         }
         guard numbers.count == 1, let number = numbers.first else { return nil }

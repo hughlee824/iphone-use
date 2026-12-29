@@ -28,7 +28,7 @@ final class KeyboardCompositionTests: XCTestCase {
         XCTAssertEqual(plan.pieces, [.convert(.init(text: "七台", keys: "qitai")), .keys("8")])
         var frames = [view("qitai", ["其他", "7️⃣", "七", "七台"])]
         var sent = [[UInt8]]()
-        let engine = KeyboardComposition(mode: "insert", read: { frames.removeFirst() }, send: {
+        let engine = KeyboardComposition(mode: "insert", read: { _ in frames.removeFirst() }, send: {
             guard case .keys(let reports, _, _) = $0 else { throw NativeInputFrames.stale }
             sent += reports
             return [:]
@@ -41,7 +41,7 @@ final class KeyboardCompositionTests: XCTestCase {
         let plan = try XCTUnwrap(KeyboardTextPlan("七台", layout: layout))
         var frames = [view("qitai", ["其他", "七"]), view("七tai", ["太", "抬", "台"])]
         var sent = [[UInt8]]()
-        let engine = KeyboardComposition(mode: "insert", read: { frames.removeFirst() }, send: {
+        let engine = KeyboardComposition(mode: "insert", read: { _ in frames.removeFirst() }, send: {
             guard case .keys(let reports, _, _) = $0 else { throw NativeInputFrames.stale }
             sent += reports
             return [:]
@@ -59,7 +59,7 @@ final class KeyboardCompositionTests: XCTestCase {
             ("末尾", "末尾北京", false), ("北方", "北京北方", false), ("北方", "北京", false)
         ] {
             var sent = [[UInt8]]()
-            let engine = KeyboardComposition(mode: "insert", originalValue: before, read: {
+            let engine = KeyboardComposition(mode: "insert", originalValue: before, read: { _ in
                 self.view(value, ["背景", "北京"])
             }, send: {
                 guard case .keys(let reports, _, _) = $0 else { throw NativeInputFrames.stale }
@@ -90,7 +90,7 @@ final class KeyboardCompositionTests: XCTestCase {
         var frames = [view("lan", ["兰", "蓝"]), view("蓝Sky", ["斯", "Sky"])]
         var modes = [String]()
         var keys = [[UInt8]]()
-        let engine = KeyboardComposition(mode: "replace", read: { frames.removeFirst() }, send: {
+        let engine = KeyboardComposition(mode: "replace", read: { _ in frames.removeFirst() }, send: {
             guard case .keys(let reports, let mode, _) = $0 else { throw NativeInputFrames.stale }
             modes.append(mode)
             keys += reports
@@ -117,7 +117,7 @@ final class KeyboardCompositionTests: XCTestCase {
         var frames = [view("la"), View(keyboard: marked, value: "lan"), View(keyboard: full, value: "lan")]
         var boxes = [ScreenRect]()
         var inputs = 0
-        let engine = KeyboardComposition(mode: "insert", read: { frames.removeFirst() }, send: {
+        let engine = KeyboardComposition(mode: "insert", read: { _ in frames.removeFirst() }, send: {
             switch $0 {
             case .touch(let rect): boxes.append(rect)
             case .scroll: XCTFail("No collection was visible")
@@ -142,7 +142,7 @@ final class KeyboardCompositionTests: XCTestCase {
         }
         var frames = [page("还"), page("还"), page("孩"), page("海")]
         var actions = [String]()
-        let engine = KeyboardComposition(mode: "insert", read: { frames.removeFirst() }, send: { operation in
+        let engine = KeyboardComposition(mode: "insert", read: { _ in frames.removeFirst() }, send: { operation in
             switch operation {
             case .keys: actions.append("keys")
             case .scroll(let area):
@@ -162,7 +162,7 @@ final class KeyboardCompositionTests: XCTestCase {
 
     func testNoReplayOrClipboardAfterPartialDispatch() throws {
         var sends = 0
-        let engine = KeyboardComposition(mode: "append", read: { throw NativeInputFrames.stale }, send: { _ in
+        let engine = KeyboardComposition(mode: "append", read: { _ in throw NativeInputFrames.stale }, send: { _ in
             sends += 1
             return ["editingShortcutQueued": true]
         })
@@ -182,7 +182,7 @@ final class KeyboardCompositionTests: XCTestCase {
         let plan = try XCTUnwrap(KeyboardTextPlan("蓝\n\n12", layout: layout))
         var sent = [[UInt8]]()
         var modes = [String]()
-        let engine = KeyboardComposition(mode: "append", read: {
+        let engine = KeyboardComposition(mode: "append", read: { _ in
             self.view("lan", ["蓝"])
         }, send: {
             guard case .keys(let reports, let mode, _) = $0 else { throw NativeInputFrames.stale }
@@ -209,7 +209,7 @@ final class KeyboardCompositionTests: XCTestCase {
         expanded.cells = [.init(word: "绿", rect: box)]
         var frames = [strip, expanded]
         var contacts = 0
-        let engine = KeyboardComposition(mode: "insert", read: {
+        let engine = KeyboardComposition(mode: "insert", read: { _ in
             View(keyboard: frames.removeFirst(), value: "lv")
         }, send: {
             guard case .touch = $0 else { return [:] }
@@ -231,7 +231,7 @@ final class KeyboardCompositionTests: XCTestCase {
     func testPartialSecondReportKeepsOriginalShortcutAndUncertainRelease() throws {
         let plan = try XCTUnwrap(KeyboardTextPlan("海3", layout: layout))
         var sends = 0
-        let engine = KeyboardComposition(mode: "replace", read: { self.view("hai", ["海"]) }, send: { _ in
+        let engine = KeyboardComposition(mode: "replace", read: { _ in self.view("hai", ["海"]) }, send: { _ in
             sends += 1
             if sends == 1 { return ["editingShortcutQueued": true] }
             throw ActionFailure(
@@ -254,11 +254,40 @@ final class KeyboardCompositionTests: XCTestCase {
         XCTAssertNil(KeyboardSelection("blue"[...], literal: true, keyboard: keyboard))
         XCTAssertNil(KeyboardSelection("色"[...], literal: false, keyboard: keyboard))
         var sends = 0
-        let engine = KeyboardComposition(mode: "insert", read: { self.view("se", ["色彩"]) }, send: { _ in
+        let engine = KeyboardComposition(mode: "insert", read: { _ in self.view("se", ["色彩"]) }, send: { _ in
             sends += 1
             return [:]
         })
         XCTAssertThrowsError(try engine.run(XCTUnwrap(KeyboardTextPlan("色", layout: layout))))
         XCTAssertEqual(sends, 1)
+    }
+}
+
+extension KeyboardCompositionTests {
+    func testExistingSelectionCanReuseWholePiecesWithoutChangingTheSpellingPlan() throws {
+        let requested = "Cloud\n北京。"
+        let plan = try XCTUnwrap(KeyboardTextPlan(requested, layout: layout))
+        let original = "Cloud\n北海。"
+        let edit = try XCTUnwrap(plan.edit(in: original, selection: 6..<8, requested: requested))
+        XCTAssertEqual(edit.pieces, [.convert(.init(text: "北京", keys: "beijing"))])
+        XCTAssertNil(plan.edit(in: original, selection: 7..<8, requested: requested))
+        XCTAssertNil(plan.edit(in: original, selection: 6..<7, requested: requested))
+        XCTAssertNil(plan.edit(in: original, selection: 0..<9, requested: requested))
+        XCTAssertNil(plan.edit(in: original, selection: 6..<99, requested: requested))
+        XCTAssertNil(plan.edit(in: "Cloud\n🧭。", selection: 7..<8, requested: requested))
+        let append = plan.edit(in: "Cloud\n", selection: 6..<6, requested: requested)
+        XCTAssertEqual(append?.pieces, Array(plan.pieces.suffix(2)))
+        let engine = KeyboardComposition(mode: "replace", originalValue: original, reusingSelection: true, read: {
+            XCTAssertEqual($0, "北京")
+            return self.view("Cloud\nbeijing。", ["北京"])
+        }, send: {
+            guard case .keys(_, let mode, _) = $0 else { throw NativeInputFrames.stale }
+            XCTAssertEqual(mode, "insert")
+            return [:]
+        })
+        let facts = try engine.run(edit)
+        XCTAssertEqual(facts["textMode"] as? String, "replace")
+        XCTAssertEqual(facts["usedExistingSelection"] as? Bool, true)
+        XCTAssertEqual(facts["editingShortcutQueued"] as? Bool, false)
     }
 }

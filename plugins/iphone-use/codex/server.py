@@ -257,6 +257,8 @@ tool("home", "Go to iPhone Home Screen", "reference", positional="reference", af
 tool("type", "Type text on iPhone", "reference text", "mode method " + FIELD, positional="reference", after=True,
      description="Follow the iPhone-use skill. For ordinary Standard portrait input with focused_native_editor "
                  "support and complete AX, use oN without rectangles for the uniquely focused editor. "
+                 "This prepares the keyboard automatically. Check the returned image and AX even on unknown "
+                 "delivery. If they show the intended result, continue from that observation without replay. "
                  "On partial AX, focused_insert=eN allows only nonempty insert via oN. "
                  'To clear the whole field after checking contents and permission, prefer mode="replace" '
                  'with text="". Focus checks cannot detect text changes. Direct Runner input requires a focused oN:eN.')
@@ -265,7 +267,9 @@ tool("focus", "Focus iPhone field", "reference", positional="reference", after=T
 tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True,
      description="Runner only. Delete a visually confirmed selection once. For a whole field in Standard, "
                  'verify contents and permission, then prefer type with mode="replace" and text="".')
-tool("text_prepare", "Prepare iPhone keyboard", optional="field_rect ignore_rect")
+tool("text_prepare", "Prepare iPhone keyboard", optional="field_rect ignore_rect",
+     description="Optional visual preparation for landscape or a field without a usable native target. "
+                 "In portrait with a uniquely focused native editor and complete AX, call type directly.")
 tool("text_finish", "Finish verified iPhone paste", "reference transaction", positional="reference")
 tool("connect", "Connect to iPhone", optional="prewarm viewer")
 tool("disconnect", "Disconnect from iPhone")
