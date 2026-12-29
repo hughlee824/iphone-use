@@ -149,8 +149,10 @@ public enum SessionDiscovery {
         }
         for key in ["touchPaste", "pasteboard"] {
             let transaction = result[key] as? [String: Any] ?? [:]
-            guard transaction["restorePending"] as? Bool != true,
-                transaction["writeUncertain"] as? Bool != true
+            // A menu paste stays active until text-finish, even without a backup.
+            // Older hosts only expose restorePending.
+            let pending = transaction["transactionPending"] as? Bool ?? transaction["restorePending"] as? Bool
+            guard pending != true, transaction["writeUncertain"] as? Bool != true
             else {
                 throw IPhoneUseError(
                     "session_transaction_pending",

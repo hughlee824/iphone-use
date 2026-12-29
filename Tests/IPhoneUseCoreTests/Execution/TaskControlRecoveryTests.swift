@@ -124,6 +124,22 @@ final class TaskControlRecoveryTests: XCTestCase {
         XCTAssertEqual(host.fields.compactMap { $0["transaction"] as? String }, [token])
     }
 
+    func testDirectPasteReconnectsAfterReleaseWithoutReplayingOrRestoring() throws {
+        let board: TaskReply = ["transactionID": UUID().uuidString, "ownershipConfirmed": true, "writeUncertain": false,
+                                "policy": "replace", "restorePending": false, "sourceObservationID": "o1"]
+        let facts: TaskReply = ["pasteboard": board, "pasteShortcutQueued": true, "keyboardReleaseQueued": true]
+        let host = try TaskHarness(), task = try controller(live: true)
+        host.replies = try [
+            host.reply(host.frame(1, [editor("")])),
+            interruption(host.reply(host.frame(2, [editor("leaf")]), source: "o1", facts: facts), "released"),
+            recovery(host.reply(host.frame(3, [editor("leaf")])))
+        ]
+        let outcome = try host.continuous(task, planner: planner, start: nil)
+        XCTAssertEqual(outcome["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["observe", "type", "observe"])
+        XCTAssertEqual(host.fields.last?["restoreTaskControl"] as? String, "lost")
+    }
+
     func testNoPreDispatchRecoveryForConflictingReceipts() {
         let reply: TaskReply = ["ok": false, "outcome": "not_dispatched",
                                 "error": ["code": "native_control_unavailable"]]

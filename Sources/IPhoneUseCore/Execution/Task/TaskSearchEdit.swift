@@ -35,7 +35,7 @@ struct TaskSearchEdit {
         self.text = text
     }
 
-    mutating func transaction(_ facts: TaskReply, keystrokes: String? = nil) throws -> String? {
+    mutating func transaction(_ facts: TaskReply, keystrokes: String? = nil) throws -> KeyboardPasteReceipt? {
         let released = facts["transportStatus"] as? String == "sent"
             && facts["sourceObservationID"] as? String == observation
             && facts["keyboardReleaseQueued"] as? Bool == true
@@ -56,14 +56,11 @@ struct TaskSearchEdit {
                 && facts["focusTapQueued"] as? Bool != true
             return nil
         }
-        guard let paste = raw as? TaskReply, paste["restorePending"] as? Bool == true,
-              paste["writeUncertain"] as? Bool == false, paste["ownershipConfirmed"] as? Bool == true,
-              paste["sourceObservationID"] as? String == observation,
-              let token = paste["transactionID"] as? String, UUID(uuidString: token) != nil else {
+        guard let paste = raw as? TaskReply, let receipt = KeyboardPasteReceipt(paste, source: observation) else {
             throw IPhoneUseError("task_clipboard_uncertain", "Inspect clipboard ownership and any pending write")
         }
         releasedEdit = released && facts["pasteShortcutQueued"] as? Bool == true
-        return token
+        return receipt
     }
 
     // Reconnection invalidates references, not text already written. A

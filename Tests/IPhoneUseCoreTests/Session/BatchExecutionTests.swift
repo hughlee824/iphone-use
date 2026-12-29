@@ -66,6 +66,27 @@ final class BatchExecutionTests: XCTestCase {
         XCTAssertEqual((reply["actionReceipts"] as? [Reply])?.count, 2)
     }
 
+    func testDirectPasteContinuesOnTheResultFrameWithoutARestoreOperation() throws {
+        var references: [String] = []
+        let batch = BatchExecution(session: "test") { operation, fields in
+            let ref = try XCTUnwrap(fields["reference"] as? String)
+            if operation == "batch-inspect" { return try self.fields(ref) }
+            XCTAssertEqual(operation, "type")
+            references.append(ref)
+            var input = self.sent("o\(references.count + 1)")
+            var result = try XCTUnwrap(input["result"] as? Reply)
+            result["pasteboard"] = [
+                "policy": "replace", "restorePending": false, "writeUncertain": false, "ownershipConfirmed": true,
+                "transactionID": UUID().uuidString, "sourceObservationID": references.count == 1 ? "o1" : "o2"
+            ] as Reply
+            input["result"] = result
+            return input
+        }
+        let reply = batch.run(try BatchPlan(Data(form.utf8)), reference: "o1")
+        XCTAssertEqual(reply["completed"] as? Int, 2)
+        XCTAssertEqual(references, ["o1:e1", "o2:e7"])
+    }
+
     func testFailedOrUnprovenFirstStepStopsWithoutRepeatingOrIgnoringCancellation() throws {
         for failure in ["lost", "value", "lease", "observation", "cancel", "deadline", "other_error"] {
             var calls = 0

@@ -53,7 +53,7 @@ final class TaskControlSession {
               backend.openTaskHID != nil, let current = command.observations.currentID,
               var facts = command.response["result"] as? TaskReply,
               let loss = TaskControlLoss(command.operation, reply: command.response, facts: facts),
-              loss == .finishPaste || backend.pasteboard == nil || backend.pasteboard?.restored == true,
+              loss == .finishPaste || backend.pasteboard == nil || backend.pasteboard?.finished == true,
               loss.matches(current: current, source: command.action?.reference.observation,
                            facts: facts) else { return }
         if loss != .finishPaste { previous = (command.id, current) }

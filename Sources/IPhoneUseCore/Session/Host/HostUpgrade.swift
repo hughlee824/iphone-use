@@ -43,7 +43,7 @@ extension AppleDeviceBackend {
     var upgradeDevice: String? { independentMedia?.device }
     var upgradeBlocker: HostUpgrade.Blocker? {
         if independentMedia?.hasPendingRecording == true { return .recording }
-        if let pasteboard, pasteboard.hasAttemptedWrite, !pasteboard.restored { return .clipboard }
+        if let pasteboard, pasteboard.hasAttemptedWrite, !pasteboard.finished { return .clipboard }
         return nil
     }
 }

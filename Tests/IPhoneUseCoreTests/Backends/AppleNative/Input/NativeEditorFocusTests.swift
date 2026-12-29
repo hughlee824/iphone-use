@@ -140,7 +140,7 @@ final class NativeEditorFocusTests: XCTestCase {
         try first.beginValidation(now: 2, source: NativeCaptureBudget.focusSource)
         first.focusCheckUptime = 2.1
         let clipboard = TouchPasteTestIO()
-        let board = NativeTextPasteboard(pasteboardIO: clipboard)
+        let board = NativeTextPasteboard(pasteboardIO: clipboard, policy: .preserve)
         try board.stage("test")
         var now = 2.25
         let target = try original()

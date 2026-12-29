@@ -1,8 +1,15 @@
 import Foundation
 
-// Keep the payload until explicit verified finish, the next text action or close:
-// a HID queue barrier does not establish that the foreground app consumed Paste.
+// The default leaves the staged text on the device. Only opt-in preservation
+// reads the previous contents and holds them for a later restorative write.
 final class NativeTextPasteboard {
+    enum Policy: String {
+        case replace, preserve
+
+        static var configured: Self {
+            ProcessInfo.processInfo.environment["IPHONE_USE_PRESERVE_CLIPBOARD"] == "1" ? .preserve : .replace
+        }
+    }
     struct Snapshot: Equatable {
         let changeCount: Int
         let nonce: String
@@ -20,6 +27,7 @@ final class NativeTextPasteboard {
         func write(_ items: [Item], cleanup: Bool) throws
     }
     private let pasteboardIO: PasteboardAccess
+    private let policy: Policy
     private var original: [Item]?
     private var payload: [Item]?
     private var owned: Snapshot?
@@ -31,12 +39,20 @@ final class NativeTextPasteboard {
     private var confirmationAfter: TimeInterval = 0
     private var preparationPhase = "idle"
 
-    init(pasteboardIO: PasteboardAccess) { self.pasteboardIO = pasteboardIO }
-    var available: Bool { restored || (closed == nil && !writeUncertain) }
-    var restored: Bool { closed?["pasteboardRestoreAcknowledged"] as? Bool == true }
+    init(pasteboardIO: PasteboardAccess, policy: Policy = .replace) {
+        self.pasteboardIO = pasteboardIO
+        self.policy = policy
+    }
+
+    func nextTransaction() -> NativeTextPasteboard {
+        NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: policy)
+    }
+
+    var available: Bool { finished || (closed == nil && !writeUncertain) }
+    var finished: Bool { closed?["pasteboardRestoreAcknowledged"] as? Bool == true }
 
     func stagedTransaction(for observation: String) -> String? {
-        guard closed == nil, hasAttemptedWrite, !writeUncertain, owned != nil, original != nil,
+        guard closed == nil, hasAttemptedWrite, !writeUncertain, owned != nil,
               sourceObservationID == observation, preparationPhase == "ready" else { return nil }
         return transactionID
     }
@@ -45,12 +61,12 @@ final class NativeTextPasteboard {
     // session diagnostics, but never attach an earlier, acknowledged paste
     // to a later input refusal as if it had written the clipboard.
     var preflightStatus: [String: Any]? {
-        restored && !writeUncertain && original == nil && owned == nil ? nil : status
+        finished && !writeUncertain && original == nil && owned == nil ? nil : status
     }
 
     var status: [String: Any] {
         var result: [String: Any] = [
-            "method": "apple-pasteboard-hid-paste", "restorePending": original != nil,
+            "method": "apple-pasteboard-hid-paste", "policy": policy.rawValue, "restorePending": original != nil,
             "writeUncertain": writeUncertain, "ownershipConfirmed": owned != nil,
             "atomicRestore": false, "preparationPhase": preparationPhase
         ]
@@ -80,18 +96,8 @@ final class NativeTextPasteboard {
         preparationPhase == "read_original" && !hasAttemptedWrite && !writeUncertain && owned == nil && original == nil
     }
 
-    func stage(_ text: String, sourceObservationID: String? = nil, resolveAgain: Bool = false,
-               beforeWrite: () throws -> Void = {},
-               checkLifetime: () throws -> Void = {}) throws {
-        guard closed == nil, !writeUncertain else {
-            throw IPhoneUseError(
-                "native_pasteboard_uncertain",
-                "Close this session and inspect the device clipboard before another text action")
-        }
-        let data = Data(text.utf8)
-        let next = [
-            Item(flavors: ["public.utf8-plain-text": data, "public.plain-text": data, "public.text": data])
-        ]
+    private func backup(resolveAgain: Bool, beforeWrite: () throws -> Void,
+                        checkLifetime: () throws -> Void) throws -> Snapshot {
         preparationPhase = "snapshot_before_backup"
         let before = try pasteboardIO.snapshot()
         preparationPhase = owned == nil ? "read_original" : "read_owned_payload"
@@ -115,11 +121,38 @@ final class NativeTextPasteboard {
         // Even the final metadata request may stall. This last lifetime check does no I/O.
         try checkLifetime()
         if owned == nil { original = current }
+        return before
+    }
+
+    func stage(_ text: String, sourceObservationID: String? = nil, resolveAgain: Bool = false,
+               beforeWrite: () throws -> Void = {},
+               checkLifetime: () throws -> Void = {}) throws {
+        guard closed == nil, !writeUncertain else {
+            throw IPhoneUseError(
+                "native_pasteboard_uncertain",
+                "Close this session and inspect the device clipboard before another text action")
+        }
+        let data = Data(text.utf8)
+        let next = [
+            Item(flavors: ["public.utf8-plain-text": data, "public.plain-text": data, "public.text": data])
+        ]
+        let before: Snapshot
+        switch policy {
+        case .replace:
+            // Only the generation is needed to attribute our SET. Never resolve
+            // the previous writer's data, even when it has promised formats.
+            try beforeWrite()
+            preparationPhase = "snapshot_before_write"
+            before = try pasteboardIO.snapshot()
+            try checkLifetime()
+        case .preserve:
+            before = try backup(resolveAgain: resolveAgain, beforeWrite: beforeWrite, checkLifetime: checkLifetime)
+        }
         // Every explicit text action gets a new identity, even for identical bytes.
         transactionID = UUID().uuidString
         self.sourceObservationID = sourceObservationID
         confirmationAfter = ProcessInfo.processInfo.systemUptime
-        if owned != nil, current == next { preparationPhase = "ready"; return }
+        if owned == before, payload == next { preparationPhase = "ready"; return }
         // Mark before submission: a failed service reply may follow a device-side write.
         hasAttemptedWrite = true
         writeUncertain = true; owned = nil; payload = next
@@ -138,7 +171,12 @@ final class NativeTextPasteboard {
         preparationPhase = "ready"
     }
 
-    func endInputAttempt() { confirmationAfter = ProcessInfo.processInfo.systemUptime }
+    func endInputAttempt(awaitingTouch: Bool = false) {
+        confirmationAfter = ProcessInfo.processInfo.systemUptime
+        // A pending menu tap still needs the staged payload for ownership checks.
+        // A keyboard paste needs no further device request in replace mode.
+        if policy == .replace, !awaitingTouch, !writeUncertain { _ = close() }
+    }
 
     func finish(transaction: String, observedAt: TimeInterval) throws -> [String: Any] {
         guard transactionID == transaction else {
@@ -182,9 +220,15 @@ final class NativeTextPasteboard {
     func close() -> [String: Any] {
         if let closed { return closed }
         var result: [String: Any] = [
-            "pasteboardRestoreAcknowledged": original == nil, "pasteboardRestoreAtomic": false
+            "pasteboardRestoreAcknowledged": original == nil && !writeUncertain, "pasteboardRestoreAtomic": false,
+            "pasteboardPolicy": policy.rawValue
         ]
         defer { original = nil; payload = nil; owned = nil; closed = result }
+        if policy == .replace {
+            result["pasteboardRestoreSkipped"] = "not_requested"
+            result["writeUncertain"] = writeUncertain
+            return result
+        }
         guard let original else { return result }
         guard !writeUncertain, let owned else {
             result["pasteboardRestoreError"] = "Write ownership is uncertain; no restorative write attempted"
@@ -259,8 +303,7 @@ final class AppleTextPasteboardIO: NativeTextPasteboard.PasteboardAccess {
         return snapshot
     }
     func snapshot() throws -> NativeTextPasteboard.Snapshot {
-        // Identity checks must not force resolution of every flavor. Full reads
-        // below still require all bytes before any backup can be overwritten.
+        // Request identity only. Full reads are for our own text or an explicit backup.
         guard let info = try pull(policy: "allPromised")["metadata"] as? [String: Any],
             let count = info["changeCount"] as? Int, count >= 0,
             let nonce = info["nonce"] as? String, !nonce.isEmpty

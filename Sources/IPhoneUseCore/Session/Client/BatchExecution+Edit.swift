@@ -66,14 +66,14 @@ extension BatchExecution {
             }
             try target.verify(in: current, focused: true)
             if let paste = steps.last?["pasteboard"] as? Reply {
-                guard paste["restorePending"] as? Bool == true, paste["writeUncertain"] as? Bool == false,
-                    paste["ownershipConfirmed"] as? Bool == true, paste["sourceObservationID"] as? String == source,
-                    let token = paste["transactionID"] as? String, UUID(uuidString: token) != nil else {
+                guard let receipt = KeyboardPasteReceipt(paste, source: source) else {
                     throw IPhoneUseError("batch_clipboard_uncertain", "Inspect the clipboard transaction")
                 }
-                current = try dispatch("text-finish", ["reference": current.observation, "transaction": token],
-                                       from: current)
-                try target.verify(in: current, focused: true)
+                if let token = receipt.finishTransaction {
+                    current = try dispatch("text-finish", ["reference": current.observation, "transaction": token],
+                                           from: current)
+                    try target.verify(in: current, focused: true)
+                }
             }
             for previous in targets.prefix(completed) { try previous.verify(in: current, focused: false) }
             completed += 1

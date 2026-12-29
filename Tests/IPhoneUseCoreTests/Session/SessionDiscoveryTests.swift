@@ -108,6 +108,8 @@ final class SessionDiscoveryTests: XCTestCase {
             .init(key: "connection", value: ["phase": "starting"], error: "session_not_ready"),
             .init(key: "connection", value: ["requiresUserAction": true], error: "session_not_ready"),
             .init(key: "touchPaste", value: ["restorePending": true], error: "session_transaction_pending"),
+            .init(key: "touchPaste", value: ["restorePending": false, "transactionPending": true],
+                  error: "session_transaction_pending"),
             .init(key: "pasteboard", value: ["writeUncertain": true], error: "session_transaction_pending")
         ] as [StatusMutation] {
             let key = sample.key

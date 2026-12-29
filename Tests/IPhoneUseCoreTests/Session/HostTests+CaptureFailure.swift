@@ -154,7 +154,7 @@ extension HostTests {
             let backend = ControlledBackend(); backend.nativeTextFixture = native
             let pasteboardIO = TouchPasteTestIO(), original = pasteboardIO.items
             var closed = false
-            let clipboard = TouchPasteSession {
+            let clipboard = TouchPasteSession(policy: .preserve) {
                 .init(
                     pasteboardIO: pasteboardIO,
                     close: {

@@ -63,7 +63,7 @@ final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
 
     func testTouchPasteDisconnectKeepsStagingFactsAndGivesOneRecoveryInstruction() throws {
         let clipboard = TouchPasteTestIO(), original = clipboard.items
-        let stage = TouchPasteSession { .init(pasteboardIO: clipboard, close: { true }) }
+        let stage = TouchPasteSession(policy: .preserve) { .init(pasteboardIO: clipboard, close: { true }) }
         let host = try makeHost(touchPaste: stage)
         clipboard.onSnapshot = { [channel] number in
             if number == 3 { channel.diagnostics = ["errorCode": "native_connection_lost"] }

@@ -70,7 +70,7 @@ extension HostTests {
 
     func testUpgradeRechecksOwnershipAndNeverRestoresPendingPasteDuringProbe() throws {
         let backend = ControlledBackend(), clipboard = TouchPasteTestIO()
-        let paste = TouchPasteSession { .init(pasteboardIO: clipboard, close: { true }) }
+        let paste = TouchPasteSession(policy: .preserve) { .init(pasteboardIO: clipboard, close: { true }) }
         let running = try host(timeout: 5, backend: backend, touchPaste: paste)
         let identity = try checkUpgrade(running)
         backend.upgradeBlocker = .recording
@@ -135,7 +135,7 @@ extension HostTests {
         let backend = AppleDeviceBackend(config: config, paths: paths, axpReader: nil)
         for uncertain in [false, true] {
             let clipboard = TouchPasteTestIO()
-            let board = NativeTextPasteboard(pasteboardIO: clipboard)
+            let board = NativeTextPasteboard(pasteboardIO: clipboard, policy: .preserve)
             backend.pasteboard = board
             XCTAssertNil(backend.upgradeBlocker)
             clipboard.failWrite = uncertain

@@ -47,6 +47,28 @@ final class TouchPasteTestIO: NativeTextPasteboard.PasteboardAccess {
 }
 
 final class TouchPasteTests: XCTestCase {
+    func testDirectTouchPasteRetainsOwnershipOnlyForTheMenu() throws {
+        let clipboard = TouchPasteTestIO()
+        let session = TouchPasteSession { .init(pasteboardIO: clipboard, close: { true }) }
+        _ = try session.stage("menu", observation: "o1")
+        let token = try XCTUnwrap(session.status["transactionID"] as? String)
+        XCTAssertEqual(session.status["restorePending"] as? Bool, false)
+        XCTAssertEqual(session.status["transactionPending"] as? Bool, true)
+        XCTAssertNoThrow(try session.checkOwnership())
+        clipboard.count += 1
+        clipboard.items = [.init(flavors: ["public.text": Data("copied later".utf8)])]
+        let other = clipboard.items
+        XCTAssertThrowsError(try session.checkOwnership())
+        let reads = clipboard.reads
+        let result = try session.finish(transaction: token, observedAt: ProcessInfo.processInfo.systemUptime)
+        XCTAssertEqual(result["pasteboardRestoreSkipped"] as? String, "not_requested")
+        XCTAssertFalse(session.pending)
+        _ = session.close()
+        XCTAssertEqual(clipboard.items, other)
+        XCTAssertEqual(clipboard.reads, reads)
+        XCTAssertEqual(clipboard.writes, 1)
+    }
+
     func testPrewriteFailuresReleasePendingAndConnectionWithoutReplay() throws {
         for failure in ["snapshot", "read", "verify", "changed"] {
             let pasteboardIO = TouchPasteTestIO(), original = pasteboardIO.items
@@ -54,7 +76,7 @@ final class TouchPasteTests: XCTestCase {
             pasteboardIO.failRead = failure == "read"
             pasteboardIO.changeOnRead = failure == "changed"
             var opens = 0, closes = 0
-            let session = TouchPasteSession {
+            let session = TouchPasteSession(policy: .preserve) {
                 opens += 1
                 return .init(
                     pasteboardIO: pasteboardIO,
@@ -94,7 +116,7 @@ final class TouchPasteTests: XCTestCase {
             let pasteboardIO = TouchPasteTestIO()
             pasteboardIO.failSnapshotAt = failAt
             var closes = 0
-            let session = TouchPasteSession {
+            let session = TouchPasteSession(policy: .preserve) {
                 .init(
                     pasteboardIO: pasteboardIO,
                     close: {
@@ -137,7 +159,7 @@ final class TouchPasteTests: XCTestCase {
     func testStageIsLazyDoesNotClaimInputAndRestoresOnlyAfterNewObservation() throws {
         let pasteboardIO = TouchPasteTestIO(), original = pasteboardIO.items
         var opens = 0, closes = 0
-        let session = TouchPasteSession {
+        let session = TouchPasteSession(policy: .preserve) {
             opens += 1
             return .init(
                 pasteboardIO: pasteboardIO,
@@ -174,7 +196,7 @@ final class TouchPasteTests: XCTestCase {
     func testForeignClipboardAndUncertainWritesAreNeverOverwrittenOrReplayed() throws {
         for uncertain in [true, false] {
             let pasteboardIO = TouchPasteTestIO()
-            let session = TouchPasteSession { .init(pasteboardIO: pasteboardIO, close: { true }) }
+            let session = TouchPasteSession(policy: .preserve) { .init(pasteboardIO: pasteboardIO, close: { true }) }
             if uncertain {
                 pasteboardIO.failWrite = true
                 XCTAssertThrowsError(try session.stage("payload", observation: "o1")) {

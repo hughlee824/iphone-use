@@ -36,18 +36,17 @@ extension HostRequestExecution {
         }
         response["result"] = result
         effective = true
-        let restored = result["pasteboardRestoreAcknowledged"] as? Bool == true
-        response["ok"] = restored
-        response["outcome"] = restored ? "completed" : "unknown"
+        let finished = result["pasteboardRestoreAcknowledged"] as? Bool == true
+        response["ok"] = finished
+        response["outcome"] = finished ? "completed" : "unknown"
         response["requiresObservation"] = true
-        if !restored {
+        if !finished {
+            let direct = result["pasteboardPolicy"] as? String == NativeTextPasteboard.Policy.replace.rawValue
             response["error"] = [
-                "code": "native_pasteboard_restore_unconfirmed",
-                "message":
-                    """
-                Clipboard restoration was not confirmed; no restorative write will be replayed.\
-                 Inspect clipboard status and close the session.
-                """
+                "code": direct ? "native_pasteboard_uncertain" : "native_pasteboard_restore_unconfirmed",
+                "message": direct
+                    ? "Clipboard write unconfirmed. Inspect clipboard status and close the session without replay."
+                    : "Restoration unconfirmed. Inspect clipboard status and close the session without replay."
             ]
         }
     }

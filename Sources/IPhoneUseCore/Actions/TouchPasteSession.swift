@@ -9,13 +9,17 @@ final class TouchPasteSession {
         let close: () -> Bool
     }
     private let connect: () throws -> Connection
+    private let policy: NativeTextPasteboard.Policy
     private var connection: Connection?
     private var board: NativeTextPasteboard?
 
-    init(connect: @escaping () throws -> Connection) { self.connect = connect }
+    init(policy: NativeTextPasteboard.Policy = .replace, connect: @escaping () throws -> Connection) {
+        self.policy = policy
+        self.connect = connect
+    }
 
     convenience init(config: HostConfiguration) {
-        self.init {
+        self.init(policy: .configured) {
             let details = try CoreDevice.read(["device", "info", "details", "--device", config.device])
             guard let hardware = details["hardwareProperties"] as? [String: Any],
                 hardware["reality"] as? String == "physical",
@@ -48,10 +52,11 @@ final class TouchPasteSession {
         }
     }
 
-    var pending: Bool { board != nil && board?.restored != true }
+    var pending: Bool { board != nil && board?.finished != true }
     func owns(_ transaction: String) -> Bool { board?.status["transactionID"] as? String == transaction }
     var status: [String: Any] {
-        var value = board?.status ?? ["restorePending": false]
+        var value = board?.status ?? ["restorePending": false, "policy": policy.rawValue]
+        value["transactionPending"] = pending
         value["method"] = "touch-paste"
         value["inputReportsSent"] = 0
         return value
@@ -64,12 +69,12 @@ final class TouchPasteSession {
                 "Finish the current clipboard transaction before staging more text; input was not replayed")
         }
         if connection == nil { connection = try connect() }
-        let next = NativeTextPasteboard(pasteboardIO: connection!.pasteboardIO)
-        board = next // Preserve backup/uncertainty even if staging fails after a write.
+        let next = NativeTextPasteboard(pasteboardIO: connection!.pasteboardIO, policy: policy)
+        board = next // Keep ownership and uncertainty until the menu operation finishes.
         do {
             try next.stage(text, sourceObservationID: observation)
             try next.checkOwnership()
-            next.endInputAttempt()
+            next.endInputAttempt(awaitingTouch: true)
         } catch {
             // Preserve failure-phase facts before releasing a transaction that never
             // attempted a write. Also discard its transport: a read timeout poisons it.
