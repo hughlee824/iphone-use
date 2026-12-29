@@ -34,7 +34,7 @@ PLAN
 
 拼音已经输入但候选不对时，执行器会保留这次输入。如果任务允许使用建议，普通首次搜索可以直接选应用内与目标文字完全一致的建议。出现歧义时，同一个 Codex 线程会看到输入进度、当前截图、AX 和候选，决定继续选词、查看新画面或改走别的路径。不会把拼音当作查询词提交，也不会重打已经发出的按键。
 
-其他键盘布局或不支持的字符组合仍可能临时使用系统剪贴板。备份时若部分数据尚未就绪，委托搜索可以在原剪贴板身份不变时补读一次。原文无法完整备份时不会覆盖它。使用剪贴板后，先核实输入结果和归属，确认恢复后才可提交。不允许使用剪贴板时，请用单步工具明确指定按键输入。
+遇到键盘不支持的字符或布局，委托搜索可在发键前选择粘贴。默认会覆盖 iPhone 剪贴板并留下新文本，核对输入结果后可继续提交。如需保留原内容，启动新会话时设置 `IPHONE_USE_PRESERVE_CLIPBOARD=1`。不允许使用剪贴板时，请用单步工具明确指定按键输入。
 
 委托搜索分开记录输入、提交和检索结果。输入框回显完整查询词后，原生搜索框优先按回车。自定义输入框的系统键盘明确标为搜索时也优先按回车，否则可使用当前工具栏的搜索按钮。实时筛选已经生效时无需提交。提交回执只说明按键或点击已经发出，最终答案仍须来自实际结果。画面丢失时只补读，不能重发未确认的输入。
 
@@ -57,7 +57,7 @@ PLAN
 
 | 形式 | 本地执行与停止条件 |
 | --- | --- |
-| 一组不同字段的 `type` | 只接收可见原生编辑器。用初始 `eN` 指定字段，每步从新观察中重新匹配原控件。输入前核对实时焦点和原值。空 `before` 要求聚焦后确认内容为空，仅插入。非空 `before` 要求精确匹配并已获准替换。松键后若仍是原值，可以只补读一次。核对结果后才可恢复本次剪贴板并继续。 |
+| 一组不同字段的 `type` | 只接收可见原生编辑器。用初始 `eN` 指定字段，每步从新观察中重新匹配原控件。输入前核对实时焦点和原值。空 `before` 要求聚焦后确认内容为空，仅插入。非空 `before` 要求精确匹配并已获准替换。松键后若仍是原值，可以只补读一次。核对结果后继续下一项。仅在有待恢复的备份时执行 `text-finish`。 |
 | `{"op":"wait","label":"通用"}` | 等待唯一可见标签，可连续等待。同角色、同位置的重复 AX 引用在等待时合并，不能据此选择点击或输入目标。每个标签最多追加 4 次只读观察，等待预算 3 秒。 |
 | `{"op":"tap","x":140,"y":270,"until":"关于本机"}` | 只在第一步点击已检查的截图坐标一次，目标标签须为新出现。后续只允许等待。 |
 | `{"op":"find","container":"e4","label":"通用"}` | 只在指定列表内查找。最多上滑 4 次，每次用新观察证明同一列表内多行同步上移并出现新行。命中后停下，由调用者看图选择下一步。 |
@@ -86,13 +86,13 @@ PLAN
 
 订阅委托在已聚焦且原值明确的搜索框粘贴时，可以合并键盘注册后和剪贴板暂存前的焦点检查。暂存后仍要复核。若复核通过但在发键前过期，宿主可在原时限内重新读取一次焦点和剪贴板归属。发键前输入框、显示、连接或事务改变时停止。补读不会再次写入剪贴板或重发按键。
 
-已派发的输入只观察结果。若粘贴和松键已发出，随后 AX 重连，旧观察立即失效。仅当本次事务归属明确、应用和显示未变，且新观察中唯一的原生搜索框身份、位置、焦点和预期全文都匹配时，订阅委托才可用新观察确认回显。恢复剪贴板后仍须在同一条新 AX 连接上确认内容，后续提交只用恢复后的观察。
+已派发的输入只观察结果。若粘贴和松键已发出，随后 AX 重连，旧观察立即失效。仅当本次事务归属明确、应用和显示未变，且新观察中唯一的原生搜索框身份、位置、焦点和预期全文都匹配时，订阅委托才可用新观察确认回显。如需恢复剪贴板，恢复后仍须用同一条新 AX 连接上的新观察确认内容再提交。
 
 作用域准备使用独立协议操作 `text-prepare-scoped`，旧宿主会拒绝而非忽略字段参数。取消和方向恢复继续遵循原有契约。输入前取图、最终设备检查及派发仍受下述输入预算约束。
 
 `text-prepare` 的 `keyboardPrepared` 和 `inputReportsSent=0` 描述服务准备事实，`keyboardPreparationMs` 只计键盘准备，不含判稳和返回观察。这些字段不证明焦点；截图失败时命令返回非零并保留准备结果，需要另行 observe。发现失败不会发送按键或创建服务。仅适用于 apple-native，旧宿主拒绝未知命令。
 
-原生 `press oN --key return --field-rect x,y,width,height --observe` 现支持向已确认焦点发送独立 Return。完整字段、当前 observationID、全屏保护、方向、请求受理后的验证预算及完整字段的新图校验与 type 相同；省略字段矩形时保护整个屏幕。不聚焦、不访问剪贴板、不自动完成待恢复的粘贴事务。调用方先核对输入结果并 text-finish，再决定是否发送 Return。Return 由 App 解释，可能搜索、完成、换行或提交；`keyReportQueued` 仅是本地发送事实，`keyEffectConfirmed=false`，结果仍为 unknown，必须检查新图。原生 `type` 的 `auto` 只在系统键盘明确提供换行键、没有发送或提交键的多行编辑器中用按键输入 LF。不会自动追加提交键。`paste` 保留正文中的 LF/CR，`keys` 不接受换行。XCTest 仍使用原有 `press oN:eN --key return`。
+原生 `press oN --key return --field-rect x,y,width,height --observe` 现支持向已确认焦点发送独立 Return。完整字段、当前 observationID、全屏保护、方向、请求受理后的验证预算及完整字段的新图校验与 type 相同；省略字段矩形时保护整个屏幕。不聚焦、不访问剪贴板、不自动完成待恢复的粘贴事务。调用方先核对输入结果，按需完成待处理的 `text-finish`，再决定是否发送 Return。Return 由 App 解释，可能搜索、完成、换行或提交；`keyReportQueued` 仅是本地发送事实，`keyEffectConfirmed=false`，结果仍为 unknown，必须检查新图。原生 `type` 的 `auto` 只在系统键盘明确提供换行键、没有发送或提交键的多行编辑器中用按键输入 LF。不会自动追加提交键。`paste` 保留正文中的 LF/CR，`keys` 不接受换行。XCTest 仍使用原有 `press oN:eN --key return`。
 
 `apple-native` 使用 `type oN --mode insert|replace|append --text 'Ab7!?'`，绑定当前观察中唯一获得焦点的原生输入框。也可用 `type oN:eN --text TEXT` 指定原生输入框；需要入焦时内部先检查截图和点击位置实际命中的控件，点击一次，待键盘就绪后复核焦点。已聚焦的框可以部分滚出屏幕；需要点框时，整个输入框须在屏幕内。`insert` 使用当前光标/选区；`replace` 先发送 Command-A 全选；`append` 先发送 Command-Down 请求移动到全文末尾。后两者不读取或重构原文，也不声明已经确认选区或末尾定位。ASCII 路径接受 1–64 个可打印字符，使用 US HID 映射。
 
@@ -106,11 +106,11 @@ PLAN
 
 `textInputMethods` 下的 `asciiHID`、`imeHID` 和 `unicodePasteboard` 分别表示可以尝试按键、输入法选词和剪贴板输入。具体键盘布局以当前输入框为准。`capabilities.text` 表示当前可尝试原生输入，`keyboard.prepared` 表示会话的虚拟键盘已准备。注册成功不保证文字已写入，请核对输入后的画面和 AX。断开时先释放按键、移除已核实归属的键盘，再关闭共享 HID 连接。以下原有节点输入与 Runner 检查描述适用于 XCTest 后端。
 
-仅剪贴板输入会读取并在内存中备份设备通用剪贴板，写入整段文本，核对内容与变化计数后发送一次 Command-V。原内容在内存中保留到显式 text-finish 或会话关闭，期间写入文本继续占用剪贴板，以便系统确认框中的粘贴仍能读取它。调用方必须先处理粘贴确认框、核对结果，再用当前观察和事务 ID 执行 text-finish，或关闭会话；后端不自动允许系统弹窗。`pasteShortcutQueued` 不是文字已提交的证明，API 仍返回 `unknown` 和新截图。
+默认 `pasteboard.policy=replace`。粘贴时只读原剪贴板的版本信息，直接写入新文本，核对新内容与版本后通过虚拟键盘发送一次 Command-V。旧内容会丢失，即使应用没有收到粘贴，新文本也可能已留在设备上。`restorePending=false` 时，键盘粘贴无需 `text-finish`，断开也不写回旧内容。`pasteShortcutQueued` 只表示快捷键已排队。出现系统粘贴提示时先处理提示并检查输入结果，不重发按键。
 
-虚拟键盘负责发送 Command-V。恢复剪贴板会写回并核对原内容，无法指定系统记录的上一次写入来源。应用稍后主动读取剪贴板时，系统仍可能询问粘贴权限。遇到提示先核对当前页面和输入结果，不要重发按键。
+如需保留旧内容，在启动新宿主前设置 `IPHONE_USE_PRESERVE_CLIPBOARD=1`。复用连接沿用原宿主策略。`policy=preserve` 时先在宿主内存中完整备份，旧内容不可读会导致粘贴无法开始。委托搜索可在原剪贴板身份不变时补读一次。`restorePending=true` 时，先处理粘贴提示并核对结果，再用新观察和事务 ID 执行 `text-finish`。备份正文不写入诊断日志或磁盘。
 
-关闭时仅在内容和身份/计数仍匹配时尝试恢复。`pasteboardRestoreAcknowledged=false` 会使整体清理不确认。协议不提供原子比较后恢复，不能与其他剪贴板写入者并发使用。宿主崩溃、断连、写入回包丢失可能导致无法恢复。原剪贴板正文不写入诊断日志或磁盘备份，不能恢复时不得宣称清理成功。
+保留模式下，收尾或有序关闭时仅在内容和版本仍匹配时尝试恢复，无法还原系统记录的写入来源。协议不提供原子恢复。宿主崩溃、断连或回包丢失可能导致无法恢复。`pasteboardRestoreAcknowledged` 表示没有未决的剪贴板清理，默认路径的 `pasteboardRestoreSkipped=not_requested` 表示没有执行恢复。写入结果不明时不重发，`pasteboardRestoreAcknowledged=false` 会使清理结果保持未确认。
 
 原生 `type` 可指定 `--field-rect x,y,width,height`，由调用方在当前原始截图中选择完整输入框，以屏幕 points 表示。局部基准为零变化限制，全屏仍为 1% 变化限制；省略该参数时按原生输入框身份与实际焦点校验。矩形必须在该截图范围内，不自动聚焦、不自动识别输入框，不接受 XCTest/节点引用用法。显式指定字段时，文字与按键均使用下述完整字段的新图校验，不按光标颜色放行。Unicode 路径在剪贴板写入前后各采集一张新 PNG，每阶段最多 8 秒，始终比较原 observation 的指纹，且从请求受理到输入的总预算为 30 秒；最后阶段的期限同时约束后续所有权检查和输入派发；全屏超限立即拒绝。各阶段只做只读校验，不重试输入，也不刷新比较基准。不得缩小矩形去绕开正文或光标。
 
@@ -168,7 +168,7 @@ iphone-use --session "$SESSION" type o2:e8 --text '新内容' --observe
 - 原生截图判稳对视频等持续变化区域仅沿用本动作明确提供的 `--ignore-rect`；方向/坐标空间变化后禁用旧区域。动作后不会沿用输入前的光标位置，不会把整个输入框排除，也不识别光标颜色。小范围闪烁可满足上述就绪条件；采用常规判稳的动作遇到较大持续运动，在至少三个同几何样本和 1.5 秒观察后返回当前图，标记 `dynamic_or_transitioning`，不要求视频停止。
 - 标准模式有判稳帧和 AX 阶段新截图可对照时，默认回执的 `observation.stability.beforeAX` 给出前段判稳结果及原因。`axFrameChange.status` 给出复核结果；有可定位的差异时，`changedBoundsPoints`（紧凑文本中的 `changed_bounds_pt`）用与 AX 控件相同的绝对屏幕点表示：从左上角起算的 x、y、宽、高。它是覆盖全部差异的最小矩形，内部可含未变像素。前段已稳且变化远离目标时可直接使用随附观察；变化可能影响目标位置或结果、或显示归属和尺寸不可比时，再做只读 `observe`。需要像素数和像素坐标时，可从随附的 `snapshot.json` 读取 `metadata.postActionStability.axFrameChange` 中的 `changedPixels`、`totalPixels` 和 `changedBoundsPixels`。预览判稳的变化框覆盖判稳帧至并行读取 AX 时所取的新帧。新帧可能早于 AX 读完，回执中的时间范围可供核对。原生普通 tap 只返回一张选中图，因此省略双帧字段。
 - `observation.ok=true` 仅表示取得有效截图。采用连续采样时，读取 `observation.stability.stable`；若为 `false`，回执附上最后的有效截图和原因。采集失败时返回 `observation.ok=false`。两者均保留输入的已知/未知结果，绝不重放输入。视觉稳定也不等于业务动作成功，仍须 Agent 判断。
-- 独立 `observe` 保留单次采集语义；`text-finish` 仅恢复剪贴板，不新增动作后判稳。Runner 的动态观察完成条件见下方执行结果。有限采样不能保证未来不会出现延迟加载，下一次动作仍执行原有前置校验。
+- 独立 `observe` 保留单次采集语义；`text-finish` 只结束粘贴事务并按需恢复备份，不新增动作后判稳。Runner 的动态观察完成条件见下方执行结果。有限采样不能保证未来不会出现延迟加载，下一次动作仍执行原有前置校验。
 - `completed`、`unknown` 和需要刷新的拒绝均继续观察。`unknown` 即使观察成功也仍退出 1；观察不能追认动作完成。
 - 会话匹配、`ok=false`、`outcome=not_dispatched` 且 `requiresObservation` 缺省或为 false 时，不刷新，返回 `observation={"skipped":"not_dispatched"}`。这保留了可纠正参数错误后的当前引用。
 - 观察失败时，顶层 `ok=false`，原动作回执不变。依据观察错误恢复，再单独 `observe`；不能重放动作。只有成功的新观察提供新引用，动作自带截图没有 AX 引用。
@@ -246,7 +246,7 @@ Runner 动作协议 13 要求匹配的 CLI/Runner；旧宿主拒绝新 CLI 的�
 
 仅 `apple-native` 支持 `type oN --mode insert|replace|append --method auto|keys|paste`。省略方式使用 auto；`keys` 为最多 64 个 ASCII 的 US 键码，结果受活动输入法影响；`paste` 允许最多 4096 UTF-8 字节的整段文本，包括纯 ASCII。`auto` 支持在提供换行键的多行原生编辑器中通过虚拟键盘输入 LF。CR、CRLF 或不支持的布局仍走整段粘贴。`keys` 拒绝换行。不会在方式失败后静默改用另一通道。此处 auto/keys/paste 和原生快捷键语义不适用于 Runner；Runner 的替换和追加由 agent 显式编排，见上文。
 
-粘贴回执中的 `result.pasteboard.transactionID` 标识当前剪贴板事务。外部 Agent 检查动作后截图并处理完粘贴确认框后，可执行 `text-finish oN --transaction ID`，核对所有权后恢复原剪贴板，保留媒体和键盘会话。要求当前、同设备/会话且在输入尝试结束后采集的截图；不因核对结果耗时超过 30 秒拒绝完成，恢复前仍重新核对剪贴板内容与所有权。完成结果的 `caller_confirmed` 仅记录调用方确认；`completed` 只表示剪贴板恢复并回读成功，不将原本未知的 HID 输入改写成设备确认。失败不重放恢复写入，未知结果需检查后关闭会话。
+粘贴回执中的 `result.pasteboard.transactionID` 标识当前事务。触摸粘贴或有待恢复备份时，外部 Agent 确认结果后用 `text-finish oN --transaction ID` 结束事务，媒体和键盘连接继续保留。截图须来自同一设备和会话，且采集于输入尝试结束后。核对结果时长不受 30 秒派发预算限制。`caller_confirmed` 记录调用方确认，`completed` 表示收尾完成，原先未知的 HID 输入仍需根据画面判断。恢复结果不明时检查后关闭会话，不重复写入。
 
 详细的原生事实字段、旧宿主兼容保护和限制见[原生后端](apple-native-backend.md#keyboard-and-clipboard)。
 
@@ -264,7 +264,7 @@ Runner 动作协议 13 要求匹配的 CLI/Runner；旧宿主拒绝新 CLI 的�
 
 这些名称表示 HID 键盘操作，不承诺业务效果：Backspace 的删除单位、方向键的光标位置、Tab 的焦点切换、Escape 的取消行为均由前台 App/IME 决定。回执保留 `key`、`keyReportQueued`、`keyboardReleaseQueued`、`keyEffectConfirmed=false`；本地发送完成仍是 unknown，需检查结果截图。Shift+Tab 先单独按下 Shift，再按 Tab，最后释放全部按键；取消或失败沿用同通道释放和不重放契约。
 
-原生 `type` 和 `press` 可用于原生竖屏显示器的竖屏及左右横屏。无需旋转按键 usage；坐标输入框使用当前截图的屏幕点。文字模式、剪贴板所有权与恢复、设备/会话/当前观察绑定、派发前复核预算、方向和截图保护保持不变。横屏 AX 无法验证输入框焦点。使用虚拟键盘输入时，若键盘尚未就绪，先用 `text-prepare` 准备键盘。在当前截图中确认焦点，再用 `type oN --text TEXT --field-rect x,y,width,height` 指定完整输入框。旋转后须重新观察。具体真机验收范围见[原生后端记录](apple-native-backend.md)。
+原生 `type` 和 `press` 可用于原生竖屏显示器的竖屏及左右横屏。无需旋转按键 usage；坐标输入框使用当前截图的屏幕点。文字模式、剪贴板所有权与可选恢复、设备/会话/当前观察绑定、派发前复核预算、方向和截图保护保持不变。横屏 AX 无法验证输入框焦点。使用虚拟键盘输入时，若键盘尚未就绪，先用 `text-prepare` 准备键盘。在当前截图中确认焦点，再用 `type oN --text TEXT --field-rect x,y,width,height` 指定完整输入框。旋转后须重新观察。具体真机验收范围见[原生后端记录](apple-native-backend.md)。
 
 
 ## Runner 长按与拖放
@@ -354,7 +354,7 @@ With `--agent-output`, the same archived full receipt backs the concise response
 
 ## 纯剪贴板与触摸粘贴（两种模式）
 
-显式 `--method touch-paste` 可在 standard 和 runner 中使用；默认输入方式不变。它只通过 Apple 剪贴板服务备份并暂存文本，不调用 typeText、不创建键盘、不发送 Command-A/V 或 Return。后续长按与点击仍走所选后端的既有屏幕守卫。这个方式用于会因键盘切换或快捷键授权弹窗而关闭的编辑器；它不保证每个 App 都提供 Paste 菜单。
+显式 `--method touch-paste` 可在 standard 和 runner 中使用；默认输入方式不变。它只通过 Apple 剪贴板服务暂存文本，默认会覆盖剪贴板，不调用 typeText、不创建键盘、不发送 Command-A/V 或 Return。后续长按与点击仍走所选后端的既有屏幕守卫。这个方式用于会因键盘切换或快捷键授权弹窗而关闭的编辑器；它不保证每个 App 都提供 Paste 菜单。
 
 ```sh
 # 已观察目标编辑器；两种模式都使用截图 oN。
@@ -364,7 +364,7 @@ iphone-use --session "$SESSION" type oN --mode insert --method touch-paste --tex
 iphone-use --session "$SESSION" long-press oNEXT --x X --y Y --observe
 # 读取菜单截图后，点击可见的 Paste/粘贴。
 iphone-use --session "$SESSION" tap oMENU --x PASTE_X --y PASTE_Y --observe
-# 确认正文完整且没有意外提交后，恢复剪贴板。
+# 核对正文完整且没有意外提交后，结束菜单操作。有备份时一并恢复。
 iphone-use --session "$SESSION" text-finish oRESULT --transaction TRANSACTION_ID
 ```
 
@@ -372,10 +372,10 @@ iphone-use --session "$SESSION" text-finish oRESULT --transaction TRANSACTION_ID
 
 准备成功返回 `outcome=prepared`、`phase=awaiting_touch_paste`、`textInserted=false`、`inputReportsSent=0`，并在两种模式中附带新的观察。`ok=true` 只确认准备完成，不能当成输入成功。事务 ID 在 `result.pasteboard.transactionID`，也可从 `status.result.touchPaste` 查看。截图失败会保留已准备事实和事务，须 observe，不能再次 stage。丢失响应时先查询 status 与观察，不自动重放。
 
-事务未完成时，禁止新的 type/press/text-prepare 与 open/terminate/relaunch，避免混合输入或覆盖备份；仍可进行受保护的触摸、观察与断开。触摸 tap/double-tap/long-press 前重新检查剪贴板所有权；外部改动后拒绝触摸，关闭时不会覆盖外部内容。`text-finish` 要求当前、准备之后的新观察，表示调用方已核验正文；它只确认恢复，不自动验证 UI。未能确认输入时应 disconnect 清理，不能虚假确认完成。恢复仍是检查后写入，不是跨进程原子操作。
+事务未完成时，禁止新的 type/press/text-prepare 与 open/terminate/relaunch，避免混合输入或意外粘贴；仍可进行受保护的触摸、观察与断开。触摸 tap/double-tap/long-press 前重新检查剪贴板所有权；外部改动后拒绝触摸，关闭时不会覆盖外部内容。`text-finish` 要求当前、准备之后的新观察，表示调用方已核验正文；它会释放待粘贴状态，不自动验证 UI。未能确认输入时应 disconnect 清理，不能虚假确认完成。仅在保留模式下尝试恢复。
 
-disconnect、空闲回收与有序关闭会恢复仍归本事务所有的剪贴板并释放连接。原剪贴板只保存在宿主内存，不写到日志；强制杀进程/主机崩溃不能承诺恢复。恢复不确定时不重试写入，清理回执的 `cleanup.touchPaste` 与顶层失败保留该事实。
+disconnect、空闲回收与有序关闭会释放连接，默认留下本次剪贴板内容。只在保留模式下恢复仍归本事务所有的剪贴板。恢复不确定时不重试写入，清理回执的 `cleanup.touchPaste` 与顶层失败保留该事实。
 
 当前源码新增此方式，不等于旧安装包已支持。新 CLI 对旧宿主使用显式 method 请求；旧宿主会拒绝未知方式，不会回退成普通键盘输入。无需修改手机 Runner 的协议或重装 Runner。
 
-此输入路径不新增键盘事件；Runner 会话启动本身仍可能触发 XCTest 键盘接入。应在目标编辑器分别核对正文、是否意外提交和剪贴板恢复结果，不能把菜单点击完成视为文字提交证明。验收流程见[测试指南](testing.md)。
+此输入路径不新增键盘事件；Runner 会话启动本身仍可能触发 XCTest 键盘接入。应在目标编辑器分别核对正文、是否意外提交和所选剪贴板策略的结果，不能把菜单点击完成视为文字提交证明。验收流程见[测试指南](testing.md)。

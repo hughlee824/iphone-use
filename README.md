@@ -153,6 +153,8 @@ Use `iphone-use --help` or `iphone-use <command> --help` for all options. Sessio
 
 Both modes also support `type oN --mode insert --method touch-paste --text TEXT`: stage the clipboard without keyboard events, touch the visible Paste menu, verify, then `text-finish`. See [the workflow](docs/actions.md#纯剪贴板与触摸粘贴两种模式).
 
+Automatic typing prefers the virtual keyboard. Unsupported text can trigger clipboard fallback. **Pasting replaces the iPhone clipboard by default.** See [clipboard privacy and optional preservation](docs/privacy.md).
+
 Coordinates use **screen points**, not screenshot pixels. Swipe direction describes finger movement. Text input does not submit automatically; use a separate `press` when appropriate. See [actions](docs/actions.md) for text limits, dragging, and examples.
 
 ## Local live preview

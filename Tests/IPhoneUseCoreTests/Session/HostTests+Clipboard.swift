@@ -9,7 +9,9 @@ extension HostTests {
         for native in [true, false] {
             let backend = ControlledBackend(); backend.nativeTextFixture = native
             let pasteboardIO = TouchPasteTestIO(); pasteboardIO.failSnapshotAt = 1
-            let clipboard = TouchPasteSession { .init(pasteboardIO: pasteboardIO, close: { true }) }
+            let clipboard = TouchPasteSession(policy: .preserve) {
+                .init(pasteboardIO: pasteboardIO, close: { true })
+            }
             let running = try host(
                 timeout: 5, backend: backend, native: native, touchPaste: clipboard)
             let paths = running.paths, session = running.session, finished = running.finished
@@ -53,7 +55,9 @@ extension HostTests {
         for native in [true, false] {
             let backend = ControlledBackend(); backend.nativeTextFixture = native
             let pasteboardIO = TouchPasteTestIO(), original = pasteboardIO.items
-            let clipboard = TouchPasteSession { .init(pasteboardIO: pasteboardIO, close: { true }) }
+            let clipboard = TouchPasteSession(policy: .preserve) {
+                .init(pasteboardIO: pasteboardIO, close: { true })
+            }
             let running = try host(
                 timeout: 5, backend: backend, native: native, touchPaste: clipboard)
             let paths = running.paths, session = running.session, finished = running.finished
@@ -95,6 +99,16 @@ extension HostTests {
             XCTAssertEqual(stage["outcome"] as? String, "unknown")
             XCTAssertEqual((stage["error"] as? [String: Any])?["code"] as? String, "touch_paste_stage_failed")
             XCTAssertEqual((stage["observation"] as? [String: Any])?["ok"] as? Bool, false)
+            backend.failObservation = false
+            let token = try XCTUnwrap(clipboard.status["transactionID"] as? String)
+            let refreshed = try call(paths, session: session, op: "observe")
+            let current = try XCTUnwrap((refreshed["result"] as? [String: Any])?["observation"] as? String)
+            let finish = try call(paths, session: session, op: "text-finish",
+                                  fields: ["reference": current, "transaction": token])
+            XCTAssertEqual(finish["outcome"] as? String, "unknown")
+            XCTAssertEqual((finish["error"] as? [String: Any])?["code"] as? String, "native_pasteboard_uncertain")
+            XCTAssertEqual((finish["result"] as? [String: Any])?["pasteboardRestoreSkipped"] as? String,
+                           "not_requested")
             XCTAssertEqual(pasteboardIO.writes, 1)
             XCTAssertEqual(backend.inputCount, 0)
         }

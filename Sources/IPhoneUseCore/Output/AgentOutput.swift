@@ -66,6 +66,8 @@ public enum AgentOutput {
         summary["preInputDeadlineExceeded"] = details["preInputDeadlineExceeded"]
         summary["pasteboard"] = details["pasteboard"]
         summary["pasteboardRestoreAcknowledged"] = details["pasteboardRestoreAcknowledged"]
+        summary["pasteboardRestoreSkipped"] = details["pasteboardRestoreSkipped"]
+        summary["pasteboardPolicy"] = details["pasteboardPolicy"]
         addNextStep(to: &summary, action: action, details: details, observation: observation)
         if details["controlAvailable"] as? Bool == false,
             let recovery = details["recovery"] as? [String: Any],

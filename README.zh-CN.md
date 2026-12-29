@@ -151,6 +151,8 @@ iphone-use connect --device "$IOS_UDID" --mode runner
 
 坐标单位为**屏幕点**，不是截图像素。滑动方向表示手指移动方向。文本输入不会自动提交，需要时单独调用 `press`。文本限制、拖动参数与示例见[动作接口](docs/actions.md)。
 
+自动输入优先使用虚拟键盘。遇到不支持的文字时可能改用粘贴。**粘贴默认会覆盖 iPhone 剪贴板。** 详见[剪贴板隐私与可选保留方式](docs/privacy.zh-CN.md)。
+
 ## 本地实时预览
 
 Standard 和 Runner 均支持 Mac 只读窗口和浏览器预览，共用原生视频流，无需 Device Hub。

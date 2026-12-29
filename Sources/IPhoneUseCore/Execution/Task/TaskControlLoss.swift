@@ -29,7 +29,8 @@ enum TaskControlLoss: String {
                   ? "contactReleaseQueued" : "keyboardReleaseQueued"] as? Bool == true else { return nil }
         if facts["pasteboard"] != nil {
             guard operation == "type", facts["pasteShortcutQueued"] as? Bool == true else { return nil }
-            self = .finishPaste
+            let paste = facts["pasteboard"] as? TaskReply ?? [:]
+            self = KeyboardPasteReceipt.replacesOriginal(paste) ? .released : .finishPaste
         } else {
             self = .released
         }

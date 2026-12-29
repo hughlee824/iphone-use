@@ -2,6 +2,58 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension NativeEditorClipboardTests {
+    func testDirectPastesOnlyReadNewTextAndNeedNoIntermediateFinish() throws {
+        let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
+        let host = try makeHost(editorWorker(), clipboard: clipboard, transport: transport, policy: .replace)
+        let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
+        var tokens = Set<String>()
+        for (index, value) in ["第一段", "Emoji 🧪"].enumerated() {
+            clipboard.onRead = { [weak clipboard] in
+                XCTAssertEqual(clipboard?.writes, index + 1)
+            }
+            let capture = try host.backend.observe()
+            let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
+            let reply = try issue(host, "type-with-method", [
+                "reference": ref, "mode": "insert", "text": value, "textMethod": index == 0 ? "paste" : "auto"
+            ])
+            let facts = try XCTUnwrap(reply["result"] as? TaskReply)
+            XCTAssertEqual(facts["pasteShortcutQueued"] as? Bool, true)
+            let board = try XCTUnwrap(facts["pasteboard"] as? TaskReply)
+            XCTAssertEqual(board["policy"] as? String, "replace")
+            XCTAssertEqual(board["ownershipConfirmed"] as? Bool, true)
+            XCTAssertEqual(board["restorePending"] as? Bool, false)
+            tokens.insert(try XCTUnwrap(board["transactionID"] as? String))
+            XCTAssertNil(backend.upgradeBlocker)
+            XCTAssertEqual(clipboard.items.first?.flavors["public.text"], Data(value.utf8))
+            XCTAssertEqual(clipboard.writes, index + 1)
+            XCTAssertEqual(clipboard.reads, (index + 1) * 2)
+            XCTAssertEqual(clipboard.snapshots, (index + 1) * 5)
+        }
+        XCTAssertEqual(tokens.count, 2)
+        _ = backend.pasteboard?.close()
+        XCTAssertEqual(clipboard.writes, 2)
+    }
+
+    func testUncertainDirectWriteNeverQueuesShortcutOrRetries() throws {
+        for lostReply in [false, true] {
+            let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
+            clipboard.failWrite = lostReply
+            clipboard.unresolvedReads = lostReply ? 0 : 1
+            let host = try makeHost(editorWorker(), clipboard: clipboard, transport: transport, policy: .replace)
+            let capture = try host.backend.observe()
+            let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
+            let reply = try issue(host, "type-with-method", [
+                "reference": ref, "mode": "insert", "text": "Δ", "textMethod": "paste"
+            ])
+            let facts = try XCTUnwrap(reply["result"] as? TaskReply)
+            let board = try XCTUnwrap(facts["pasteboard"] as? TaskReply)
+            XCTAssertEqual(board["writeUncertain"] as? Bool, true)
+            XCTAssertNotEqual(facts["pasteShortcutQueued"] as? Bool, true)
+            XCTAssertTrue(transport.reports.isEmpty)
+            XCTAssertEqual(clipboard.writes, 1)
+        }
+    }
+
     private func backupEdit(_ text: String, clipboard: TouchPasteTestIO, delegated: Bool = true,
                             changing: Bool = false) throws -> (TaskReply, Int) {
         let transport = KeyboardTransport()

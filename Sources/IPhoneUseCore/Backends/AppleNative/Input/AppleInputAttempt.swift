@@ -176,7 +176,12 @@ final class AppleInputAttempt {
         if let pasteboardError = backend.pasteboardError {
             throw IPhoneUseError("native_pasteboard_unavailable", pasteboardError)
         }
-        if let board = backend.pasteboard, !board.restored || backend.pasteboardTransport == nil { return board }
+        if let board = backend.pasteboard {
+            if !board.finished { return board }
+            let next = board.nextTransaction()
+            backend.pasteboard = next
+            return next
+        }
         if backend.pasteboardTransport == nil {
             guard let tunnel = backend.tunnel else {
                 throw IPhoneUseError("native_pasteboard_unavailable", "Native tunnel is unavailable")
@@ -186,7 +191,7 @@ final class AppleInputAttempt {
         }
         guard let transport = backend.pasteboardTransport else { throw NativeInputFrames.stale }
         let board = NativeTextPasteboard(pasteboardIO: AppleTextPasteboardIO(
-            transport: transport, cancellation: backend.cancellation))
+            transport: transport, cancellation: backend.cancellation), policy: .configured)
         backend.pasteboard = board
         return board
     }

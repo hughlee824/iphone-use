@@ -46,7 +46,9 @@ struct TypeText: ParsableCommand {
             Both modes: touch-paste only stages literal text, without keyboard events; use oN and --mode\
              insert, then long-press/tap the visible Paste menu and text-finish after verification. Standard\
              only: auto prefers the keyboard, including Pinyin and multiline input where available, with\
-             clipboard fallback. keys sends up\
+             clipboard fallback. Clipboard input replaces the device clipboard and leaves the new text there\
+             by default. Set IPHONE_USE_PRESERVE_CLIPBOARD=1 before starting the host to request restoration.\
+             keys sends up\
              to 64 US-mapped ASCII characters through the active layout; paste inserts literal text via the\
              device clipboard (up to 4096 UTF-8 bytes).
             """
@@ -161,8 +163,8 @@ struct TextFinish: ParsableCommand {
         commandName: "text-finish",
         abstract:
             """
-            After visually verifying clipboard input (touch-paste in either mode, or native paste) and\
-             resolving any paste dialog, restore this transaction's clipboard backup without disconnecting.
+            After verifying the result, finish touch-paste or restore an opted-in clipboard backup.\
+             Standard keyboard paste with restorePending=false needs no text-finish.
             """
     )
     @OptionGroup var options: SessionOptions

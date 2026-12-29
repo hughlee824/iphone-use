@@ -42,7 +42,7 @@ both commands verify the original foreground responder before key dispatch and o
 
 A delegated search paste can also combine keyboard registration and the pre-staging check when the original, already focused editor and its exact text are known. If a successful post-staging check ages past 500 ms before any keystroke, the host can renew the focus and ownership evidence once within the same deadlines. This requires the same editor, display, AX reader, input connection and staged transaction. It never restages the clipboard or replays input. An expired second check or a mismatch stops dispatch. The checks report focus age and time spent verifying ownership and control in `preInputChecks`.
 
-For a delegated search, a promised clipboard flavor can be read once more before any write if the clipboard identity is unchanged. If the original still cannot be resolved, an already focused, empty search editor can use printable ASCII keys after a fresh preflight. An incomplete backup never permits a clipboard write. A pending transaction, uncertain dispatch, explicit single-step paste or non-ASCII input cannot switch to this fallback.
+With clipboard preservation enabled for a delegated search, a promised clipboard flavor can be read once more before any write if the clipboard identity is unchanged. If the original still cannot be resolved, an already focused, empty search editor can use printable ASCII keys after a fresh preflight. An incomplete backup never permits a clipboard write. A pending transaction, uncertain dispatch, explicit single-step paste or non-ASCII input cannot switch to this fallback.
 
 A focused
 editor may move partly offscreen. Typing and default Backspace stop if that editor becomes
@@ -55,7 +55,7 @@ reports `keyboard.serviceSource=rsd_registered`, `prepared=true` and the assigne
 The keyboard reports `keyboard.transport=shared_hid` and `keyboard.requiresMediaStream=false`.
 Registration requests service ID `0x100002001`. The host verifies the session's unique product name
 or matches the assigned ID in the create reply to the sole new inventory entry.
-For Chinese or explicit paste, the host opens a separate pasteboard service on the paired tunnel.
+For explicit paste or clipboard fallback, the host opens a separate pasteboard service on the paired tunnel.
 All key reports use the shared HID connection. Disconnect releases pressed keys and removes
 only the verified session keyboard before closing that connection. If the shared transport fails,
 reconnect before attempting further touch or keyboard input.
@@ -69,7 +69,11 @@ Check the actual editor after dispatch. The device can accept the connection and
 while the focused app receives no text.
 The initial standard session and its observation checks still use the regular standard backend.
 
-Standard `type` prefers key reports. With a native editor and a known system Pinyin layout, auto can also compose Chinese, select literal English, and continue with digits. A native text view with a newline key supports LF. The `ime-hid` receipt counts completed segments, selections and line breaks. No clipboard service is used for these keyboard edits. Editing shortcuts request selection or caret movement; the host cannot prove their app-specific effect. Explicit paste and clipboard fallback use a transaction that preserves the original clipboard in memory. `text-finish` restores it only while ownership still matches. Process crashes, lost replies and concurrent clipboard writers limit restoration guarantees.
+Standard `type` prefers key reports. With a native editor and a known system Pinyin layout, auto can also compose Chinese, select literal English, and continue with digits. A native text view with a newline key supports LF. The `ime-hid` receipt counts completed segments, selections and line breaks. No clipboard service is used for these keyboard edits. Editing shortcuts request selection or caret movement; the host cannot prove their app-specific effect.
+
+Default paste reads only the previous generation, writes the new text and checks the staged value and ownership before Command-V. It leaves the text on the device. `policy=replace` and `restorePending=false` let keyboard paste finish without `text-finish`. Explicit touch-paste still uses `text-finish` to end the menu transaction. The cleanup receipt records `pasteboardRestoreSkipped=not_requested` when no restore was requested.
+
+Set `IPHONE_USE_PRESERVE_CLIPBOARD=1` before launching a new host to opt into `policy=preserve`. Only this policy resolves the original items into memory and restores them at `text-finish` or orderly shutdown while ownership still matches. Process crashes, lost replies and concurrent clipboard writers limit restoration guarantees.
 
 Each visual pre-input stage for text compares a fresh image from the original source against the original observation. A request-relative dispatch budget prevents stale in-flight work; it does not expire an unchanged baseline merely because the agent spent time reasoning. Explicit caret exclusions are narrow, bound to the original observation, and never inferred from later differences. See [text commands](actions.md#实验性原生文字输入) and the [native text guard](native-text-phase-matching.md).
 

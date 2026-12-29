@@ -211,7 +211,9 @@ extension AppleDeviceBackend {
             "textFinishSupported": true, "textPrepareSupported": true,
             "rsdKeyboardSupported": true, "textCaretConfirmationSupported": true,
             "pressKeys": NativePressKey.allCases.map(\.rawValue),
-            "pasteboard": pasteboard?.status ?? ["restorePending": false], "runnerStarted": false,
+            "pasteboard": pasteboard?.status ?? [
+                "restorePending": false, "policy": NativeTextPasteboard.Policy.configured.rawValue
+            ], "runnerStarted": false,
             "axAutomation": axAutomation?.status ?? ["state": "not_started", "cleanupPending": false],
             "serviceTransport": config.nativeEndpointInventory == nil
                 ? "apple-coredevice-service-socket" : "apple-paired-tunnel",
@@ -326,7 +328,7 @@ extension AppleDeviceBackend {
         guard adaptiveExecution, !stopped, controlError == nil, let previous = hid, let openTaskHID,
               let cli, metadata["deviceID"] as? String == cli.device,
               metadata["sessionGeneration"] as? String == generation,
-              pasteboard == nil || pasteboard?.restored == true else { throw NativeHIDRecovery.unavailable }
+              pasteboard == nil || pasteboard?.finished == true else { throw NativeHIDRecovery.unavailable }
         self.openTaskHID = nil
         let replacement = try NativeHIDRecovery.replace(
             previous, display: metadata["displayUniqueID"] as? String, open: openTaskHID)

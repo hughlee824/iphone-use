@@ -26,7 +26,7 @@ extension AppleInputAttempt {
 
     var canStartSearchPaste: Bool {
         guard let previous = backend.pasteboard else { return true }
-        return previous.restored || (!previous.hasAttemptedWrite && previous.available)
+        return previous.finished || (!previous.hasAttemptedWrite && previous.available)
     }
 
     func checkInputControl() throws {

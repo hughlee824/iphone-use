@@ -136,7 +136,7 @@ extension TaskExecution {
                                from page: TaskPage) throws -> TaskPage {
         let loss = controlLoss(operation, reply: reply, source: page.frame.observation)
         if reply["outcome"] as? String == "not_dispatched" {
-            guard !hasInputEvidence || refusedBackup(operation, reply: reply, from: page) else {
+            guard !hasInputEvidence || refusedBeforeClipboardWrite(operation, reply: reply, from: page) else {
                 throw Self.failure(reply)
             }
             // A declined restore is not permission to act with the previous
@@ -180,16 +180,17 @@ extension TaskExecution {
             || (lastFacts["charactersQueued"] as? Int ?? 0) > 0 || lastFacts["transportStatus"] != nil
     }
 
-    // A diagnostic about reading the old clipboard does not mean that
-    // anything was written. This only classifies an explicit non-dispatch.
+    // A failure to read the generation or the optional backup precedes
+    // any SET. This only classifies an explicit non-dispatch.
     // It does not grant a retry, a new target or a continuation ticket.
-    private func refusedBackup(_ operation: String, reply: TaskReply, from page: TaskPage) -> Bool {
+    private func refusedBeforeClipboardWrite(_ operation: String, reply: TaskReply, from page: TaskPage) -> Bool {
         guard operation == "type", reply["ok"] as? Bool == false,
               (reply["error"] as? TaskReply)?["code"] as? String == "native_pasteboard_unavailable",
               lastFacts["sourceObservationID"] as? String == page.frame.observation,
               let info = lastFacts["pasteboard"] as? TaskReply,
               info["method"] as? String == "apple-pasteboard-hid-paste",
-              info["preparationPhase"] as? String == "read_original",
+              let phase = info["preparationPhase"] as? String,
+              ["snapshot_before_write", "read_original"].contains(phase),
               info["restorePending"] as? Bool == false, info["writeUncertain"] as? Bool == false,
               info["ownershipConfirmed"] as? Bool == false,
               info["transactionID"] == nil, info["sourceObservationID"] == nil else { return false }

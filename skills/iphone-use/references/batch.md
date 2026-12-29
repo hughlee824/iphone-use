@@ -2,7 +2,7 @@
 
 Use `batch` only with a current inspected observation, Standard mode and `batch=true` or **Standard batch: available**. Confirm the intended app, page and targets from that observation. Every step and its effect must already be authorized. Preserve client approvals. Group fields if only the completed form screenshot is needed. End a batch at each required screenshot and inspect it before continuing. Use individual calls for fresh decisions or separately required steps. Never batch submissions, sends, purchases, deletions or permission decisions.
 
-For text, the automatic method prefers the virtual keyboard, including system Pinyin candidates for supported mixed text. Unsupported layouts or characters can require the clipboard. Use individual actions if the user selects another method. The local plan stops starting operations after 45 seconds. An outstanding operation can finish later.
+For text, the automatic method prefers the virtual keyboard, including system Pinyin candidates for supported mixed text. Unsupported layouts or characters can require paste, which replaces the device clipboard by default. Use individual actions if the user selects another method. The local plan stops starting operations after 45 seconds. An outstanding operation can finish later.
 
 Choose **one** of the following patterns. The request holds 1–8 steps, at most 65,536 bytes of UTF-8 JSON. Use the current `oN` for the request and that observation's `eN` identifiers inside it.
 

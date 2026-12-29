@@ -90,7 +90,23 @@ final class TaskSearchInputTests: XCTestCase {
         XCTAssertEqual(host.fields[2]["reference"] as? String, "o2")
     }
 
-    func testOnlyUntouchedBackupReadRefusalsHaveNoPendingInput() throws {
+    func testDirectPasteNeedsTheTypedValueButNoTextFinish() throws {
+        let host = try TaskHarness()
+        let board: TaskReply = ["transactionID": UUID().uuidString, "restorePending": false, "policy": "replace",
+                                "writeUncertain": false, "ownershipConfirmed": true, "sourceObservationID": "o1"]
+        let initial = page(host, 1, value: "", keys: ["ABC", "DEF", "GHI"])
+        let typed = try host.reply(page(host, 2, value: phrase), source: "o1", facts: [
+            "pasteboard": board, "pasteShortcutQueued": true, "keyboardReleaseQueued": true
+        ])
+        host.replies = [try host.reply(initial), typed]
+        let control = try TaskController(entry: .local, fields: ["goal": "Filter", "queries": [phrase], "live": true])
+        let result = try host.continuous(control)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type"])
+        XCTAssertEqual(host.fields[1]["textMethod"] as? String, "paste")
+    }
+
+    func testOnlyUntouchedClipboardReadRefusalsHaveNoPendingInput() throws {
         let pending: [TaskReply] = [["restorePending": true], ["ownershipConfirmed": true], ["writeUncertain": true],
                                     ["transactionID": UUID().uuidString], ["preparationPhase": "write_payload"]]
         let effects: [TaskReply] = [["focusTapQueued": true], ["charactersQueued": 1], ["pasteShortcutQueued": true],
@@ -99,10 +115,12 @@ final class TaskSearchInputTests: XCTestCase {
         var cases: [(TaskReply, TaskReply)] = [([:], [:])]
         cases += pending.map { ($0, [:]) }
         cases += effects.map { ([:], $0) }
-        for (changes, extra) in cases {
+        for (phase, changes, extra) in ["read_original", "snapshot_before_write"].flatMap({ phase in
+            cases.map { (phase, $0.0, $0.1) }
+        }) {
             let uncertain = !changes.isEmpty || !extra.isEmpty
             let host = try TaskHarness()
-            var board: TaskReply = ["method": "apple-pasteboard-hid-paste", "preparationPhase": "read_original",
+            var board: TaskReply = ["method": "apple-pasteboard-hid-paste", "preparationPhase": phase,
                                     "restorePending": false, "ownershipConfirmed": false, "writeUncertain": false]
             board.merge(changes) { _, new in new }
             var facts: TaskReply = ["sourceObservationID": "o1", "controlAvailable": true,

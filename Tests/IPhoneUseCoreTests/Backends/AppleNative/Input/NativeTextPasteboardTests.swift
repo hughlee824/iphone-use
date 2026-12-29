@@ -99,7 +99,8 @@ final class NativeTextPasteboardTests: XCTestCase {
     func testIdentityQueriesDoNotResolveDataAndBackupStillRequiresAllFlavors() throws {
         let transport = PasteboardTransport()
         let board = NativeTextPasteboard(
-            pasteboardIO: AppleTextPasteboardIO(transport: transport, cancellation: NativeCancellation()))
+            pasteboardIO: AppleTextPasteboardIO(transport: transport, cancellation: NativeCancellation()),
+            policy: .preserve)
         try board.stage("test")
         XCTAssertEqual(
             transport.policies,
@@ -113,7 +114,8 @@ final class NativeTextPasteboardTests: XCTestCase {
         transport.items = [["types": ["public.text", "public.html"], "data": [:]]]
         transport.failResolvedRead = true
         let board = NativeTextPasteboard(
-            pasteboardIO: AppleTextPasteboardIO(transport: transport, cancellation: NativeCancellation()))
+            pasteboardIO: AppleTextPasteboardIO(transport: transport, cancellation: NativeCancellation()),
+            policy: .preserve)
         XCTAssertThrowsError(try board.stage("test"))
         XCTAssertEqual(transport.policies, ["allPromised", "allResolved"])
         XCTAssertEqual(board.status["preparationPhase"] as? String, "read_original")
@@ -126,7 +128,7 @@ final class NativeTextPasteboardTests: XCTestCase {
     }
 
     func testExplicitFinishIsBoundToLatestTransactionAndPostInputCapture() throws {
-        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         let before = ProcessInfo.processInfo.systemUptime
         try board.stage("ASCII", sourceObservationID: "o1")
         let first = (try XCTUnwrap(board.status["transactionID"] as? String))
@@ -148,13 +150,13 @@ final class NativeTextPasteboardTests: XCTestCase {
         _ = try board.finish(transaction: latest, observedAt: after)
         _ = board.close()
         XCTAssertEqual(pasteboardIO.cleanupWrites, 1)
-        XCTAssertTrue(board.restored)
+        XCTAssertTrue(board.finished)
         XCTAssertEqual(board.status["restorePending"] as? Bool, false)
         XCTAssertNil(board.preflightStatus)
         XCTAssertEqual(board.status["transactionID"] as? String, latest)
         // The next backend transaction uses a fresh manager and fresh backup.
         pasteboardIO.items = [.init(flavors: ["public.text": Data("new original".utf8)])]
-        let original = pasteboardIO.items, next = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let original = pasteboardIO.items, next = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         try next.stage("next")
         XCTAssertThrowsError(
             try next.finish(transaction: latest, observedAt: ProcessInfo.processInfo.systemUptime))
@@ -164,7 +166,8 @@ final class NativeTextPasteboardTests: XCTestCase {
 
     func testExplicitFinishNeverRetriesFailedRestoreOrOverwritesForeignOwner() throws {
         for foreignWriter in [false, true] {
-            let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+            let pasteboardIO = PasteboardIO()
+            let board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
             try board.stage("中文")
             let token = (try XCTUnwrap(board.status["transactionID"] as? String))
             if foreignWriter { pasteboardIO.count += 1 } else { pasteboardIO.failWrite = true }
@@ -182,7 +185,7 @@ final class NativeTextPasteboardTests: XCTestCase {
     func testSETReplyWithoutPayloadUsesPullForVerificationAndClearsExactly() throws {
         let transport = PasteboardTransport(), cancellation = NativeCancellation()
         let pasteboardIO = AppleTextPasteboardIO(transport: transport, cancellation: cancellation)
-        let board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         try board.stage("中文，🙂")
         try board.checkOwnership()
         XCTAssertEqual(transport.setCount, 1)
@@ -194,7 +197,7 @@ final class NativeTextPasteboardTests: XCTestCase {
         XCTAssertEqual(transport.setCount, 2)
     }
     func testAcknowledgedEmptyWriteWithoutEffectIsNotSuccessfulCleanup() throws {
-        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         try board.stage("中文")
         pasteboardIO.ignoreCleanup = true
         XCTAssertEqual(board.close()["pasteboardRestoreAcknowledged"] as? Bool, false)
@@ -234,7 +237,7 @@ final class NativeTextPasteboardTests: XCTestCase {
             NativeTextPasteboard.Item(flavors: ["public.utf8-plain-text": Data("original".utf8)])
         ]
         pasteboardIO.items = original
-        let board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         try board.stage("中文 A，🙂")
         XCTAssertEqual(pasteboardIO.items.first?.flavors["public.utf8-plain-text"], Data("中文 A，🙂".utf8))
         try board.checkOwnership()
@@ -251,7 +254,7 @@ final class NativeTextPasteboardTests: XCTestCase {
     }
 
     func testConcurrentWriterIsNotRestoredOverEvenWithIdenticalText() throws {
-        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         try board.stage("中文")
         pasteboardIO.count += 1 // A foreign writer may publish exactly the same bytes.
         XCTAssertThrowsError(try board.checkOwnership())
@@ -263,7 +266,7 @@ final class NativeTextPasteboardTests: XCTestCase {
     }
 
     func testLostWriteReplyDoesNotReplayOrAssumeCleanupOwnership() throws {
-        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         pasteboardIO.failWrite = true
         XCTAssertThrowsError(try board.stage("中文"))
         XCTAssertThrowsError(try board.stage("中文"))
@@ -274,13 +277,13 @@ final class NativeTextPasteboardTests: XCTestCase {
     }
 
     func testChangedBackupAndChangedPostWriteReadbackRefuseOwnership() throws {
-        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         pasteboardIO.onRead = { pasteboardIO.count += 1 }
         XCTAssertThrowsError(try board.stage("中文"))
         XCTAssertEqual(pasteboardIO.writes, 0)
         XCTAssertEqual(board.close()["pasteboardRestoreAcknowledged"] as? Bool, true)
 
-        let second = PasteboardIO(), secondBoard = NativeTextPasteboard(pasteboardIO: second)
+        let second = PasteboardIO(), secondBoard = NativeTextPasteboard(pasteboardIO: second, policy: .preserve)
         second.onRead = { if second.writes > 0 { second.count += 1 } }
         XCTAssertThrowsError(try secondBoard.stage("中文"))
         XCTAssertEqual(secondBoard.status["writeUncertain"] as? Bool, true)
@@ -290,7 +293,7 @@ final class NativeTextPasteboardTests: XCTestCase {
     }
 
     func testRestoreFailureIsReportedAndNeverRetried() throws {
-        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO)
+        let pasteboardIO = PasteboardIO(), board = NativeTextPasteboard(pasteboardIO: pasteboardIO, policy: .preserve)
         try board.stage("中文")
         pasteboardIO.failWrite = true
         XCTAssertEqual(board.close()["pasteboardRestoreAcknowledged"] as? Bool, false)
@@ -300,8 +303,54 @@ final class NativeTextPasteboardTests: XCTestCase {
 }
 
 extension NativeTextPasteboardTests {
+    func testDefaultPasteNeverResolvesTheOriginalOrRestoresOnFinishOrClose() throws {
+        let transport = PasteboardTransport()
+        transport.items = [["types": ["public.text", "public.html"],
+                            "data": ["public.text": ["data": Data()], "public.html": ["size": 12]]]]
+        let board = NativeTextPasteboard(
+            pasteboardIO: AppleTextPasteboardIO(transport: transport, cancellation: NativeCancellation()))
+        try board.stage("direct", sourceObservationID: "o1")
+        let token = try XCTUnwrap(board.stagedTransaction(for: "o1"))
+        XCTAssertEqual(board.status["restorePending"] as? Bool, false)
+        XCTAssertEqual(board.status["policy"] as? String, "replace")
+        try board.validateForPaste {}
+        board.endInputAttempt()
+        XCTAssertTrue(board.finished)
+        XCTAssertNil(board.preflightStatus)
+        let result = try board.finish(transaction: token, observedAt: ProcessInfo.processInfo.systemUptime)
+        XCTAssertEqual(result["pasteboardRestoreSkipped"] as? String, "not_requested")
+        XCTAssertEqual(board.close()["pasteboardRestoreAcknowledged"] as? Bool, true)
+        XCTAssertEqual(transport.setCount, 1)
+        XCTAssertEqual(transport.policies, ["allPromised", "allPromised", "allResolved", "allPromised",
+                                            "allPromised", "allResolved", "allPromised"])
+    }
+
+    func testDirectPasteCannotClaimAChangedPayloadOrRepeatAnUncertainWrite() throws {
+        for failure in ["write", "read", "replaced"] {
+            let clipboard = TouchPasteTestIO()
+            clipboard.failWrite = failure == "write"
+            clipboard.unresolvedReads = failure == "read" ? 1 : 0
+            let board = NativeTextPasteboard(pasteboardIO: clipboard)
+            var shortcut = false
+            XCTAssertThrowsError(try {
+                try board.stage("message")
+                try board.validateForPaste { clipboard.count += 1 }
+                shortcut = true
+            }())
+            XCTAssertFalse(shortcut)
+            XCTAssertEqual(clipboard.writes, 1)
+            if failure != "replaced" {
+                XCTAssertTrue(board.status["writeUncertain"] as? Bool == true)
+                XCTAssertThrowsError(try board.stage("message"))
+            }
+            board.endInputAttempt()
+            _ = board.close()
+            XCTAssertEqual(clipboard.writes, 1)
+        }
+    }
+
     func testAnotherClipboardWriterDuringGuardVerificationAndExpiredFinalReadBothPreventWrite() throws {
-        let board = PasteboardIO(), clipboard = NativeTextPasteboard(pasteboardIO: board)
+        let board = PasteboardIO(), clipboard = NativeTextPasteboard(pasteboardIO: board, policy: .preserve)
         let other = [NativeTextPasteboard.Item(flavors: ["public.text": Data("other".utf8)])]
         XCTAssertThrowsError(try clipboard.stage("fixture", beforeWrite: {
             board.items = other
@@ -315,7 +364,7 @@ extension NativeTextPasteboardTests {
     }
 
     func testPreviewRevocationWhileReadingDoesNotStageOrCreateClipboardOwnership() throws {
-        let board = PasteboardIO(), clipboard = NativeTextPasteboard(pasteboardIO: board)
+        let board = PasteboardIO(), clipboard = NativeTextPasteboard(pasteboardIO: board, policy: .preserve)
         var valid = true
         board.onRead = { valid = false }
         XCTAssertThrowsError(try clipboard.stage("fixture", sourceObservationID: "o1", beforeWrite: {

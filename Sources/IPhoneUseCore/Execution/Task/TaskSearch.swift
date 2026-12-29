@@ -224,8 +224,8 @@ extension TaskExecution {
         if controller?.entry == .delegated { controller?.edits[step.text] = proof }
         let typed = try confirmEdit(proof, on: edited, allowReadback: readback)
         var finished = typed
-        if let transaction {
-            finished = try send("text-finish", ["transaction": transaction], from: typed)
+        if let token = transaction?.finishTransaction {
+            finished = try send("text-finish", ["transaction": token], from: typed)
             lastInputUnresolved = false
             if controller?.entry != .delegated || !step.submit {
                 return try confirmEdit(proof, on: finished, allowReadback: false)
