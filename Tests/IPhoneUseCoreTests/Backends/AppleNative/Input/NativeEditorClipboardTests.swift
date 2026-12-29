@@ -211,7 +211,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         return SessionHost(config: config, paths: paths, backend: backend)
     }
 
-    func editorWorker(search: Bool = false) throws -> NativeObservationWorker {
+    func editorWorker(search: Bool = false, keyboard: String = "") throws -> NativeObservationWorker {
         // Keep both editors and the title's identity fixed. Only the staged write changes the title.
         try worker(startup: "responder = '1'", behavior: """
             def node(i, role, label, y):
@@ -238,6 +238,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
                          collectionStrategy='full_tree_candidate_visibility_keyboard_batch_v1',
                          visibilityCoverage='semantic_candidates', candidateCount=3, keyboardBatchedCandidateCount=0,
                          textResponder=dict(pid=4, objectID=responder))
+            \(keyboard)
             if os.path.exists(__file__ + '.partial'):
                 for child in children: child['attributes'].pop('2025', None)
                 value.update(visibilityCoverage='unavailable', candidateCount=None,

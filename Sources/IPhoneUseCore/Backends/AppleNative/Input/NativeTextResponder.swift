@@ -61,21 +61,27 @@ struct NativeTextResponder: Equatable {
     }
 
     func matchesFocus(_ snapshot: AXPSnapshot, source: [String: Any], screen: CGRect) -> Bool {
+        focusedNode(snapshot, source: source, screen: screen) != nil
+    }
+
+    // Resolve the current node once. Duplicate paths can move or coalesce between AX reads.
+    func focusedNode(_ snapshot: AXPSnapshot, source: [String: Any], screen: CGRect) -> AXNode? {
         // Live preflight decodes AX directly, without the capture's axStatus/sourceTruncated checks.
         guard source["displayRotation"] as? String == "rot0", source["nativeRotation"] as? String == "rot0",
             snapshot.screen == screen, snapshot.displayID == source["displayID"] as? UInt64,
             snapshot.displayUniqueID == nil || snapshot.displayUniqueID == source["displayUniqueID"] as? String,
-            (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) == 0 else { return false }
+            (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) == 0 else { return nil }
         if let insertAlias {
             let current = Self.focusedInsert(nodes: snapshot.nodes, collection: snapshot.collection,
                 screen: screen, cleanup: snapshot.cleanup, bundle: snapshot.bundle)
-            return current?.insertAlias?.window == insertAlias.window && sameEditor(as: current)
+            guard let live = current?.insertAlias, live.window == insertAlias.window,
+                  sameEditor(as: current) else { return nil }
+            return snapshot.nodes[live.index]
         }
-        guard !snapshot.hasPartialCandidates,
-            let current = Self(nodes: snapshot.nodes, cleanup: snapshot.cleanup, bundle: snapshot.bundle,
-                                 selecting: nil),
-            current.visibleField(on: ScreenRect(screen)) != nil else { return false }
-        return sameEditor(as: current)
+        guard !snapshot.hasPartialCandidates, let node = AXNode.keyboardFocus(in: snapshot.nodes),
+              let current = Self(node: node, cleanup: snapshot.cleanup, bundle: snapshot.bundle, insertAlias: nil),
+              current.visibleField(on: ScreenRect(screen)) != nil, sameEditor(as: current) else { return nil }
+        return node
     }
 
     func sameEditor(as other: Self?) -> Bool {

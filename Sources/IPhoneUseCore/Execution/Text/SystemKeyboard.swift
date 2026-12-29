@@ -48,7 +48,12 @@ struct SystemKeyboard: Codable {
     }
 
     static func project(_ nodes: [AXNode], screen: CGRect, png: Data? = nil) -> Self? {
-        guard let input = AXNode.keyboardFocus(in: nodes), let pid = input.confirmedLocalProcessID,
+        guard let input = AXNode.keyboardFocus(in: nodes) else { return nil }
+        return project(nodes, input: input, screen: screen, png: png)
+    }
+
+    static func project(_ nodes: [AXNode], input: AXNode, screen: CGRect, png: Data? = nil) -> Self? {
+        guard let pid = input.confirmedLocalProcessID,
               ["search_field", "text_field", "text_view"].contains(input.role) else { return nil }
         let keys = keyLabels(nodes, owner: pid)
         let cells = nodes.filter { node in
