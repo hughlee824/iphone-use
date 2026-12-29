@@ -137,7 +137,7 @@ extension AppleInputAttempt {
             let snapshot = try? AXPSnapshot.decode(payload, device: cli.device) else {
             throw focusFailure("Cannot verify the current foreground editor")
         }
-        let confirmed = editor.matchesFocus(snapshot, source: target.context, screen: screenContext.screen.cgRect)
+        let confirmed = matchFocus(editor, in: snapshot, stage: stage)
             && (!confirmEditor || payload["editorConfirmed"] as? Bool == true)
             && action.matchesEditorValue(snapshot.nodes, editor: editor, empty: plan?.empty == true)
         let comparison = editorContext?.compare(snapshot.nodes, collection: snapshot.collection)
@@ -158,6 +158,17 @@ extension AppleInputAttempt {
         }
         if stage != "after_keyboard_registration" { budget.focusCheckUptime = cutoff }
         return facts
+    }
+
+    private func matchFocus(_ editor: NativeTextResponder, in snapshot: AXPSnapshot, stage: String) -> Bool {
+        let screen = screenContext.screen.cgRect
+        guard let focused = editor.focusedNode(snapshot, source: target.context, screen: screen) else { return false }
+        // Keep the baseline within this edit. Do not add editor contents to the receipt.
+        if stage == "before_input", case .composition = textInput {
+            valueBeforeComposition = focused.attributes["textState"] as? String == "empty"
+                ? "" : focused.value as? String
+        }
+        return true
     }
 
     private func textFocusFrame(budget: NativeCaptureBudget, hit point: CGPoint? = nil) throws -> CapturedObservation {

@@ -51,6 +51,27 @@ final class KeyboardCompositionTests: XCTestCase {
         XCTAssertEqual((facts["composition"] as? [String: Int])?["selections"], 2)
     }
 
+    func testOnlyNewlyInsertedWordsCanReplaceCandidateSelection() throws {
+        let plan = try XCTUnwrap(KeyboardTextPlan("北京7", layout: layout))
+        for (before, value, needsChoice) in [
+            ("北京", "beijing北京", true), ("北京", "北京北京", false),
+            ("起点🌲北京", "起点🌲beijing北京", true), ("起点🌲末尾", "起点🌲北京末尾", false),
+            ("末尾", "末尾北京", false), ("北方", "北京北方", false), ("北方", "北京", false)
+        ] {
+            var sent = [[UInt8]]()
+            let engine = KeyboardComposition(mode: "insert", originalValue: before, read: {
+                self.view(value, ["背景", "北京"])
+            }, send: {
+                guard case .keys(let reports, _, _) = $0 else { throw NativeInputFrames.stale }
+                sent += reports
+                return [:]
+            })
+            _ = try engine.run(plan)
+            let sequence = needsChoice ? "beijing27" : "beijing7"
+            XCTAssertEqual(sent, try NativeKeyboard.keys(for: sequence, mode: "insert"), value)
+        }
+    }
+
     func testSelectsMethodForEntirePayloadBeforeFirstKey() throws {
         for text in ["Hello🙂", "文字\t", "abc\r\n", "é", "\u{2028}", ""] {
             XCTAssertNil(KeyboardTextPlan(text, layout: layout))

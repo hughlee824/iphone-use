@@ -20,6 +20,7 @@ final class KeyboardComposition {
     private let send: (Operation) throws -> Facts
     private let clock: () -> TimeInterval
     private let mode: String
+    private let originalValue: String?
     private var reports = 0
     private var touches = 0
     private var scrolls = 0
@@ -31,9 +32,11 @@ final class KeyboardComposition {
     private var editingQueued = false
     private var started: TimeInterval = 0
 
-    init(mode: String, read: @escaping () throws -> View, send: @escaping (Operation) throws -> Facts,
+    init(mode: String, originalValue: String? = nil,
+         read: @escaping () throws -> View, send: @escaping (Operation) throws -> Facts,
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.mode = mode
+        self.originalValue = originalValue
         self.read = read
         self.send = send
         self.clock = clock
@@ -132,12 +135,24 @@ final class KeyboardComposition {
         }
     }
 
+    // Inserting before existing text can leave the requested word at the end
+    // while its new spelling is still active. Compare just the edited span.
+    private func echoes(_ remaining: Substring, in value: String?) -> Bool {
+        guard let value else { return false }
+        guard mode == "insert", let before = originalValue, !before.isEmpty else {
+            return value.hasSuffix(remaining)
+        }
+        if value.hasSuffix(remaining), !before.hasSuffix(remaining) { return true }
+        let untouched = zip(value.reversed(), before.reversed()).prefix(while: ==).count
+        return value.dropLast(untouched).hasSuffix(remaining)
+    }
+
     private func choice(_ remaining: Substring, literal: Bool) throws -> KeyboardSelection? {
         var pages = KeyboardPages()
         var idleReads = 0
         while idleReads < 3 {
             let view = try observe()
-            let echo = view.value?.hasSuffix(remaining) == true
+            let echo = echoes(remaining, in: view.value)
             if echo && !literal { return nil }
             if let keyboard = view.keyboard {
                 if let choice = KeyboardSelection(remaining, literal: literal, keyboard: keyboard) { return choice }

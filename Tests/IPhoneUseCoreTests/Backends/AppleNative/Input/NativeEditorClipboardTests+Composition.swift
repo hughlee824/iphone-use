@@ -37,10 +37,16 @@ extension NativeEditorClipboardTests {
         try checkAliasComposition(committed: true)
     }
 
-    private func checkAliasComposition(committed: Bool) throws {
+    func testPinyinBeforeAnExistingCopyUsesTheActualEdit() throws {
+        try checkAliasComposition(committed: false, existing: "中")
+        try checkAliasComposition(committed: true, existing: "中")
+    }
+
+    private func checkAliasComposition(committed: Bool, existing: String = "") throws {
         let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
         let reader = try editorWorker(search: true, keyboard: """
             field = children[0]
+            field['attributes']['2006'] = '\(existing)'
             window = node('5', 'UIWindow', '', 0)
             window['attributes'] = {'5003':'UIWindow', '5004':'UIWindow',
                                     '2003':dict(x=0, y=0, width=390, height=844)}
@@ -50,8 +56,9 @@ extension NativeEditorClipboardTests {
             if os.path.exists(__file__ + '.composing'):
                 paths = [key, field, field]
                 if \(committed ? "True" : "False"):
-                    field['attributes']['2006'] = '中'
+                    field['attributes']['2006'] = '中\(existing)'
                 else:
+                    field['attributes']['2006'] = 'zhong\(existing)'
                     cell = node('7', 'UICollectionViewCell', '', 510)
                     cell['attributes'].update({'5003':'TUICandidateCell', '5019':'中'})
                     paths.append(cell)

@@ -27,7 +27,7 @@ extension AppleInputAttempt {
         }
         // Leave time for the command's final observation on the session socket.
         let deadline = timing.dispatchDeadline + 25
-        let driver = KeyboardComposition(mode: mode, read: {
+        let driver = KeyboardComposition(mode: mode, originalValue: valueBeforeComposition, read: {
             let (snapshot, input) = try self.keyboardSnapshot(editor, until: deadline)
             let keyboard = SystemKeyboard.project(snapshot.nodes, input: input, screen: snapshot.screen)
             return KeyboardComposition.View(keyboard: keyboard, value: input.value as? String)
