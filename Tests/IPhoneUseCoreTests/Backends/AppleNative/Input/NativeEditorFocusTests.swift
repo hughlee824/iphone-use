@@ -3,9 +3,9 @@ import IPhoneUseRunnerSupport
 @testable import IPhoneUseCore
 
 final class NativeEditorFocusTests: XCTestCase {
-    private let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
     private let lease = UUID().uuidString
-    private let source: [String: Any] = [
+    let source: [String: Any] = [
         "displayID": UInt64(1), "displayUniqueID": "main", "displayRotation": "rot0", "nativeRotation": "rot0"
     ]
 
@@ -19,7 +19,7 @@ final class NativeEditorFocusTests: XCTestCase {
                       attributes: attributes.merging(changes) { _, new in new })
     }
 
-    private func original() throws -> NativeTextResponder {
+    func original() throws -> NativeTextResponder {
         let capture = CapturedObservation(nodes: [field()], metadata: [
             "axStatus": "available", "axApplicationBundleId": "test.app",
             "axCleanup": ["connectionLease": ["generation": lease]]
@@ -27,8 +27,8 @@ final class NativeEditorFocusTests: XCTestCase {
         return try XCTUnwrap(NativeTextResponder(capture))
     }
 
-    private func snapshot(_ nodes: [AXNode], bundle: String = "test.app", generation: String? = nil,
-                          omitted: Int = 0, coverage: String = "semantic_candidates") -> AXPSnapshot {
+    func snapshot(_ nodes: [AXNode], bundle: String = "test.app", generation: String? = nil,
+                  omitted: Int = 0, coverage: String = "semantic_candidates") -> AXPSnapshot {
         AXPSnapshot(nodes: nodes, bundle: bundle, screen: screen, displayID: 1, displayUniqueID: "main",
                     started: 1, finished: 2, cleanup: ["connectionLease": ["generation": generation ?? lease]],
                     collection: ["omittedSupplementalCandidateCount": omitted, "visibilityCoverage": coverage])
@@ -102,8 +102,8 @@ final class NativeEditorFocusTests: XCTestCase {
             "axCleanup": ["connectionLease": ["generation": lease]]
         ], screenshot: Data())
         XCTAssertNil(NativeTextResponder(capture))
-        XCTAssertNil(NativeTextResponder(capture, selecting: covered, preparingKeyboard: true))
-        let bound = try XCTUnwrap(NativeTextResponder(capture, preparingKeyboard: true))
+        XCTAssertNil(NativeTextResponder(capture, selecting: covered, use: .keyboardSetup))
+        let bound = try XCTUnwrap(NativeTextResponder(capture, use: .keyboardSetup))
         XCTAssertFalse(bound.matchesFocus(snapshot([covered, key]), source: source, screen: screen))
         let other = field(["nativeElement": ["pid": 4, "objectID": "22"]])
         XCTAssertFalse(bound.matchesFocus(snapshot([other]), source: source, screen: screen))
