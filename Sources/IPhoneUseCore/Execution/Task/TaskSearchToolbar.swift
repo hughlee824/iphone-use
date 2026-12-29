@@ -2,8 +2,6 @@ import Foundation
 import IPhoneUseRunnerSupport
 
 extension TaskSearchAccessory {
-    static let conflictingKeys: Set<String> = ["send", "post", "发送", "傳送", "送出", "发布", "發佈", "submit"]
-
     // A custom keyboard may mark its action key as offscreen. Treat its role
     // only as corroboration for a separately visible, same-process button.
     static func alternative(_ nodes: [AXNode], keys: [AXNode], editor: AXNode,
@@ -11,12 +9,14 @@ extension TaskSearchAccessory {
         guard let traits = (editor.attributes["nativeAttributes"] as? TaskReply)?["2004"] as? NSNumber,
               CFGetTypeID(traits) != CFBooleanGetTypeID(), traits.uint64Value & 0x1000000 == 0,
               let process = editor.processIDUnlessExternal,
-              !nodes.contains(where: { $0.role == "key" && conflictingKeys.contains(TaskString.key($0.label)) })
+              !nodes.contains(where: {
+                  $0.role == "key" && SystemKeyboard.submitKeys.contains(TaskString.key($0.label))
+              })
         else { return nil }
         let actions = nodes.filter {
             guard $0.role == "button", let box = NativeTextResponder.rect($0),
                   $0.attributes["hidden"] as? Bool != true, abs(box.midY - button.midY) < 12 else { return false }
-            return box.intersects(button) || conflictingKeys.contains(TaskString.key($0.label))
+            return box.intersects(button) || SystemKeyboard.submitKeys.contains(TaskString.key($0.label))
         }
         guard !actions.isEmpty, actions.allSatisfy({
             TaskTarget.isSearch($0.label) && $0.processIDUnlessExternal == process &&

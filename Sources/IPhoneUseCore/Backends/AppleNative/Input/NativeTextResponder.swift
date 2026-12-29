@@ -12,12 +12,21 @@ struct NativeTextResponder: Equatable {
     let field: ScreenRect
     let insertAlias: InsertAlias?
 
-    init?(_ capture: CapturedObservation, selecting selected: AXNode? = nil) {
+    init?(_ capture: CapturedObservation, selecting selected: AXNode? = nil, preparingKeyboard: Bool = false) {
         let metadata = capture.metadata
         guard metadata["axStatus"] as? String == "available", metadata["sourceTruncated"] as? Bool != true,
             let cleanup = metadata["axCleanup"] as? [String: Any],
             let bundle = metadata["axApplicationBundleId"] as? String else { return nil }
-        self.init(nodes: capture.nodes, cleanup: cleanup, bundle: bundle, selecting: selected)
+        // The software keyboard can mark the focused editor as covered. Bind
+        // only its identity here. The existing live read after registration
+        // still requires that same editor to be visible before sending a key.
+        if preparingKeyboard, selected == nil, let node = AXNode.keyboardFocus(in: capture.nodes),
+           node.attributes["visible"] as? Bool == false, node.attributes["hidden"] as? Bool != true,
+           let pid = node.confirmedLocalProcessID, !SystemKeyboard.keyLabels(capture.nodes, owner: pid).isEmpty {
+            self.init(node: node, cleanup: cleanup, bundle: bundle, insertAlias: nil, coveredByKeyboard: true)
+        } else {
+            self.init(nodes: capture.nodes, cleanup: cleanup, bundle: bundle, selecting: selected)
+        }
     }
 
     private init?(nodes: [AXNode], cleanup: [String: Any], bundle: String, selecting selected: AXNode?) {
@@ -36,12 +45,13 @@ struct NativeTextResponder: Equatable {
         self.init(node: node, cleanup: cleanup, bundle: bundle, insertAlias: nil)
     }
 
-    init?(node: AXNode, cleanup: [String: Any], bundle: String, insertAlias: InsertAlias?) {
+    init?(node: AXNode, cleanup: [String: Any], bundle: String, insertAlias: InsertAlias?,
+          coveredByKeyboard: Bool = false) {
         guard !bundle.isEmpty, let connection = cleanup["connectionLease"] as? [String: Any],
             let lease = connection["generation"] as? String, UUID(uuidString: lease) != nil,
             ["text_field", "search_field", "text_view"].contains(node.role),
             node.attributes["externalProcessReference"] as? Bool != true, node.enabled != false,
-            node.attributes["visible"] as? Bool != false,
+            coveredByKeyboard || node.attributes["visible"] as? Bool != false,
             let element = node.attributes["nativeElement"] as? [String: Any],
             let pid = element["pid"] as? Int, pid > 0, let objectID = element["objectID"] as? String,
             let number = UInt64(objectID), number > 0, let field = Self.rect(node) else { return nil }
@@ -51,21 +61,27 @@ struct NativeTextResponder: Equatable {
     }
 
     func matchesFocus(_ snapshot: AXPSnapshot, source: [String: Any], screen: CGRect) -> Bool {
+        focusedNode(snapshot, source: source, screen: screen) != nil
+    }
+
+    // Resolve the current node once. Duplicate paths can move or coalesce between AX reads.
+    func focusedNode(_ snapshot: AXPSnapshot, source: [String: Any], screen: CGRect) -> AXNode? {
         // Live preflight decodes AX directly, without the capture's axStatus/sourceTruncated checks.
         guard source["displayRotation"] as? String == "rot0", source["nativeRotation"] as? String == "rot0",
             snapshot.screen == screen, snapshot.displayID == source["displayID"] as? UInt64,
             snapshot.displayUniqueID == nil || snapshot.displayUniqueID == source["displayUniqueID"] as? String,
-            (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) == 0 else { return false }
+            (snapshot.collection["omittedSupplementalCandidateCount"] as? Int ?? 0) == 0 else { return nil }
         if let insertAlias {
             let current = Self.focusedInsert(nodes: snapshot.nodes, collection: snapshot.collection,
                 screen: screen, cleanup: snapshot.cleanup, bundle: snapshot.bundle)
-            return current?.insertAlias?.window == insertAlias.window && sameEditor(as: current)
+            guard let live = current?.insertAlias, live.window == insertAlias.window,
+                  sameEditor(as: current) else { return nil }
+            return snapshot.nodes[live.index]
         }
-        guard !snapshot.hasPartialCandidates,
-            let current = Self(nodes: snapshot.nodes, cleanup: snapshot.cleanup, bundle: snapshot.bundle,
-                                 selecting: nil),
-            current.visibleField(on: ScreenRect(screen)) != nil else { return false }
-        return sameEditor(as: current)
+        guard !snapshot.hasPartialCandidates, let node = AXNode.keyboardFocus(in: snapshot.nodes),
+              let current = Self(node: node, cleanup: snapshot.cleanup, bundle: snapshot.bundle, insertAlias: nil),
+              current.visibleField(on: ScreenRect(screen)) != nil, sameEditor(as: current) else { return nil }
+        return node
     }
 
     func sameEditor(as other: Self?) -> Bool {

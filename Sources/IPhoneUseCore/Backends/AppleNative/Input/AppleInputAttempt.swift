@@ -35,6 +35,7 @@ final class AppleInputAttempt {
     var registeredKeyboardDuringInput = false
     var focusTapQueued = false
     var editorContext: NativeEditorContext?
+    var valueBeforeComposition: String?
     var captures = 0
     var preInputChecks: [[String: Any]] = []
     var inputBudget: NativeCaptureBudget?
@@ -88,6 +89,7 @@ final class AppleInputAttempt {
     func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
         try prepareControls()
+        if let plan = keyboardTextPlan() { textInput = .composition(plan) }
         let check = try checkBeforeInput()
         do {
             return inputReceipt(try dispatch(onInputStarted: onInputStarted), check: check)

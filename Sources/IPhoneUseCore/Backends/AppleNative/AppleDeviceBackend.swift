@@ -204,6 +204,7 @@ extension AppleDeviceBackend {
             "keyboard": hid?.keyboardStatus ?? [:],
             "textInputMethods": [
                 "asciiHID": control.available,
+                "imeHID": control.available,
                 "unicodePasteboard": control.available && pasteboardError == nil
                     && (pasteboard?.available ?? true)
             ], "textMethodSelection": ["auto", "keys", "paste"], "textModes": ["insert", "replace", "append"],

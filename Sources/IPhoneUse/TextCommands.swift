@@ -45,7 +45,8 @@ struct TypeText: ParsableCommand {
             """
             Both modes: touch-paste only stages literal text, without keyboard events; use oN and --mode\
              insert, then long-press/tap the visible Paste menu and text-finish after verification. Standard\
-             only: auto uses keys for single-line ASCII and paste for Unicode or multiline text; keys sends up\
+             only: auto prefers the keyboard, including Pinyin and multiline input where available, with\
+             clipboard fallback. keys sends up\
              to 64 US-mapped ASCII characters through the active layout; paste inserts literal text via the\
              device clipboard (up to 4096 UTF-8 bytes).
             """

@@ -121,7 +121,7 @@ final class TaskDirectSearchTests: XCTestCase {
             var page = host.frame(index)
             page.keyboard = true
             page.axLease = "new"
-            if useReturn { page.inputKeyboard = TaskKeyboard(pinyin: false, choices: [], searchAction: true) }
+            if useReturn { page.inputKeyboard = SystemKeyboard(pinyin: false, choices: [], searchAction: true) }
             page.searchHint = TaskSearchAccessory(field: item.rect, value: value, clear: nil, responder: item,
                                                   submit: submit, suggestions: [],
                                                   toolbar: useReturn ? .readback : .visual)

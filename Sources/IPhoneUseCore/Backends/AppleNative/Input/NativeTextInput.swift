@@ -2,6 +2,7 @@ import Foundation
 
 enum NativeTextInput {
     case keyboard([[UInt8]])
+    case composition(KeyboardTextPlan)
     case pasteboard(String)
     case clear
 
@@ -23,7 +24,7 @@ enum NativeTextInput {
                 "native_text_unsupported",
                 "Use 1...4096 UTF-8 bytes without control keys; LF/CR require auto or paste")
         }
-        // Even ASCII line breaks are pasted literally, never sent as Return.
+        // Initial route only. Auto can switch to a keyboard plan when the native editor and layout are known.
         if method == "keys" || (method == "auto" && text.utf8.allSatisfy({ (32...126).contains($0) })) {
             self = .keyboard(try NativeKeyboard.keys(for: text, mode: "insert"))
         } else {
@@ -31,6 +32,18 @@ enum NativeTextInput {
         }
     }
     var usesPasteboard: Bool { if case .pasteboard = self { return true }; return false }
+
+    // Resolve auto only after focus, before any clipboard transaction or editing
+    // shortcut. Explicit methods never need a layout lookup.
+    func keyboardPlan(for text: String, method: String?, using layout: () -> SystemKeyboard.Layout)
+        -> KeyboardTextPlan? {
+        guard !text.isEmpty, method == nil || method == "auto" else { return nil }
+        let current = layout()
+        guard current.pinyin || (current.lineBreak && text.contains("\n")),
+              let plan = KeyboardTextPlan(text, layout: current) else { return nil }
+        if case .keyboard = self, plan.pieces.count == 1, case .keys = plan.pieces.first { return nil }
+        return plan
+    }
 }
 
 // Current observations are comparison baselines. Agent thinking time is not an

@@ -68,6 +68,16 @@ struct NativeSwipePlan {
         return SwipeMotion(velocity: min(2500, max(SwipeMotion().velocity, pixels / 0.4)))
     }
 
+    /// Move by less than one keyboard viewport so a clipped row is never skipped.
+    init(candidateGrid: ScreenRect, screen: ScreenRect, rotation: String) throws {
+        let (from, destination) = KeyboardPages.drag(in: candidateGrid)
+        start = try NativeCoordinateMapper.map(from, screen: screen, rotation: rotation)
+        end = try NativeCoordinateMapper.map(destination, screen: screen, rotation: rotation)
+        movementDuration = 0.32
+        motion = SwipeMotion(velocity: (from.y - destination.y) / movementDuration, holdDuration: 0.12)
+        easeOutForReading = true
+    }
+
     init(gesture: CoordinateGesture, rotation: String = "rot0", reading: Bool = false) throws {
         try gesture.validate(kind: "swipe")
         guard let end = gesture.end, var motion = gesture.motion else {

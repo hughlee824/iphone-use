@@ -24,7 +24,7 @@ struct NativeEditorCheck {
         // A paste has its own independent check after staging. Plain key input can share
         // registration and dispatch checks only for an already focused, empty editor.
         switch input {
-        case .keyboard: return stage == "before_input" && empty
+        case .keyboard, .composition: return stage == "before_input" && empty
         case .pasteboard: return stage == "before_clipboard"
         default: return false
         }

@@ -6,8 +6,11 @@ Read this once before native text input. Reuse the established executable, execu
 
 Standard mode registers its USB/RSD keyboard on the first keyboard-backed `type`, `press` or
 `text-prepare`. With `keyboard.requiresMediaStream=false`, leave any preview running during
-input. When preview is off, typing still works. The prepared keyboard handles printable single-line ASCII as key
-reports and Unicode or multiline text as a clipboard paste. Inspect the resulting field.
+input. When preview is off, typing still works. Leave the input method on auto. The keyboard can
+type printable ASCII, select Chinese and literal English from the active system Pinyin keyboard,
+mix these with digits, and insert line breaks in a native multiline editor with a newline key.
+Let the host choose candidates. App search suggestions can change and do not confirm text input.
+Unsupported text or layouts can still use the clipboard. Inspect the resulting field.
 
 These instructions cover keyboard input. For [touch-paste](touch-paste.md) in either orientation, use `oN` with `insert` and omit all rectangles. Skip keyboard preparation for that method.
 
@@ -15,7 +18,7 @@ These instructions cover keyboard input. For [touch-paste](touch-paste.md) in ei
 
 Check `result.support.actionTargets.type` in the existing `connect` receipt. With `focused_native_editor`, use the latest `oN` directly in either case below. Omit `--field-rect` and `--caret-rect`. No separate `text-prepare` is needed.
 
-- **Complete AX.** Exactly one native editor reports `keyboard_focus=true` and the screenshot confirms the intended field is at least partly visible.
+- **Complete AX.** Exactly one native editor reports `keyboard_focus=true` and the screenshot confirms the intended field is at least partly visible. With the software keyboard open, AX can mark that editor as covered. The host follows its identity through keyboard registration and checks live focus before typing.
 - **Partial AX with `focused_insert=eN` in the current header.** The host resolved repeated paths to one focused editor. Confirm that editor is the intended field, visible and unobstructed in the screenshot. Use `oN` for nonempty `insert` only, without another observation. The node stays inspect-only. This exception excludes switching fields, `append`, `replace`, clearing and Backspace.
 
 For other AX-based edits, observe again on `ax=partial`, `ax=unavailable`, `refs=inspect_only` or `truncated=true`. Neither `keyboard_focus_at_capture` nor a row showing `keyboard_focus=true` alone enables input on a partial tree. Stop if the new observation still lacks the evidence required for the intended edit. A single `[eN?]` marks unknown visibility for that node only.
@@ -49,7 +52,9 @@ To clear the whole field, prefer empty-string replacement. In Codex, pass `mode=
 
 Inspect the returned PNG and AX even when the HID outcome is `unknown`. The virtual keyboard sends Command-V for clipboard input. An app can also request clipboard access later, even after the original contents have been restored. If a paste permission dialog appears, resolve it within the user's authorization and inspect the result. Permission approval alone cannot establish that text reached the field. If the editor closed or the text is hidden, use bounded UI recovery to reopen the same draft and verify it without typing again or submitting to test the result.
 
-Unicode and multiline auto input use a clipboard transaction. Never discard unbacked content without explicit permission. When `action.result.pasteboard.restorePending=true` (under `result` without `--observe`), use `text-finish oN --transaction TRANSACTION_ID --agent-output` with the current observation and returned transaction ID **only after seeing the intended text**. This asserts caller verification and restores the transaction. Inspect its new observation before submitting or editing again. If verification remains impossible, report the uncertainty and disconnect an owned session for pending clipboard cleanup.
+An `ime-hid` receipt describes keyboard composition. If it stops partway, inspect the current text and candidates before deciding what remains. Never replay uncertain input. Keyboard-only edits have no clipboard transaction.
+
+For clipboard fallback, never discard unbacked content without explicit permission. When `action.result.pasteboard.restorePending=true` (under `result` without `--observe`), use `text-finish oN --transaction TRANSACTION_ID --agent-output` with the current observation and returned transaction ID **only after seeing the intended text**. This asserts caller verification and restores the transaction. Inspect its new observation before submitting or editing again. If verification remains impossible, report the uncertainty and disconnect an owned session for pending clipboard cleanup.
 
 Reuse the latest inspected observation. Do not repeat prepare, status or observe solely because another action follows or the observation is older than 30 seconds. Execution revalidates the target.
 

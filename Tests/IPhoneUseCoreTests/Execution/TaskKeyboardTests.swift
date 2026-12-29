@@ -40,7 +40,7 @@ final class TaskKeyboardTests: XCTestCase {
         }
         let editor = layout()[0]
         for label in ["搜索", "Search"] {
-            let keyboard = TaskKeyboard.project([editor, action(label)], screen: screen)
+            let keyboard = SystemKeyboard.project([editor, action(label)], screen: screen)
             XCTAssertEqual(keyboard?.searchAction, true)
             XCTAssertEqual(keyboard?.choices, [])
         }
@@ -48,23 +48,44 @@ final class TaskKeyboardTests: XCTestCase {
                      [action("Search", changes: ["nativeElement": ["pid": 453]])],
                      [action("Search", changes: ["hidden": true])],
                      [action("Search"), action("Send")], [action("Search"), action("换行")]] {
-            XCTAssertNil(TaskKeyboard.project([editor] + keys, screen: screen)?.searchAction)
+            XCTAssertNil(SystemKeyboard.project([editor] + keys, screen: screen)?.searchAction)
         }
     }
 
+    func testExpandedGridIsBoundToTheCandidateParentAndClipsItsLastRow() throws {
+        let rect = CGRect(x: 20, y: 400, width: 300, height: 155)
+        func keyboard(_ type: String, changes: TaskReply = [:]) throws -> SystemKeyboard {
+            let grid = node(2, role: "collection_view", type: type, frame: rect, changes: changes)
+            let anchor = node(3, role: "cell", type: "TUICandidateCell",
+                              frame: CGRect(x: 20, y: 535, width: 50, height: 44), parent: 2,
+                              changes: ["identifier": "花"])
+            return try XCTUnwrap(SystemKeyboard.project(Array(layout().prefix(2)) + [grid, anchor], screen: screen))
+        }
+        let projected = try keyboard("TUICandidateCollectionView")
+        let grid = try XCTUnwrap(projected.grid)
+        XCTAssertEqual(grid.cgRect, rect)
+        XCTAssertEqual(projected.cells?.first?.rect.cgRect.maxY, rect.maxY)
+        XCTAssertNil(try keyboard("UICollectionView").grid)
+        XCTAssertNil(try keyboard("TUICandidateCollectionView", changes: ["nativeElement": ["pid": 30]]).grid)
+        let plan = try NativeSwipePlan(candidateGrid: grid, screen: ScreenRect(screen), rotation: "rot0")
+        XCTAssertTrue(plan.easeOutForReading)
+        XCTAssertEqual(plan.start.0, plan.end.0)
+        XCTAssertGreaterThan(plan.start.1, plan.end.1)
+    }
+
     func testCandidateUsesActualNativeShortcutAndNeverItsIndex() throws {
-        let native = try XCTUnwrap(TaskKeyboard.project(layout() + [digit("6")], screen: screen))
+        let native = try XCTUnwrap(SystemKeyboard.project(layout() + [digit("6")], screen: screen))
         XCTAssertTrue(native.pinyin)
         XCTAssertEqual(native.choices, [.init(key: "6", word: "水果")])
-        XCTAssertNil(TaskKeyboard.project([layout()[0], digit("3")], screen: screen))
+        XCTAssertNil(SystemKeyboard.project([layout()[0], digit("3")], screen: screen))
         for rows in [layout(), layout(type: "OtherCell") + [digit("1")], layout() + [digit("1", parent: 0)],
                      layout(attributes: ["visible": false]) + [digit("2")],
                      layout() + [digit("1", attributes: ["externalProcessReference": true])],
                      layout() + [digit("1", attributes: ["hidden": true])], layout() + [digit("0")],
                      layout() + [digit("1"), digit("2")]] {
-            XCTAssertEqual(TaskKeyboard.project(rows, screen: screen)?.choices, [])
+            XCTAssertEqual(SystemKeyboard.project(rows, screen: screen)?.choices, [])
         }
-        let ambiguous = TaskKeyboard(pinyin: true, choices: [.init(key: "3", word: "海"), .init(key: "3", word: "湖")])
+        let ambiguous = SystemKeyboard(pinyin: true, choices: [.init(key: "3", word: "海"), .init(key: "3", word: "湖")])
         XCTAssertNil(ambiguous.prefix(of: "海水"[...]))
     }
 
@@ -73,12 +94,12 @@ final class TaskKeyboardTests: XCTestCase {
         let blue: [UInt8] = [60, 116, 251]
         let plain = try screenPNG()
         let highlighted = try screenPNG(patches: [(cell, blue)])
-        let choice = TaskKeyboard.project(nodes, screen: screen, png: highlighted)
+        let choice = SystemKeyboard.project(nodes, screen: screen, png: highlighted)
         XCTAssertEqual(choice?.choices, [.init(key: " ", word: "水果")])
-        XCTAssertEqual(TaskKeyboard.project(nodes, screen: screen, png: plain)?.choices, [])
-        XCTAssertEqual(TaskKeyboard.project(nodes + [nodes[2]], screen: screen, png: highlighted)?.choices, [])
-        XCTAssertEqual(TaskKeyboard.project(nodes, screen: screen, png: Data([0]))?.choices, [])
-        XCTAssertNil(TaskKeyboard.project(nodes + [nodes[0]], screen: screen, png: highlighted))
+        XCTAssertEqual(SystemKeyboard.project(nodes, screen: screen, png: plain)?.choices, [])
+        XCTAssertEqual(SystemKeyboard.project(nodes + [nodes[2]], screen: screen, png: highlighted)?.choices, [])
+        XCTAssertEqual(SystemKeyboard.project(nodes, screen: screen, png: Data([0]))?.choices, [])
+        XCTAssertNil(SystemKeyboard.project(nodes + [nodes[0]], screen: screen, png: highlighted))
     }
 
     func testUnnumberedCandidatesAndExpanderBelongToTheCurrentKeyboard() {
@@ -87,15 +108,15 @@ final class TaskKeyboardTests: XCTestCase {
                  label: "More", changes: changes)
         }
         let kind = "TUICandidateArrowButton"
-        let strip = TaskKeyboard.project(layout() + [arrow(kind)], screen: screen)
+        let strip = SystemKeyboard.project(layout() + [arrow(kind)], screen: screen)
         XCTAssertEqual(strip?.cells?.first?.word, "水果")
         XCTAssertEqual(strip?.cells?.first?.rect.cgRect, cell)
         XCTAssertEqual(strip?.expand?.cgRect.midX, 323)
         for item in [arrow("UIButton"), arrow(kind, ["hidden": true]),
                      arrow(kind, ["nativeElement": ["pid": 143]])] {
-            XCTAssertNil(TaskKeyboard.project(layout() + [item], screen: screen)?.expand)
+            XCTAssertNil(SystemKeyboard.project(layout() + [item], screen: screen)?.expand)
         }
-        XCTAssertNil(TaskKeyboard.project(layout(type: "ListRow") + [arrow(kind)], screen: screen)?.cells)
+        XCTAssertNil(SystemKeyboard.project(layout(type: "ListRow") + [arrow(kind)], screen: screen)?.cells)
     }
 
     func testSelectionIsPrivateAndCannotBecomeArbitraryTextOrReturn() throws {

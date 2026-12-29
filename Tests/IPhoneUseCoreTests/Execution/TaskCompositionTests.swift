@@ -3,7 +3,7 @@ import IPhoneUseRunnerSupport
 @testable import IPhoneUseCore
 
 final class TaskCompositionTests: XCTestCase {
-    private let layout = TaskKeyboard(pinyin: true, choices: [])
+    private let layout = SystemKeyboard(pinyin: true, choices: [])
 
     private func field(_ text: String, id: String = "editor") -> TaskElement {
         var node = TaskHarness.row("Search", 55, role: "search_field", value: text, focused: true)
@@ -15,8 +15,8 @@ final class TaskCompositionTests: XCTestCase {
                        identity: String = "editor") -> TaskFrame {
         var frame = host.frame(id, [field(value, id: identity)])
         frame.axLease = "one"
-        frame.inputKeyboard = TaskKeyboard(pinyin: true, choices: choices.enumerated().map {
-            TaskKeyboard.Choice(key: String($0.offset + 1), word: $0.element)
+        frame.inputKeyboard = SystemKeyboard(pinyin: true, choices: choices.enumerated().map {
+            SystemKeyboard.Choice(key: String($0.offset + 1), word: $0.element)
         })
         return frame
     }
@@ -47,7 +47,7 @@ final class TaskCompositionTests: XCTestCase {
             XCTAssertNil(TaskSearchKeys.transcription(text))
         }
         XCTAssertNil(TaskSearchKeys.plan("明天", keyboard: nil))
-        XCTAssertNil(TaskSearchKeys.plan("明天", keyboard: TaskKeyboard(pinyin: false, choices: [])))
+        XCTAssertNil(TaskSearchKeys.plan("明天", keyboard: SystemKeyboard(pinyin: false, choices: [])))
     }
 
     func testCommitPrecedesFirstNumericShortcutAndPreservesSpace() {
@@ -59,7 +59,7 @@ final class TaskCompositionTests: XCTestCase {
                      String(repeating: "W", count: 62) + "-1"] {
             XCTAssertNil(TaskSearchKeys.plan(word, keyboard: layout))
         }
-        let composing = TaskKeyboard(pinyin: true, choices: [.init(key: "1", word: "X")])
+        let composing = SystemKeyboard(pinyin: true, choices: [.init(key: "1", word: "X")])
         XCTAssertNil(TaskSearchKeys.plan("ID-1", keyboard: composing))
     }
 
@@ -68,8 +68,8 @@ final class TaskCompositionTests: XCTestCase {
             XCTAssertEqual(TaskSearchKeys.plan(word, keyboard: layout), .literal(word))
         }
         XCTAssertNil(TaskSearchKeys.plan("Compass", keyboard: nil))
-        XCTAssertNil(TaskSearchKeys.plan("Compass", keyboard: TaskKeyboard(pinyin: false, choices: [])))
-        let active = TaskKeyboard(pinyin: true, choices: [.init(key: "1", word: "X")])
+        XCTAssertNil(TaskSearchKeys.plan("Compass", keyboard: SystemKeyboard(pinyin: false, choices: [])))
+        let active = SystemKeyboard(pinyin: true, choices: [.init(key: "1", word: "X")])
         XCTAssertNil(TaskSearchKeys.plan("Compass", keyboard: active))
         XCTAssertNil(TaskSearchKeys.plan(String(repeating: "X", count: 65), keyboard: layout))
     }
@@ -114,6 +114,37 @@ final class TaskCompositionTests: XCTestCase {
         XCTAssertEqual(host.fields.last?["taskSearchCandidate"] as? String, "天气")
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e1")
         XCTAssertEqual(host.fields.compactMap { $0["textMethod"] as? String }, ["keys", "keys"])
+    }
+
+    func testDelegatePagesOnlyInsideCurrentCandidateGridWithoutRetyping() throws {
+        let host = try TaskHarness()
+        let grid = ScreenRect(CGRect(x: 30, y: 310, width: 300, height: 145))
+        func strip(_ index: Int, _ word: String) -> TaskFrame {
+            var value = frame(host, index, "hai")
+            value.inputKeyboard?.grid = grid
+            value.inputKeyboard?.cells = [
+                .init(word: word, rect: ScreenRect(CGRect(x: 54, y: 330, width: 60, height: 40)))
+            ]
+            return value
+        }
+        let released: TaskReply = ["contactReleaseQueued": true]
+        host.replies = try [
+            host.reply(frame(host, 1, "")), sent(host, strip(2, "还"), from: "o1", count: 3),
+            host.reply(strip(3, "还")), host.reply(strip(4, "海"), source: "o3", facts: released),
+            host.reply(frame(host, 5, "海"), source: "o4", facts: released)
+        ]
+        let result = try run(host, term: "海")
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe", "swipe", "tap"])
+        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["hai"])
+        let swipe = try XCTUnwrap(host.fields.first { $0["fromX"] != nil })
+        XCTAssertEqual(swipe["reference"] as? String, "o3")
+        for prefix in ["from", "to"] {
+            let point = try CGPoint(x: XCTUnwrap(swipe[prefix + "X"] as? CGFloat),
+                                    y: XCTUnwrap(swipe[prefix + "Y"] as? CGFloat))
+            XCTAssertTrue(grid.cgRect.contains(point))
+        }
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o4")
     }
 
     func testIncrementalCompositionRequiresShorterConfirmedRemainder() throws {
@@ -213,7 +244,7 @@ extension TaskCompositionTests {
         func strip(_ index: Int) -> TaskFrame {
             var page = host.frame(index, [field(spelling), row])
             page.axLease = "one"
-            page.inputKeyboard = TaskKeyboard(pinyin: true, choices: [
+            page.inputKeyboard = SystemKeyboard(pinyin: true, choices: [
                 .init(key: "1", word: "S额"), .init(key: "2", word: "S")
             ])
             page.inputKeyboard?.expand = ScreenRect(CGRect(x: 320, y: 95, width: 40, height: 40))
@@ -301,12 +332,12 @@ extension TaskSearchValueTests {
         blank.searchHint = TaskSearchAccessory.project(indirect(), screen: screen, allowSuggestions: true)
         blank.keyboard = true
         blank.axLease = "one"
-        blank.inputKeyboard = TaskKeyboard(pinyin: true, choices: [])
+        blank.inputKeyboard = SystemKeyboard(pinyin: true, choices: [])
         var marked = host.frame(2, lines: [line])
         marked.axLease = "one"
         marked.searchEcho = TaskSearchAccessory.project(indirect(value: "tian qi", keys: false), screen: screen,
                                                         allowSuggestions: true)
-        marked.inputKeyboard = TaskKeyboard(pinyin: true, choices: [.init(key: " ", word: "天气")])
+        marked.inputKeyboard = SystemKeyboard(pinyin: true, choices: [.init(key: " ", word: "天气")])
         var selected = host.frame(3, lines: [line])
         selected.axLease = "one"
         selected.searchEcho = TaskSearchAccessory.project(indirect(value: "天气", keys: false), screen: screen,

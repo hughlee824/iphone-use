@@ -44,6 +44,8 @@ extension AppleInputAttempt {
                 result = try hid.type(
                     keys, mode: validatedValue(action.fields["mode"], as: String.self),
                     composing: action.taskSearchSpelling, checkHealth: health)
+            case .composition(let plan):
+                return try compose(plan)
             case .pasteboard:
                 result = try hid.paste(
                     mode: validatedValue(action.fields["mode"], as: String.self), checkHealth: health)

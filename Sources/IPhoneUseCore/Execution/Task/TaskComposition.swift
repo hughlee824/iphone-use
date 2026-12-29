@@ -23,12 +23,11 @@ extension TaskExecution {
         while input.committed != text {
             guard let selection = try candidate(for: input, page: &page) else {
                 if input.completed(on: page) { break }
-                if !input.expanded, let editor = input.marked(on: page),
-                   input.remaining(in: editor) != nil, let more = page.frame.inputKeyboard?.expand {
-                    input.expanded = true
+                if let editor = input.marked(on: page), input.remaining(in: editor) != nil,
+                   let keyboard = page.frame.inputKeyboard, let move = input.pages.next(in: keyboard) {
                     controller?.composition = input
                     lastInputUnresolved = false
-                    page = try tap(TaskComposition.target(more, word: nil), on: page)
+                    page = try browseCandidates(move, on: page)
                     continue
                 }
                 return try resolveMarked(input, on: page, reviewed: reviewed)
@@ -38,7 +37,7 @@ extension TaskExecution {
             lastInputUnresolved = false
             page = try chooseCandidate(selection, on: page)
             input.committed += selection.word
-            input.expanded = false
+            input.pages = KeyboardPages()
             controller?.composition = input
             if input.committed == text, input.edit.echo(on: page) == nil,
                input.edit.markedEditor(on: page)?.value == selection.editor.value {
@@ -49,6 +48,18 @@ extension TaskExecution {
         controller?.composition = nil
         controller?.edits[text] = input.edit
         return result
+    }
+
+    private func browseCandidates(_ move: KeyboardPages.Movement, on page: TaskPage) throws -> TaskPage {
+        switch move {
+        case .expand(let rect):
+            return try tap(TaskComposition.target(rect, word: nil), on: page)
+        case .scroll(let grid):
+            let (start, end) = KeyboardPages.drag(in: grid)
+            return try send("swipe", [
+                "fromX": start.x, "fromY": start.y, "toX": end.x, "toY": end.y, "holdDuration": 0.12
+            ], from: page)
+        }
     }
 
     private func candidate(for input: TaskPendingComposition, page: inout TaskPage) throws -> TaskComposition? {
@@ -147,35 +158,19 @@ extension TaskExecution {
 struct TaskComposition {
     static let unconfirmed = IPhoneUseError("task_query_unconfirmed",
                                             "Inspect the marked text and candidate list. Do not repeat input.")
-    enum Action {
-        case key(String)
-        case touch(ScreenRect)
-    }
+    typealias Action = KeyboardSelection.Action
     let action: Action
     let word: String
     let literal: Bool
     let editor: TaskElement
 
-    init?(_ input: TaskPendingComposition, editor: TaskElement, keyboard: TaskKeyboard) {
+    init?(_ input: TaskPendingComposition, editor: TaskElement, keyboard: SystemKeyboard) {
         guard let remaining = input.remaining(in: editor) else { return nil }
         self.editor = editor
         literal = input.literal
-        let key = keyboard.prefix(of: remaining)
-        if let key, key.word == remaining {
-            action = .key(key.key)
-            word = key.word
-        } else if let cell = keyboard.cells?.first(where: { $0.word == remaining }) {
-            // Expanded system candidates may have no numeric shortcut.
-            action = .touch(cell.rect)
-            word = cell.word
-        } else if !literal, let key {
-            // Chinese can be converted in whole syllable groups. A prefix
-            // of a Latin word is not the requested literal.
-            action = .key(key.key)
-            word = key.word
-        } else {
-            return nil
-        }
+        guard let selection = KeyboardSelection(remaining, literal: literal, keyboard: keyboard) else { return nil }
+        word = selection.word
+        action = selection.action
     }
 
     static func target(_ box: ScreenRect, word: String?) -> TaskTarget {
