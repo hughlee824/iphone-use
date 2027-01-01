@@ -122,23 +122,12 @@ extension NativeKeyboardTests {
                     as? String,
                 key.rawValue)
             XCTAssertThrowsError(try DeviceAction(operation: "press", request: request))
-            if key != .returnKey {
-                for native in [false, true] {
-                    if native {
-                        XCTAssertNoThrow(
-                            try DeviceAction(
-                                operation: "press", request: ["reference": "o1:e2", "key": key.rawValue],
-                                allowScreenText: true))
-                    } else if key == .escape {
-                        XCTAssertThrowsError(
-                            try DeviceAction(
-                                operation: "press", request: ["reference": "o1:e2", "key": key.rawValue]))
-                    } else {
-                        XCTAssertNoThrow(
-                            try DeviceAction(
-                                operation: "press", request: ["reference": "o1:e2", "key": key.rawValue]))
-                    }
-                }
+            let element = ["reference": "o1:e2", "key": key.rawValue]
+            XCTAssertThrowsError(try DeviceAction(operation: "press", request: element, allowScreenText: true))
+            if key == .escape {
+                XCTAssertThrowsError(try DeviceAction(operation: "press", request: element))
+            } else {
+                XCTAssertNoThrow(try DeviceAction(operation: "press", request: element))
             }
         }
         for value: Any in ["Backspace", "shift+tab", "delete", "a", "", 42, true] {

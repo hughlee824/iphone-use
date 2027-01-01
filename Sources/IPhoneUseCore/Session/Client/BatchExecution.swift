@@ -4,13 +4,10 @@ extension SessionClient {
     public static func batch(
         session: String, reference: String, data: Data, cancelled: @escaping () -> Bool = { false }
     ) throws -> [String: Any] {
-        let ref = try ObservationReference(reference)
-        guard ref.node == nil else { throw BatchPlan.invalid }
+        let ref = try ObservationReference(reference, observationOnly: true)
         let plan = try BatchPlan(data)
         return BatchExecution(session: session, cancelled: cancelled) { operation, fields in
-            var request = fields
-            if operation != "batch-inspect" { request["includeBatchFrame"] = true }
-            return try call(session: session, operation: operation, fields: request)
+            try call(session: session, operation: operation, fields: fields)
         }.run(plan, reference: ref.observation)
     }
 }
@@ -47,9 +44,10 @@ final class BatchExecution {
             let frame = try inspect(reference, first: true)
             initial = frame
             var current = frame
-            for step in plan.steps {
+            for (index, step) in plan.steps.enumerated() {
                 try checkTime()
-                current = try execute(step, from: current, origin: frame)
+                let next = plan.steps.dropFirst(index + 1).first
+                current = try execute(step, next: next, from: current, origin: frame)
                 completed += 1
             }
             try checkTime()
@@ -93,7 +91,9 @@ final class BatchExecution {
     func dispatch(_ operation: String, _ fields: Reply, from frame: BatchFrame) throws -> BatchFrame {
         try checkTime()
         latest = nil
-        var reply = try request(operation, fields)
+        var payload = fields
+        payload["includeBatchFrame"] = true
+        var reply = try request(operation, payload)
         let projection = reply.removeValue(forKey: "batchFrame")
         let after = reply["observation"] as? Reply
         latest = after
@@ -119,7 +119,8 @@ final class BatchExecution {
         var step: Reply = ["op": operation]
         for key in ["id", "outcome", "requiresObservation", "error"] { step[key] = reply[key] }
         for key in ["afterObservationID", "pasteboard", "transportStatus", "pasteboardRestoreAcknowledged",
-                    "transactionID", "recovery", "focusTapQueued", "writeUncertain"] {
+                    "transactionID", "recovery", "contactReleaseQueued", "keyboardReleaseQueued",
+                    "charactersQueued", "writeUncertain"] {
             step[key] = result[key]
         }
         steps.append(step)
@@ -133,7 +134,7 @@ final class BatchExecution {
 
     func refresh(after frame: BatchFrame, before cutoff: TimeInterval? = nil) throws -> BatchFrame {
         try checkTime()
-        var observed = try request("observe", [:])
+        var observed = try request("observe", ["includeBatchFrame": true])
         let projection = observed.removeValue(forKey: "batchFrame")
         latest = observed
         guard observed["ok"] as? Bool == true, let result = observed["result"] as? Reply,

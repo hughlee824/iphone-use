@@ -208,7 +208,6 @@ final class TaskPage {
     // Soft keys can disappear before the first character when HID attaches.
     // Both projections describe the same editable search surface.
     var confirmedEcho: TaskSearchAccessory?
-    var focusRequested = false
     var editingHint: TaskSearchAccessory? { frame.searchHint ?? frame.searchEcho }
     var enteredSearch: TaskElement?
     lazy var nativeSearch = Result { try resolveSearchField() }

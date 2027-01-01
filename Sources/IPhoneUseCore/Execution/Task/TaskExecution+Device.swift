@@ -214,7 +214,7 @@ extension TaskExecution {
     }
 
     private var hasInputEvidence: Bool {
-        let queued = ["focusTapQueued", "keyboardReleaseQueued", "contactReleaseQueued", "writeUncertain",
+        let queued = ["keyboardReleaseQueued", "contactReleaseQueued", "writeUncertain",
                       "editingShortcutQueued", "pasteShortcutQueued"]
         return queued.contains { lastFacts[$0] as? Bool == true } || lastFacts["pasteboard"] != nil
             || lastFacts["cleanup"] != nil
@@ -237,7 +237,7 @@ extension TaskExecution {
               info["transactionID"] == nil, info["sourceObservationID"] == nil else { return false }
         let effects = ["transportStatus", "cleanup", "afterObservationID", "charactersQueued", "writeUncertain",
                        "keyboardReleaseQueued", "contactReleaseQueued", "editingShortcutQueued", "pasteShortcutQueued"]
-        return !effects.contains { lastFacts[$0] != nil } && lastFacts["focusTapQueued"] as? Bool != true
+        return !effects.contains { lastFacts[$0] != nil }
     }
 
     private func readRefusal(_ reply: TaskReply, after page: TaskPage) throws {
@@ -290,7 +290,7 @@ extension TaskExecution {
         var item: TaskReply = ["op": operation == "task-open" ? "open" : operation]
         for key in ["id", "ok", "outcome", "requiresObservation", "error"] { item[key] = response[key] }
         for key in ["sourceObservationID", "afterObservationID", "rejectedObservationID", "observation", "recovery",
-                    "pasteboard", "transactionID", "pasteboardRestoreAcknowledged", "transportStatus", "focusTapQueued",
+                    "pasteboard", "transactionID", "pasteboardRestoreAcknowledged", "transportStatus",
                     "writeUncertain", "keyboardReleaseQueued", "contactReleaseQueued", "charactersQueued", "bundleId",
                     "taskControlLoss", "taskControlRecovery", "possibleClipping", "inputSource"] {
             item[key] = facts[key]

@@ -107,7 +107,7 @@ final class TaskCompositionTests: XCTestCase {
         XCTAssertEqual(report["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "type"])
         XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["天气", "3"])
-        XCTAssertEqual(host.fields.last?["toolbarSearchText"] as? String, "tian\u{2006}qi")
+        XCTAssertEqual(host.fields.last?["expectedText"] as? String, "tian\u{2006}qi")
         XCTAssertEqual(host.fields.last?["taskSearchCandidate"] as? String, "天气")
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
         XCTAssertEqual(host.fields.compactMap { $0["textMethod"] as? String }, ["keys"])
@@ -154,7 +154,7 @@ final class TaskCompositionTests: XCTestCase {
         let report = try run(host, term: "今天下雨")
         XCTAssertEqual(report["ok"] as? Bool, true)
         XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["今天下雨", "1", "2"])
-        XCTAssertEqual(host.fields.last?["toolbarSearchText"] as? String, "今天xia yu")
+        XCTAssertEqual(host.fields.last?["expectedText"] as? String, "今天xia yu")
     }
 
     func testDelayedCandidateRefreshesOnlyTheObservation() throws {
@@ -352,7 +352,7 @@ extension TaskSearchValueTests {
         XCTAssertEqual(response["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "type", "tap"])
         let choice = try XCTUnwrap(host.fields.first { $0["taskSearchCandidate"] != nil })
-        XCTAssertEqual(choice["toolbarSearchText"] as? String, "tian qi")
+        XCTAssertEqual(choice["expectedText"] as? String, "tian qi")
         XCTAssertEqual(choice["reference"] as? String, "o2")
         XCTAssertEqual(choice["text"] as? String, " ")
         XCTAssertNoThrow(try DeviceAction(operation: "type", request: choice, allowScreenText: true))

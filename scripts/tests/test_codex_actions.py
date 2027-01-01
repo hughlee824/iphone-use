@@ -557,10 +557,21 @@ class CodexActionTests(unittest.TestCase):
         schema = catalog["batch"]["inputSchema"]
         self.assertCountEqual(schema["required"], ["cli_path", "session", "reference", "actions"])
         self.assertNotIn("maxItems", schema["properties"]["actions"])
-        edit = {"op": "type", "field": "e1", "before": "", "text": "中文🙂 $HOME"}
+        variants = schema["properties"]["actions"]["items"]["anyOf"]
+        forms = {(item["properties"]["op"]["enum"][0], tuple(sorted(item["required"]))) for item in variants}
+        self.assertIn(("tap", ("op", "target")), forms)
+        self.assertIn(("tap", ("op", "x", "y")), forms)
+        edit_schema = next(item for item in variants if item["properties"]["op"]["enum"] == ["type"])
+        self.assertCountEqual(edit_schema["properties"], ["op", "text", "mode"])
+        self.assertCountEqual(edit_schema["required"], ["op", "text"])
+        self.assertCountEqual(edit_schema["properties"]["mode"]["enum"], ["insert", "replace", "append"])
+        tap = {"op": "tap", "target": "e1"}
+        edit = {"op": "type", "text": "中文🙂 $HOME"}
         wait = {"op": "wait", "label": "Next"}
-        groups = [[edit, {**edit, "field": "e2", "before": "test"}], [edit], [wait] * 13,
-                  [edit, edit, wait, {**edit, "before": edit["text"]}, {**edit, "text": ""}],
+        groups = [[tap, edit], [edit], [wait] * 13,
+                  [tap, edit, {**tap, "target": "e2"}, {**edit, "mode": "replace"}],
+                  [{**tap, "until": "Next"}, {**edit, "mode": "insert"}, wait, {**edit, "mode": "append"},
+                   {**edit, "mode": "replace", "text": ""}],
                   [{**edit, "text": "a\nb\tc\u2028d\re"}, {**edit, "text": "文" * 1365}],
                   [{"op": "tap", "x": 1, "y": 8}] * 2 + [wait, edit],
                   [{"op": "tap", "x": 10.25, "y": 30, "until": "General"}, wait],
@@ -577,12 +588,14 @@ class CodexActionTests(unittest.TestCase):
             self.assertEqual(json.loads(payload), actions)
 
     def test_batch_rejects_bad_plans_before_dispatch(self):
-        edit = {"op": "type", "field": "e1", "before": "", "text": "sample"}
+        edit = {"op": "type", "text": "sample"}
         wait = {"op": "wait", "label": "Next"}
         tap = {"op": "tap", "x": 10, "y": 30, "until": "Next"}
         invalid = [[], [None], [{"op": "send"}], [{**tap, "x": True}], [{**tap, "x": 10 ** 500}],
                    [{**tap, "until": ""}], [{**tap, "unsafe": True}], [{"op": "tap", "x": 0}],
-                   [{**edit, "field": "o1:e1"}], [{**edit, "text": "\ud800"}],
+                   [{"op": "tap", "target": "o1:e1"}], [{**tap, "target": "e1"}],
+                   [{**edit, "field": "e1", "before": ""}], [{**edit, "mode": "other"}],
+                   [{**edit, "target": "e1"}], [{**edit, "text": "\ud800"}],
                    [{**edit, "before": None}], [{**wait, "label": "\0"}], [{**tap, "until": "  "}],
                    [{**wait, "label": "文" * 21846}]]
         for actions in invalid:
@@ -595,8 +608,7 @@ class CodexActionTests(unittest.TestCase):
     def begin_paused_batch(self):
         (self.root / "pause-batch").touch()
         args = {"session": SESSION, "cli_path": str(self.cli), "reference": "o1",
-                "actions": [{"op": "type", "field": field, "before": "", "text": "sample"}
-                            for field in ("e1", "e2")]}
+                "actions": [{"op": "tap", "target": "e1"}, {"op": "type", "text": "sample"}]}
         self.send("tools/call", {"name": "batch", "arguments": args})
         self.wait_started("batch")
 
@@ -673,7 +685,7 @@ class CodexActionTests(unittest.TestCase):
                  "steps": [{"outcome": "completed"}, {"outcome": "unknown"}],
                  "observation": {"ok": True, "result": {"observation": "o2"}}}
         self.set_reply(reply, 1)
-        edits = [{"op": "type", "field": field, "before": "", "text": "value"} for field in ["e1", "e2"]]
+        edits = [{"op": "tap", "target": "e1"}, {"op": "type", "text": "value"}]
         result = self.call("batch", reference="o1", actions=edits)
         self.assertTrue(result["isError"])
         self.assertEqual(json.loads(result["content"][0]["text"]), reply)
@@ -716,10 +728,18 @@ class CodexActionTests(unittest.TestCase):
     def test_type_distinguishes_focused_replacement_from_explicit_visual_checks(self):
         tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
         self.assertIn("automatic", tools["type"]["description"])
+        self.assertIn("batch", tools["type"]["description"])
+        self.assertIn("without a tap", tools["press"]["description"])
+        self.assertIn("Runner only", tools["focus"]["description"])
+        self.assertIn("tap then type", tools["focus"]["description"])
         fields = tools["type"]["inputSchema"]["properties"]
         reference = fields["reference"]["description"]
         self.assertIn("directly to the system keyboard even without AX", reference)
-        self.assertIn("oN:eN", reference)
+        self.assertIn("Standard uses oN only", reference)
+        self.assertIn("Runner requires a focused oN:eN", reference)
+        self.assertIn("explicit tap", reference)
+        self.assertEqual(reference.removesuffix(" Touch-paste uses oN in either mode."),
+                         tools["press"]["inputSchema"]["properties"]["reference"]["description"])
         field = fields["field_rect"]["description"]
         self.assertIn("Optional Standard image comparison", field)
         self.assertIn("Omit to send directly", field)

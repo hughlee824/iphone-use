@@ -145,8 +145,8 @@ iphone-use connect --device "$IOS_UDID" --mode runner
 | `inspect REF [--query TEXT]` | 读取或搜索缓存观察及其子树。 |
 | `tap REF` | 点击元素；也可传观察 ID 并指定 `--x X --y Y`。 |
 | `swipe REF --direction up` | 滑动元素，也支持明确端点、速度和按住时长。 |
-| `focus REF --observe` / `type REF --text TEXT --observe` | Runner：显式聚焦后插入文字；[替换与追加流程](docs/runner-actions.md)由 agent 编排。standard 保持原生输入模式。 |
-| `press REF --key return` | 向已有焦点的输入框发送 Return。 |
+| `type oN --text TEXT` / `press oN --key KEY` | 标准模式向当前焦点发送文字或按键。用 [batch](docs/actions.md#预先确定的步骤) 一次调用就能依次点击和输入。 |
+| `focus REF` / `type REF --text TEXT` / `press REF --key KEY` | Runner 使用元素引用，显式聚焦后输入。详见[编辑流程](docs/runner-actions.md)和[支持的按键](docs/runner-editing-keys.md)。 |
 | `disconnect` | 等待已接收命令完成并清理会话。 |
 
 坐标单位为**屏幕点**，不是截图像素。滑动方向表示手指移动方向。文本输入不会自动提交，需要时单独调用 `press`。文本限制、拖动参数与示例见[动作接口](docs/actions.md)。

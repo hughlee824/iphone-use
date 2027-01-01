@@ -141,7 +141,7 @@ extension TaskSearchValueTests {
 
     func testExplicitSpellingUsesPacingWithoutBindingTheToolbarValue() throws {
         let data: TaskReply = ["reference": "o3", "includeTaskFrame": true, "text": "tianqi",
-                               "toolbarSearchText": "", "mode": "insert", "taskSearchEdit": true,
+                               "expectedText": "", "mode": "insert", "taskSearchEdit": true,
                                "textMethod": "keys", "taskSearchSpelling": true, "taskSearchRefinement": true]
         let spelling = try DeviceAction(operation: "type", request: data, allowScreenText: true)
         XCTAssertTrue(spelling.taskSearchSpelling)
@@ -201,7 +201,7 @@ extension TaskSearchValueTests {
             XCTAssertEqual(edits.compactMap { $0["taskSearchSpelling"] as? Bool }, [true])
             let corrected = try XCTUnwrap(edits.dropFirst().first)
             XCTAssertEqual(corrected["reference"] as? String, "o\(empty)")
-            XCTAssertEqual(corrected["toolbarSearchText"] as? String, "")
+            XCTAssertEqual(corrected["expectedText"] as? String, "")
         }
     }
 

@@ -24,7 +24,7 @@ extension NativeEditorClipboardTests {
             }
         }
         let reply = try issue(host, "type-with-method", [
-            "reference": ref + ":" + node.ref, "text": "夏", "mode": "insert", "textMethod": "paste",
+            "reference": ref, "text": "夏", "mode": "insert", "textMethod": "paste",
             "expectedText": "", "includeTaskFrame": true, "taskSearchEdit": delay != .manual
         ])
         let facts = try XCTUnwrap(reply["result"] as? TaskReply)

@@ -9,11 +9,11 @@ final class BatchFindTests: XCTestCase {
 
     private func item(
         _ ref: String, parent: String? = "e2", role: String = "text", label: String = "",
-        top: CGFloat = 460, identity: String? = "extra", focused: Bool = false
+        top: CGFloat = 460, identity: String? = "extra"
     ) -> BatchElement {
         BatchElement(
-            ref: ref, parent: parent, role: role, label: label, value: nil,
-            rect: ScreenRect(CGRect(x: 30, y: top, width: 330, height: 50)), identity: identity, focused: focused)
+            ref: ref, parent: parent, role: role, label: label,
+            rect: ScreenRect(CGRect(x: 30, y: top, width: 330, height: 50)), identity: identity)
     }
 
     private func frame(
@@ -21,10 +21,10 @@ final class BatchFindTests: XCTestCase {
         role: String = "table", bounds: ScreenRect? = nil, extra: [BatchElement] = []
     ) -> BatchFrame {
         var elements = [
-            BatchElement(ref: "e1", parent: nil, role: "window", label: "", value: nil,
-                         rect: screen, identity: nil, focused: false),
-            BatchElement(ref: ref, parent: "e1", role: role, label: "", value: nil, rect: bounds ?? list,
-                         identity: identity, focused: false)
+            BatchElement(ref: "e1", parent: nil, role: "window", label: "",
+                         rect: screen, identity: nil),
+            BatchElement(ref: ref, parent: "e1", role: role, label: "", rect: bounds ?? list,
+                         identity: identity)
         ]
         for (index, label) in (rows ?? labels).enumerated() {
             elements.append(item("e\(index + 3)", parent: ref, role: "cell", label: label,

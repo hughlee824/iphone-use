@@ -30,7 +30,7 @@ final class NativeInputFrames {
         }
     }
 
-    // Already focused editors never need a coordinate frame or a live preview.
+    // Keyboard input without a requested comparison needs no coordinate frame.
     init() { preview = nil }
 
     init(source: String?, prepare: () -> Preview?) throws {

@@ -7,7 +7,6 @@ extension DeviceAction {
     }
 
     // Only gestures with an explicit comparison can reuse idle pixels.
-    // A focus tap checks display ownership without sampling an image.
     var allowsIdlePreviewGuard: Bool { isNativeGesture && requestsImageComparison }
 }
 

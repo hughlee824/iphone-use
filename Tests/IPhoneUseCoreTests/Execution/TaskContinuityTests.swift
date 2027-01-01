@@ -136,7 +136,7 @@ final class TaskContinuityTests: XCTestCase {
             let result = try host.continuous(filter())
             XCTAssertEqual(result["ok"] as? Bool, !unsafe)
             XCTAssertEqual(host.calls, ["batch-inspect", "type"] + (unsafe ? [] : ["observe", "type"]))
-            if !unsafe { XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e9") }
+            if !unsafe { XCTAssertEqual(host.fields.last?["reference"] as? String, "o2") }
         }
     }
 }

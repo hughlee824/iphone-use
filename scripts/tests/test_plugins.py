@@ -55,17 +55,23 @@ class PluginPackageTests(unittest.TestCase):
         standard = (skill / "SKILL.md").read_text()
         self.assertIn("refs=current_geometry", standard)
         for text in (standard, guide):
-            for term in ("system_keyboard", "ax=partial", "ax=unavailable", "type oN:eN", "press"):
+            for term in ("system_keyboard", "ax=partial", "ax=unavailable", "type oN", "press oN", "tap"):
                 self.assertIn(term, text)
+            self.assertNotIn("type oN:eN", text)
+            self.assertNotIn("press oN:eN", text)
             self.assertNotIn("nonempty `insert` only", text)
         self.assertIn("No separate `text-prepare`", guide)
         self.assertIn("keyboard_focus_at_capture", guide)
         self.assertIn("[eN?]", guide)
         self.assertIn("sends just the requested key", guide)
+        batch = (skill / "references/batch.md").read_text()
+        for text in (standard, batch):
+            self.assertIn('{"op":"tap","target":"e3"},{"op":"type","text":"Ada"}', text)
+            self.assertNotIn('"op":"type","field"', text)
 
     def test_visual_input_guidance_is_optional_even_in_landscape(self):
         guide = (PLUGIN / "skills/iphone-use/references/native-text.md").read_text()
-        visual = guide.partition("## Other targets and visual checks")[2].partition("## Verify and finish")[0]
+        visual = guide.partition("## Changing focus and visual checks")[2].partition("## Verify and finish")[0]
         self.assertIn("optional in either orientation", visual)
         self.assertIn("new observation", visual)
         self.assertIn("cannot prove focus or unchanged text", visual)

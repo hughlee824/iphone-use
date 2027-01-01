@@ -1,6 +1,6 @@
 # Standard-mode text
 
-For known edits to current fields, [ordered steps](batch.md) can run multiple commands in one request.
+Use [ordered steps](batch.md) for an explicit `tap` followed by `type` in one call. If you need to decide where to type after the tap, inspect its result first.
 
 Read this once before native text input. Reuse the established executable, execution context, session, keyboard readiness, latest inspected observation and any pending clipboard transaction.
 
@@ -19,7 +19,7 @@ These instructions cover keyboard input. For [touch-paste](touch-paste.md) in ei
 
 A host reporting `system_keyboard` in `result.support.actionTargets.type` sends `type oN` and `press oN` to the active system keyboard in portrait and landscape. No separate `text-prepare` or AX focus reading by the caller is needed. The caller chooses the destination. Check it in the current picture or tree.
 
-`ax=partial`, `ax=unavailable`, `truncated=true` and missing focus information can limit what you know. They do not prevent keyboard input. `keyboard_focus_at_capture` and `focused_insert=eN` describe the captured view. `[eN?]` means visibility is uncertain. If an older host reports `refs=inspect_only`, use only its advertised actions.
+`ax=partial`, `ax=unavailable`, `truncated=true` and missing focus information can limit what you know. They do not prevent keyboard input. `keyboard_focus_at_capture` and `focused_insert=eN` describe the captured view. `[eN?]` means visibility is uncertain.
 
 Commands follow `iphone-use --session SESSION`. Use `--observe` and `--agent-output` when supported. In Codex use the corresponding plugin tool with the same reference and mode.
 
@@ -34,9 +34,9 @@ To clear the whole field, prefer empty-string replacement. In Codex, pass `mode=
 
 Use `replace` only for whole-field edits. Auto may use `ax-retype-hid` to set the entire value and retype one selected original character. A single Undo may leave the replacement in place. Use explicit `paste` if you need the app to receive one system paste edit. `append` moves to document end. `insert` types at the current selection. Explicit `keys` sends printable US-mapped ASCII through the active layout. Explicit `paste` uses the clipboard.
 
-## Other targets and visual checks
+## Changing focus and visual checks
 
-Use `type oN:eN` to address a specific editor. An unfocused element can receive a single tap before the edit. The host does not require a new focus read. `press` sends just the requested key. Return can accept a pending IME composition, submit a search or add a newline, depending on the current keyboard.
+Standard `type` and `press` take only the current `oN`. To change focus, request `tap oN:eN` or a coordinate tap. Use the new observation ID for the next command. No focus confirmation is required. `press` sends just the requested key. Return can accept a pending IME composition, submit a search or add a newline, depending on the current keyboard.
 
 To request an image comparison use `type oN --text TEXT --field-rect X,Y,WIDTH,HEIGHT --observe`. This is optional in either orientation. Measure the complete visible field in screen points. Use `--caret-rect` only to exclude a visible blinking caret from that comparison. Pixel similarity cannot prove focus or unchanged text. If you choose to run `text-prepare` first, use its new observation.
 

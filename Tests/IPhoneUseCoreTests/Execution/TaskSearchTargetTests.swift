@@ -62,8 +62,8 @@ final class TaskSearchTargetTests: XCTestCase {
         XCTAssertEqual(planner.contexts.count, delegated ? 1 : 0)
         guard host.calls.count == 4 else { return }
         XCTAssertEqual(host.fields[1]["reference"] as? String, "o1")
-        XCTAssertEqual(host.fields[2]["reference"] as? String, route.isEmpty ? "o2" : "o2:e5")
-        let prior = route.isEmpty ? "toolbarSearchText" : "expectedText"
+        XCTAssertEqual(host.fields[2]["reference"] as? String, "o2")
+        let prior = route.isEmpty ? "expectedText" : "expectedText"
         XCTAssertEqual(host.fields[2][prior] as? String, "")
         XCTAssertEqual(host.fields[2]["text"] as? String, query)
         XCTAssertNil(host.fields[2]["textMethod"])

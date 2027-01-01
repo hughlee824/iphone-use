@@ -55,7 +55,7 @@ Discover unknown bundle IDs with `apps --query NAME` using the installed display
 
 In Standard with `batch=true` or **Standard batch: available**, use [ordered steps](references/batch.md) to combine authorized edits, taps, waits and searches. End the batch at any decision, required screenshot or separate approval. The host sends each step in order, including repeated commands.
 
-For batch edits `before=""` means insert. A nonempty `before` requests whole-field replacement. The value is not compared with the field. Check the intended destination and permission to overwrite before issuing the command.
+To tap and type in one call, use `batch` with `[{"op":"tap","target":"e3"},{"op":"type","text":"Ada"}]`. Use the current element or explicit `x`, `y`. Omit the tap when the intended field already has focus.
 
 Use `--agent-output` only where supported. Read action and observation outcomes separately. **Inspect the attached PNG and any available AX before the next decision**, including after nonzero exits. Verify the action from that observation. Call read-only `observe` once for each explicitly requested fresh capture. Retry only the image read if delivery failed. `inspect` cannot revive stale references.
 
@@ -84,7 +84,7 @@ Read [Runner editing](references/runner-actions.md) for replace, append, clear, 
 
 **Standard** — Read [native text](references/native-text.md) before typing. With `system_keyboard` support use `type oN` or `press oN` in either orientation. The keyboard is prepared automatically. AX focus flags are hints even when `ax=partial`. `ax=unavailable` does not prevent sending input to the active keyboard.
 
-Use `type oN:eN` to address a specific editor. This can tap the editor once before sending text. `press` sends a key without adding a tap. Inspect focus and the visible destination yourself.
+Standard `type oN` and `press oN` take the current observation ID alone and never tap a field. Check the destination and permission to overwrite before requesting replacement.
 
 To clear an authorized whole field, use `mode="replace"` and `text=""`. Verify the field is empty in the result. Use `insert` at the selection or `append` at document end. Clipboard input replaces the device clipboard by default. Never repeat an uncertain edit.
 

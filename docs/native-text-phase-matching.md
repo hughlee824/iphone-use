@@ -1,6 +1,6 @@
 # Native text: observation-bound caret exception
 
-Standard keyboard input uses the current device and display by default. An editor focus tap can run without a guard image. The `field-bound-caret-exclusion-v3` comparison applies when the caller requests field protection. Each visual phase compares one fresh full-resolution preview frame or native screenshot from the original observation’s source. A mismatch is returned with its sample. For paste with an explicit comparison, the checks before staging and before HID dispatch both use the original observation. The comparison budget is eight seconds within the thirty-second request deadline.
+Standard keyboard input uses the current device and display by default. A requested field comparison never adds a tap. The `field-bound-caret-exclusion-v3` comparison applies when the caller requests field protection. Each visual phase compares one fresh full-resolution preview frame or native screenshot from the original observation’s source. A mismatch is returned with its sample. For paste with an explicit comparison, the checks before staging and before HID dispatch both use the original observation. The comparison budget is eight seconds within the thirty-second request deadline.
 
 ## Confirming the region
 

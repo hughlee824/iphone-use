@@ -95,27 +95,23 @@ extension AXPObservationTests {
         XCTAssertTrue(inspected.contains("Background content"))
     }
 
-    func testDuplicateCandidatesCannotAuthorizeASelectedEditorOrRevalidateLiveFocus() throws {
+    func testDuplicateCandidatesCannotIdentifyALiveCompositionRecipient() throws {
         var value = structureOnly("candidate_identity_duplicate")
         value.removeValue(forKey: "cleanup")
         value["connectionLease"] = [
             "state": "current", "generation": UUID().uuidString, "requestID": UUID().uuidString
         ]
         let partial = try observePartial(value)
-        let editor = try XCTUnwrap(partial.nodes.first { $0.role == "text_field" })
         XCTAssertNil(NativeTextResponder(partial))
-        XCTAssertNil(NativeTextResponder(partial, selecting: editor))
         let duplicate = try AXPSnapshot.decode(value, device: "device")
 
-        // The same editor, lease and display must otherwise pass the pre-input check.
+        // A complete candidate window still identifies the same focused editor.
         value["visibilityCoverage"] = "semantic_candidates"
         value["candidateCount"] = 0
         value.removeValue(forKey: "reason")
         let normal = try AXPSnapshot.decode(value, device: "device")
         let complete = try observePartial(value)
         let responder = try XCTUnwrap(NativeTextResponder(complete))
-        let selected = try XCTUnwrap(complete.nodes.first { $0.role == "text_field" })
-        XCTAssertNotNil(NativeTextResponder(complete, selecting: selected))
         let source: [String: Any] = [
             "displayRotation": "rot0", "nativeRotation": "rot0", "displayID": UInt64(1), "displayUniqueID": "display"
         ]
@@ -256,7 +252,6 @@ extension AXPObservationTests {
         XCTAssertEqual(capture.nodes[4].attributes["keyboardFocus"] as? Bool, true)
         XCTAssertEqual(capture.nodes[4].attributes["visible"] as? Bool, true)
         XCTAssertNil(NativeTextResponder(capture))
-        XCTAssertNil(NativeTextResponder(capture, selecting: capture.nodes[4]))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = ObservationCache(directory: directory)

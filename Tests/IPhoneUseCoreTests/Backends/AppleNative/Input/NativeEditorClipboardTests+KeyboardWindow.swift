@@ -30,7 +30,7 @@ extension NativeEditorClipboardTests {
         }
     }
 
-    func testTargetedKeysDoNotRetapWhenLayoutReadReportsAnotherResponder() throws {
+    func testExplicitTapIsNotRepeatedWhenTheKeyboardReportsAnotherResponder() throws {
         for responder in ["1", "2"] {
             let transport = KeyboardTransport()
             let reader = try editorWorker(keyboard: """
@@ -48,11 +48,11 @@ extension NativeEditorClipboardTests {
             }
             let capture = try host.backend.observe()
             let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
-            let reply = try issue(host, "type", ["reference": ref + ":e3", "text": "x", "mode": "insert"])
+            let current = try tap(host, ref + ":e3")
+            let reply = try issue(host, "type", ["reference": current, "text": "x", "mode": "insert"])
             let facts = try XCTUnwrap(reply["result"] as? TaskReply)
             let checks = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
             XCTAssertTrue(checks.isEmpty)
-            XCTAssertEqual(facts["focusTapQueued"] as? Bool, true)
             XCTAssertEqual(transport.destinations.filter { $0 == 987 }.count, 2)
             XCTAssertEqual(transport.reports.count, 4)
             XCTAssertEqual(facts["charactersQueued"] as? Int, 1)
@@ -124,9 +124,7 @@ extension NativeEditorClipboardTests {
     }
 
     func testCoveredEditorKeepsItsNumberedCandidatesForAllEditModes() throws {
-        for (mode, reference, variant) in [
-            ("replace", ":e2", "match"), ("append", "", "missing"), ("insert", ":e2", "match")
-        ] {
+        for (mode, variant) in [("replace", "match"), ("append", "missing"), ("insert", "match")] {
             let transport = KeyboardTransport(), board = TouchPasteTestIO()
             let reader = try numberedWindow(variant, duringComposition: "children[0]['attributes']['2025'] = False")
             let host = try makeHost(reader, clipboard: board, transport: transport)
@@ -137,7 +135,7 @@ extension NativeEditorClipboardTests {
                 transport?.onSend = nil
                 XCTAssertTrue(FileManager.default.createFile(atPath: flag, contents: Data()))
             }
-            let reply = try issue(host, "type", ["reference": ref + reference, "mode": mode, "text": "中"])
+            let reply = try issue(host, "type", ["reference": ref, "mode": mode, "text": "中"])
             let facts = try XCTUnwrap(reply["result"] as? TaskReply)
             XCTAssertEqual(facts["transportStatus"] as? String, "sent", mode)
             XCTAssertEqual((facts["composition"] as? TaskReply)?["selections"] as? Int, 1, mode)

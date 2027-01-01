@@ -5,7 +5,7 @@ extension TaskExecution {
     /// released, send the edit to the keyboard on the new observation.
     /// The old AX number never addresses that observation.
     func readyToEdit(_ field: TaskElement, on page: TaskPage) throws -> (TaskPage, TaskElement) {
-        guard controller != nil, !field.focused else { return (page, field) }
+        guard !field.focused else { return (page, field) }
         let result: TaskPage
         do {
             result = try tap(page.focusTarget(field), on: page)
@@ -17,7 +17,6 @@ extension TaskExecution {
         }
         let editor = try? result.searchField()
         if editor?.focused == true { lastInputUnresolved = false }
-        result.focusRequested = true
         return (result, editor ?? field)
     }
 }

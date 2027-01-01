@@ -43,14 +43,11 @@ struct DeviceAction {
         taskSearchReturn = searchSubmission && request["taskSearchReturn"] as? Bool == true
         (taskVisualChoice, resultView) = taskSearchReturn ? validation.searchResult : (false, nil)
         taskGestureRequested = validation.taskGestureRequested
-        reference = try ObservationReference(request["reference"] as? String ?? "")
+        let keyboard = allowScreenText && (operation == "type" || operation == "press")
+        reference = try ObservationReference(request["reference"] as? String ?? "",
+                                             observationOnly: keyboard || touchPaste)
         taskSearchEdit = !touchPaste && validation.delegatedSearchEdit
         taskSearchSpelling = taskSearchEdit && validation.pinyinSpelling
-        if touchPaste, reference.node != nil {
-            throw IPhoneUseError(
-                "invalid_reference",
-                "touch-paste requires the current screenshot oN in either mode; it does not focus an element")
-        }
         coordinate = ["x", "y", "fromX", "fromY", "toX", "toY"].contains { request[$0] != nil }
         var fields = try validation.coordinateFields(reference: reference, touchPaste: touchPaste)
         try validation.validateDirection(coordinate: coordinate, fields: &fields)
@@ -61,10 +58,9 @@ struct DeviceAction {
         pinchMotion = try validation.pinchMotion(coordinate: coordinate)
         try validation.textFields(touchPaste: touchPaste, fields: &fields)
         try validation.pressFields(fields: &fields)
-        textRegion = try validation.textRegion(reference: reference)
-        caretRegion = try validation.caretRegion(reference: reference, textRegion: textRegion)
-        ignoredScreenRect = try validation.ignoredRegion(
-            reference: reference, coordinate: coordinate, textRegion: textRegion)
+        textRegion = try validation.textRegion()
+        caretRegion = try validation.caretRegion(textRegion: textRegion)
+        ignoredScreenRect = try validation.ignoredRegion(coordinate: coordinate, textRegion: textRegion)
         let (policy, protected) = try validation.guardPolicy(reference: reference)
         dynamicRects = try validation.dynamicRects(
             coordinate: coordinate, ignoredScreenRect: ignoredScreenRect, protected: protected, policy: policy
@@ -108,7 +104,6 @@ struct ObservedTarget {
     var textSource: CapturedObservation?
     var textEditor: NativeTextResponder?
     var keyboardContext: ScreenContext?
-    var focusPoint: CGPoint?
 }
 
 struct ActionFailure: Error, CustomStringConvertible {

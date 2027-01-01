@@ -36,15 +36,15 @@ struct TextComparisonOptions: ParsableArguments {
 struct TypeText: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "type",
-        abstract: "Type once in a Standard editor or insert into a focused Runner element.")
+        abstract: "Type on the Standard system keyboard or insert into a focused Runner element.")
     @OptionGroup var options: SessionOptions
     @OptionGroup var observation: ActionObservationOptions
     @Argument(
         help:
             """
-            Standard sends oN input to the system keyboard, even with partial or missing AX. To address a\
-             specific editor, use its current oN:eN. This may tap the editor before typing. Runner requires\
-             a focused oN:eN (text_view for multiline). Touch-paste uses oN without rectangles in either mode.
+            Standard takes oN only and types at the current focus, even with partial or missing AX.\
+             Use tap to change focus, or batch for a tap followed by typing. Runner requires a focused\
+             oN:eN (text_view for multiline). Touch-paste uses oN without rectangles in either mode.
             """
     ) var reference: String
     @Option(
@@ -198,7 +198,7 @@ struct Press: ParsableCommand {
     @Argument(
         help:
             """
-            Standard sends one key to the current keyboard using oN or oN:eN without a focus tap. Runner\
+            Standard sends one key to the current system keyboard using oN only. Runner\
              requires the focused element. Return can submit, search, or insert a newline depending on the app.
             """
     ) var reference: String

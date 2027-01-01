@@ -185,7 +185,7 @@ final class TaskExecution {
             item.filter {
                 ["op", "outcome", "sourceObservationID", "afterObservationID", "selection", "progress", "purpose",
                  "direction", "navigation", "taskControlLoss", "transportStatus", "rejectedObservationID",
-                 "contactReleaseQueued", "keyboardReleaseQueued", "charactersQueued", "focusTapQueued",
+                 "contactReleaseQueued", "keyboardReleaseQueued", "charactersQueued",
                  "writeUncertain", "possibleClipping", "inputSource"].contains($0.key)
             }
         }

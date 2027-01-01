@@ -27,7 +27,7 @@ extension NativeEditorClipboardTests {
                 let observation = try host.observations.store(host.backend.observe())
                 var request = fields
                 let ref = try XCTUnwrap(observation["observation"] as? String)
-                request["reference"] = operation == "press" && !task ? ref + ":e2" : ref
+                request["reference"] = ref
                 if task {
                     request["includeTaskFrame"] = true
                     if operation == "tap" { request["taskNavigationReceipt"] = true }

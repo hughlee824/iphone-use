@@ -78,7 +78,7 @@ final class TaskKeyboardTests: XCTestCase {
                 ], allowScreenText: true)
                 let bound = try cache.resolveTarget(for: action)
                 XCTAssertEqual(bound.textEditor?.role, "text_view")
-                XCTAssertNil(bound.focusPoint)
+                XCTAssertNil(bound.geometry)
                 XCTAssertNotNil(bound.keyboardContext)
                 XCTAssertEqual(action.fields["key"] as? String, "return")
             }
@@ -168,12 +168,12 @@ final class TaskKeyboardTests: XCTestCase {
     }
 
     func testCandidateHintsNeverFilterOrChangeRequestedText() throws {
-        let base: TaskReply = ["reference": "o3:e1", "includeTaskFrame": true, "text": "4", "expectedText": "he",
+        let base: TaskReply = ["reference": "o3", "includeTaskFrame": true, "text": "4", "expectedText": "he",
                                "taskSearchCandidate": "河", "textMethod": "keys", "mode": "insert",
                                "taskSearchEdit": true]
         let changes: [TaskReply] = [["text": "0"], ["text": "44"], ["text": "a"], ["mode": "replace"],
                                     ["expectedText": ""], ["taskSearchEdit": false], ["textMethod": "paste"],
-                                    ["reference": "o3"], ["includeTaskFrame": false]]
+                                    ["reference": "o4"], ["includeTaskFrame": false]]
         for change in changes {
             let request = base.merging(change) { $1 }
             let action = try DeviceAction(operation: "type", request: request, allowScreenText: true)

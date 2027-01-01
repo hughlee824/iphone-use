@@ -22,8 +22,7 @@ public enum ControlMode: String, Codable {
                     "tap": ["screen_point", "element"], "swipe": ["screen_path", "element"],
                     "double-tap": ["screen_point", "element"], "long-press": ["screen_point", "element"],
                     "pinch": ["screen_point"],
-                    "type": ["focused_native_editor", "native_editor_reference",
-                             "visually_focused_input", "touch_paste_staging", "system_keyboard"],
+                    "type": ["visually_focused_input", "touch_paste_staging", "system_keyboard"],
                     "press": ["visually_focused_input", "system_keyboard"]
                 ],
                 "textModes": ["insert", "replace", "append"],

@@ -113,8 +113,8 @@ extension ObservationCache {
         return ObservedTarget(context: capture.metadata, path: [], gesture: gesture)
     }
 
-    // A bare keyboard command addresses the system keyboard. AX may help choose
-    // an input method, but an editor or an echoed value is not a prerequisite.
+    // A keyboard command has no application touch target. Focus metadata can
+    // inform composition and replacement when present.
     private func textTarget(_ action: DeviceAction, entry: Entry) throws -> ObservedTarget {
         let capture = entry.capture
         guard let raw = capture.metadata["screenContext"] as? [String: Any] else {
@@ -123,21 +123,8 @@ extension ObservationCache {
         let context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
         var target = ObservedTarget(context: capture.metadata, path: [], preparedText: try action.nativeTextPlan(),
                                     textSource: capture, keyboardContext: context)
-        let focused = NativeTextResponder(capture, use: .focusedEditor)
-        if action.reference.node != nil {
-            // Resolve the exact reference the caller chose. Only a targeted edit
-            // may need a focus tap. Never substitute another editor.
-            let node = try resolveCurrent(action.reference)
-            let selected = NativeTextResponder(capture, selecting: node)
-            target.textEditor = selected
-            if action.kind == "type", node.attributes["keyboardFocus"] as? Bool != true,
-               selected?.sameEditor(as: focused) != true {
-                let rect = try visibleRect(action.reference, in: context.screen.cgRect)
-                target.focusPoint = CGPoint(x: rect.midX, y: rect.midY)
-            }
-        } else {
-            target.textEditor = focused ?? NativeTextResponder.focusedInsert(capture)
-        }
+        target.textEditor = NativeTextResponder(capture, use: .focusedEditor)
+            ?? NativeTextResponder.focusedInsert(capture)
         if action.requestsImageComparison, let field = action.textRegion {
             target.textGuard = try ScreenGuard(png: capture.screenshot, context: context, rects: [field],
                                                policy: .init(), ignoring: action.ignoredScreenRect)

@@ -48,7 +48,7 @@ final class TaskSearchRecoveryTests: XCTestCase {
         let result = try host.continuous(query())
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "tap", "batch-inspect", "type"])
-        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e2")
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
     }
 
     func testRefusedVisualEntryContinuesFromTheNewUnfocusedSearchBar() throws {
@@ -97,7 +97,7 @@ final class TaskSearchRecoveryTests: XCTestCase {
         XCTAssertEqual(host.calls, ["batch-inspect", "tap", "batch-inspect", "tap", "type"])
         XCTAssertEqual(host.fields[3]["reference"] as? String, "o2")
         XCTAssertEqual(host.fields[3]["y"] as? CGFloat, 467)
-        XCTAssertEqual(host.fields[4]["reference"] as? String, "o3:e2")
+        XCTAssertEqual(host.fields[4]["reference"] as? String, "o3")
     }
 
     func testExplicitEditIsNotReplacedByHistoryAutocompleteOrMatchingEditorContents() throws {
@@ -127,7 +127,7 @@ final class TaskSearchRecoveryTests: XCTestCase {
         for condition in 0...2 {
             let host = try TaskHarness()
             var facts: TaskReply = [:]
-            if condition == 0 { facts["focusTapQueued"] = true }
+            if condition == 0 { facts["contactReleaseQueued"] = true }
             if condition == 1 { facts["transportStatus"] = "sent" }
             if condition == 2 { facts["controlAvailable"] = false }
             let updated = host.frame(2, [entry(250)])

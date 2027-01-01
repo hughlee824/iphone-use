@@ -24,7 +24,7 @@ enum TaskControlLoss: String {
             return
         }
         guard dispatch == .sentUnconfirmed, facts["cleanup"] == nil,
-              facts["focusTapQueued"] as? Bool != true, facts["writeUncertain"] as? Bool != true,
+              facts["writeUncertain"] as? Bool != true,
               facts[operation == "tap" || operation == "swipe"
                   ? "contactReleaseQueued" : "keyboardReleaseQueued"] as? Bool == true else { return nil }
         if facts["pasteboard"] != nil {
@@ -52,7 +52,7 @@ enum TaskControlLoss: String {
         let effects = ["transportStatus", "pasteboard", "cleanup", "rejectedObservationID", "afterObservationID",
                        "charactersQueued", "writeUncertain", "keyboardReleaseQueued", "contactReleaseQueued",
                        "editingShortcutQueued", "pasteShortcutQueued"]
-        return facts["focusTapQueued"] as? Bool != true && !effects.contains { facts[$0] != nil }
+        return !effects.contains { facts[$0] != nil }
     }
 
     func matches(current: String, source: String?, facts: TaskReply) -> Bool {

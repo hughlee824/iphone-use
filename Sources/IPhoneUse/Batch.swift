@@ -5,7 +5,7 @@ import IPhoneUseCore
 
 struct Batch: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Run a bounded Standard plan on the current observation. Return progress and the last observation.")
+        abstract: "Run ordered Standard steps, including explicit taps and keyboard input.")
     @OptionGroup var options: SessionOptions
     @OptionGroup var presentation: ActionObservationOptions
     @Argument(help: "Current Standard observation oN.") var reference: String

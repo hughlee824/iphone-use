@@ -94,7 +94,7 @@ extension TaskExecution {
         var fields: TaskReply = ["text": input.spelling, "mode": before.isEmpty ? "insert" : "replace",
                                  "textMethod": "keys", "taskSearchEdit": true]
         if input.pinyin { fields["taskSearchSpelling"] = true }
-        fields["toolbarSearchText"] = before
+        fields["expectedText"] = before
         let next = try send("type", fields, from: page)
         trace[trace.count - 1]["progress"] = "spelling_replacement"
         var proof = TaskSearchEdit(source: page, field: editor, before: before, text: input.step.text)
@@ -112,7 +112,7 @@ extension TaskExecution {
         guard case .key(let key) = selection.action else { throw TaskComposition.unconfirmed }
         let fields: TaskReply = [
             "text": key, "mode": "insert", "textMethod": "keys", "taskSearchEdit": true,
-            "taskSearchCandidate": selection.word, "toolbarSearchText": selection.editor.value ?? ""
+            "taskSearchCandidate": selection.word, "expectedText": selection.editor.value ?? ""
         ]
         let next = try send("type", fields, from: page)
         trace[trace.count - 1]["progress"] = selection.literal ? "literal_candidate" : "pinyin_candidate"

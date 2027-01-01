@@ -172,12 +172,11 @@ extension TaskExecution {
     }
 
     static func canReobserve(_ failure: IPhoneUseError) -> Bool {
-        ["native_keyboard_focus_unverified", "screen_changed", "target_region_changed", "stale_observation"]
-            .contains(failure.code)
+        ["screen_changed", "target_region_changed", "stale_observation"].contains(failure.code)
     }
 
     /// Re-resolve only after a positively refused preflight. In particular,
-    /// a queued focus tap, paste, press or transport timeout is never repeated.
+    /// a queued tap, paste, press or transport timeout is never repeated.
     func canRecover(_ failure: IPhoneUseError, from page: TaskPage) -> Bool {
         let refused = trace.last { $0["op"] as? String != "observe" }
         let restored = current?.controlRestoredAfter == .refused && refused?["taskControlLoss"] as? String == "refused"
@@ -185,7 +184,7 @@ extension TaskExecution {
         let tied = source == page.frame.observation || (source == nil &&
             refused?["rejectedObservationID"] as? String == current?.frame.observation)
         guard (Self.canReobserve(failure) && tied) || restored, refused?["outcome"] as? String == "not_dispatched",
-            !lastInputUnresolved, lastFacts["focusTapQueued"] as? Bool != true,
+            !lastInputUnresolved,
             lastFacts["pasteboard"] == nil, lastFacts["transportStatus"] as? String != "sent",
             let fresh = current, fresh !== page, fresh.frame.display == page.frame.display,
             fresh.frame.bundle == scope, !fresh.frame.visual, !fresh.frame.interrupted else { return false }

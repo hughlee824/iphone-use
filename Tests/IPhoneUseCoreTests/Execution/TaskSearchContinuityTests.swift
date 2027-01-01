@@ -151,7 +151,7 @@ final class TaskSearchContinuityTests: XCTestCase {
         let response = try host.continuous(controller, planner: planner)
         XCTAssertEqual(response["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish", "press"])
-        XCTAssertEqual(host.fields.dropFirst().compactMap { $0["reference"] as? String }, ["o1:e1", "o2", "o3"])
+        XCTAssertEqual(host.fields.dropFirst().compactMap { $0["reference"] as? String }, ["o1", "o2", "o3"])
         XCTAssertEqual(host.fields.last?["expectedText"] as? String, "leaf")
     }
 }

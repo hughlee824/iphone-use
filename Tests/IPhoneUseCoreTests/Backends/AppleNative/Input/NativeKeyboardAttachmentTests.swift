@@ -31,17 +31,15 @@ final class NativeKeyboardAttachmentTests: XCTestCase {
         XCTAssertFalse(try original.sameEditor(as: NativeTextResponder(frame(png, []))))
     }
 
-    func testTargetedTypeResolvesOnlyUniqueStructuralEditors() throws {
-        let png = try screenPNG()
-        var attrs = editor().attributes
-        attrs["attributeSource"] = "axp-native-snapshot"
-        attrs["keyboardFocus"] = NSNull()
-        let selected = AXNode(index: 0, parent: nil, role: "text_field", attributes: attrs)
-        let capture = try frame(png, [selected])
-        XCTAssertNil(NativeTextResponder(capture))
-        XCTAssertNotNil(NativeTextResponder(capture, selecting: selected))
-        XCTAssertNil(try NativeTextResponder(frame(png, [selected, selected]), selecting: selected))
-        XCTAssertNil(NativeTextResponder(capture, selecting: editor()))
+    func testKeyboardReferenceGrammarIsIndependentOfEditorRoleAndInputMethod() throws {
+        for method in ["auto", "paste", "keys", "touch-paste"] {
+            let fields = ["reference": "o1:e2", "text": "x", "mode": "insert", "textMethod": method]
+            XCTAssertThrowsError(try DeviceAction(operation: "type", request: fields, allowScreenText: true)) {
+                XCTAssertEqual(($0 as? IPhoneUseError)?.code, "invalid_reference")
+            }
+        }
+        let runner = ["reference": "o1:e2", "text": "x", "mode": "insert"]
+        XCTAssertNoThrow(try DeviceAction(operation: "type", request: runner))
     }
 
     func testOnlyExplicitFieldBoundsRequestPixelComparison() throws {
@@ -67,21 +65,16 @@ final class NativeKeyboardAttachmentTests: XCTestCase {
             return try cache.resolveTarget(for: DeviceAction(operation: "type", request: fields, allowScreenText: true))
         }
         try store()
-        for ref in ["o1", "o1:e1"] {
-            let target = try resolve(ref)
-            XCTAssertNil(target.focusPoint)
-            XCTAssertNotNil(target.keyboardContext)
-            XCTAssertNotNil(target.textEditor)
-            XCTAssertNil(target.textGuard)
-        }
-        let selected = try resolve("o1:e2")
-        XCTAssertNil(selected.textGuard)
-        XCTAssertEqual(selected.focusPoint, CGPoint(x: 195, y: 182))
+        let target = try resolve("o1")
+        XCTAssertNil(target.geometry)
+        XCTAssertNotNil(target.keyboardContext)
+        XCTAssertEqual(target.textEditor?.objectID, "1")
+        XCTAssertNil(target.textGuard)
         XCTAssertNotNil(try resolve("o1", field: "20,100,350,44").textFieldGuard)
         metadata["screenshotHeight"] = 500
         try store()
         XCTAssertNoThrow(try resolve("o2"))
-        XCTAssertThrowsError(try resolve("o1:e1"))
+        XCTAssertThrowsError(try resolve("o1"))
     }
 
     func testKeyboardCommandsAddressTheSystemKeyboardOnAnyCurrentObservation() throws {
@@ -109,12 +102,8 @@ final class NativeKeyboardAttachmentTests: XCTestCase {
                     let target = try cache.resolveTarget(for: action)
                     XCTAssertNotNil(target.keyboardContext)
                     XCTAssertNil(target.textGuard)
-                    XCTAssertNil(target.focusPoint)
+                    XCTAssertNil(target.geometry)
                 }
-                let selected = try DeviceAction(operation: "type", request: [
-                    "reference": ref + ":e1", "text": "x", "mode": "insert"
-                ], allowScreenText: true)
-                if nodes.isEmpty { XCTAssertThrowsError(try cache.resolveTarget(for: selected)) }
             }
         }
     }

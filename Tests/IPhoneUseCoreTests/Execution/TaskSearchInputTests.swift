@@ -118,7 +118,7 @@ final class TaskSearchInputTests: XCTestCase {
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish"])
         XCTAssertNil(host.fields[1]["textMethod"])
         XCTAssertEqual(host.fields[1]["text"] as? String, phrase)
-        XCTAssertEqual(host.fields[1]["reference"] as? String, "o1:e1")
+        XCTAssertEqual(host.fields[1]["reference"] as? String, "o1")
         XCTAssertEqual(host.fields[2]["transaction"] as? String, transaction)
         XCTAssertEqual(host.fields[2]["reference"] as? String, "o2")
     }
@@ -142,9 +142,11 @@ final class TaskSearchInputTests: XCTestCase {
     func testOnlyUntouchedClipboardReadRefusalsHaveNoPendingInput() throws {
         let pending: [TaskReply] = [["restorePending": true], ["ownershipConfirmed": true], ["writeUncertain": true],
                                     ["transactionID": UUID().uuidString], ["preparationPhase": "write_payload"]]
-        let effects: [TaskReply] = [["focusTapQueued": true], ["charactersQueued": 1], ["pasteShortcutQueued": true],
-                                    ["keyboardReleaseQueued": true], ["cleanup": [:]], ["sourceObservationID": "o5"],
-                                    ["transportStatus": "sent"]]
+        let effects: [TaskReply] = [
+            ["contactReleaseQueued": true], ["charactersQueued": 1], ["pasteShortcutQueued": true],
+            ["keyboardReleaseQueued": true], ["cleanup": [:]], ["sourceObservationID": "o5"],
+            ["transportStatus": "sent"]
+        ]
         var cases: [(TaskReply, TaskReply)] = [([:], [:])]
         cases += pending.map { ($0, [:]) }
         cases += effects.map { ([:], $0) }

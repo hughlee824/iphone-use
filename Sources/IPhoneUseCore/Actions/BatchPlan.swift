@@ -2,9 +2,14 @@ import Foundation
 
 /// A batch is an ordered sequence. An optional wait is part of its tap.
 struct BatchPlan {
+    enum Touch {
+        case element(String)
+        case point(CGPoint)
+    }
+
     enum Step {
-        case edit(field: String, mode: String, text: String)
-        case tap(CGPoint, until: String?)
+        case type(mode: String, text: String)
+        case tap(Touch, until: String?)
         case wait(String)
         case find(container: String, label: String)
     }
@@ -24,16 +29,22 @@ struct BatchPlan {
     private static func step(_ item: [String: Any]) throws -> Step {
         switch item["op"] as? String {
         case "type":
-            guard item.count == 4, let before = item["before"] as? String,
-                  let text = item["text"] as? String, text.utf8.count <= TextInput.maximumBytes else { throw invalid }
-            return .edit(field: try element(item["field"]), mode: before.isEmpty ? "insert" : "replace", text: text)
+            guard item.keys.allSatisfy({ ["op", "mode", "text"].contains($0) }) else { throw invalid }
+            var fields = item
+            fields["mode"] = item["mode"] ?? "insert"
+            let request = ActionRequest(operation: "type", request: fields, allowScreenText: true)
+            let (mode, text) = try request.parsedText(touchPaste: false)
+            return .type(mode: mode, text: text)
         case "find":
             guard item.count == 3 else { throw invalid }
             return .find(container: try element(item["container"]), label: try label(item["label"]))
         case "tap":
-            guard item.count == (item["until"] == nil ? 3 : 4), let column = ActionRequest.number(item["x"]),
+            let until = try item["until"].map(label)
+            let count = item.count - (until == nil ? 0 : 1)
+            if count == 2 { return .tap(.element(try element(item["target"])), until: until) }
+            guard count == 3, let column = ActionRequest.number(item["x"]),
                   let row = ActionRequest.number(item["y"]) else { throw invalid }
-            return .tap(CGPoint(x: column, y: row), until: try item["until"].map(label))
+            return .tap(.point(CGPoint(x: column, y: row)), until: until)
         case "wait":
             guard item.count == 2 else { throw invalid }
             return .wait(try label(item["label"]))

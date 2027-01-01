@@ -130,7 +130,7 @@ if supports task:--stdin && supports task:--observe && supports task:--agent-out
   echo 'Standard task: available. Accepts explicit step plans.'
 fi
 if supports batch:--stdin && supports batch:--observe && supports batch:--agent-output; then
-  echo 'Standard batch: available. Use only for authorized steps with explicit checks.'
+  echo 'Standard batch: available. Use explicit tap then type for authorized edits.'
 fi
 if supports text-prepare:--field-rect; then
   echo 'Scoped standard text preparation: available. Use native-text.md before standard input; Runner uses element typing.'

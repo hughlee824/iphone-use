@@ -21,7 +21,6 @@ final class AppleInputAttempt {
     var pressing: Bool { action.kind == "press" }
     lazy var checkEditorDisplay = NativeInputFrames.displayCheck(
         backend: backend, context: screenContext, source: target.context)
-    var focusTapQueued = false
     var captures = 0
     var preInputChecks: [[String: Any]] = []
     var inputBudget: NativeCaptureBudget?
@@ -64,7 +63,7 @@ final class AppleInputAttempt {
         let pinch =
             action.kind == "pinch" ? try NativePinchPlan(resolved: target.geometry!, rotation: rotation) : nil
         self.hid = hid; self.visualGuard = visualGuard; self.screenContext = screenContext; self.timing = timing
-        if keyboardAction && visualGuard == nil && target.focusPoint == nil {
+        if keyboardAction && visualGuard == nil {
             inputFrames = NativeInputFrames()
         } else {
             inputFrames = try NativeInputFrames.prepare(
@@ -74,9 +73,38 @@ final class AppleInputAttempt {
         self.rotation = rotation; self.swipe = swipe; self.pinch = pinch
     }
 
-    func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
+    func run(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
+        do {
+            var facts = try perform(onInputStarted: onInputStarted)
+            if let keyboardSession {
+                facts["inputSource"] = keyboardSession.finish(canSend: hid.isAvailable)
+            }
+            return facts
+        } catch {
+            let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
+            guard keyboardSession != nil || (failure != nil && inputFrames.reads.attempts > 0) else {
+                throw failure ?? error
+            }
+            var facts = failure?.result ?? [:]
+            if let keyboardSession {
+                // Candidate exhaustion leaves text unresolved but has no
+                // outstanding key. Restoring the layout never replays text.
+                let released = failure?.code == "native_ime_selection"
+                    && facts["keyboardReleaseQueued"] as? Bool == true
+                let safeToSwitch = hid.isAvailable && (failure?.possiblyExecuted != true || released)
+                facts["inputSource"] = keyboardSession.finish(canSend: safeToSwitch)
+            }
+            inputFrames.reads.record(in: &facts)
+            throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
+                                description: String(describing: error),
+                                possiblyExecuted: failure?.possiblyExecuted == true,
+                                requiresObservation: failure?.requiresObservation == true,
+                                result: facts, rejectedCapture: failure?.rejectedCapture)
+        }
+    }
+
+    private func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         var comparison: [String: Any]?
-        if let point = target.focusPoint { try placeFocus(point, onInputStarted: onInputStarted) }
         if keyboardAction {
             let preparation = try backend.prepareText()
             if let textInput, NativeTextInput.automatic(action.fields) {
@@ -114,7 +142,6 @@ final class AppleInputAttempt {
             result["hidSurfaceID"] = hid.surface
             result["hidDisplayUniqueID"] = hid.surfaceDisplayUniqueID
         }
-        if keyboardAction { result["focusTapQueued"] = focusTapQueued }
         if visualGuard != nil { result["screenGuard"] = check }
         result["dispatchBasis"] = visualGuard == nil ? "direct" : "requested_comparison"
         result["preInputCaptures"] = captures

@@ -129,9 +129,9 @@ extension HostRequestExecution {
                                                       homeGuardLease: kind == .home ? lease : nil)
             if let action, kind != .home {
                 automaticPreview?.demand = AXDemand.afterGesture(action, gesture: target.geometry,
-                    requireFull: request["includeBatchFrame"] as? Bool == true)
-                automaticPreview?.taskNavigationReceipt = kind == .tap && target.directGesture != nil
-                    && action.taskGestureRequested
+                    requireFull: request["includeBatchFrame"] as? Bool == true && !batchKeyboardNext)
+                automaticPreview?.taskNavigationReceipt = batchKeyboardNext
+                    || (kind == .tap && target.directGesture != nil && action.taskGestureRequested)
                 if automaticPreview?.demand == .reading, let readingLease {
                     // A final swipe needs current controls for the next caller.
                     // It can still use the same short sampling window as earlier swipes.

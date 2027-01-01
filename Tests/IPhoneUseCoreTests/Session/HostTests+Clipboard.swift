@@ -155,6 +155,10 @@ extension HostTests {
             let support = (status["result"] as? [String: Any])?["support"] as? [String: Any]
             XCTAssertEqual((support?["operations"] as? [String])?.contains("record-start"), true)
             XCTAssertEqual(support?["textModes"] as? [String], native ? ["insert", "replace", "append"] : ["insert"])
+            let targets = try XCTUnwrap(support?["actionTargets"] as? [String: [String]])
+            let keyboard = ["visually_focused_input", "system_keyboard"]
+            XCTAssertEqual(Set(targets["type"] ?? []), Set((native ? keyboard : ["element"]) + ["touch_paste_staging"]))
+            XCTAssertEqual(targets["press"], native ? keyboard : ["element"])
             XCTAssertEqual((support?["operations"] as? [String])?.contains("focus"), !native)
             XCTAssertEqual((support?["operations"] as? [String])?.contains("clear"), !native)
             let observed = try call(paths, session: session, op: "observe")

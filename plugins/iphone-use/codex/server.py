@@ -25,13 +25,14 @@ START = runpy.run_path(str(Path(__file__).resolve().parents[1] / "skills/iphone-
 PREVIEW_LINK = START["PREVIEW_LINK"]
 ELEMENT = {"type": "string", "pattern": "^e[1-9][0-9]*$"}
 NONEMPTY = {"type": "string", "minLength": 1}
-BATCH_FIELDS = {
-    "type": {"field": ELEMENT, "before": {"type": "string"},
-             "text": {"type": "string"}},
-    "wait": {"label": NONEMPTY},
-    "tap": {"x": {"type": "number"}, "y": {"type": "number"}, "until": NONEMPTY},
-    "find": {"container": ELEMENT, "label": NONEMPTY},
-}
+BATCH_FIELDS = (
+    ("tap", {"target": ELEMENT, "until": NONEMPTY}),
+    ("tap", {"x": {"type": "number"}, "y": {"type": "number"}, "until": NONEMPTY}),
+    ("type", {"text": {"type": "string"}, "mode": {"type": "string", "enum": ["insert", "replace", "append"]}}),
+    ("wait", {"label": NONEMPTY}),
+    ("find", {"container": ELEMENT, "label": NONEMPTY}),
+)
+BATCH_OPTIONAL = {"until", "mode"}
 
 
 TASK_KEYS = {"app", "goal", "steps", "provider", "allow_codex", "timeout_seconds"}
@@ -109,10 +110,10 @@ def task_schema(*, resume=False):
 
 def batch_schema():
     variants = []
-    for op, fields in BATCH_FIELDS.items():
+    for op, fields in BATCH_FIELDS:
         properties = {"op": {"type": "string", "enum": [op]}, **fields}
         variants.append({"type": "object", "properties": properties,
-                         "required": [key for key in properties if key != "until"],
+                         "required": [key for key in properties if key not in BATCH_OPTIONAL],
                          "additionalProperties": False})
     return {"type": "array", "minItems": 1, "items": {"anyOf": variants}}
 
@@ -160,11 +161,12 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
             "changed. Check the returned observation before continuing.")
     elif "reference" in properties:
         properties["reference"]["description"] = "Current oN or oN:eN from this session's observation."
-    if name == "type":
+    if name in ("type", "press"):
         properties["reference"]["description"] = (
-            "Standard sends oN input directly to the system keyboard even without AX. "
-            "To focus a specific editor before typing use its current oN:eN. "
-            "Runner requires a focused oN:eN. Touch-paste uses oN in either mode.")
+            "Standard uses oN only. Send directly to the system keyboard even without AX. "
+            "To change focus use an explicit tap first. Runner requires a focused oN:eN.")
+    if name == "type":
+        properties["reference"]["description"] += " Touch-paste uses oN in either mode."
         properties["mode"]["description"] = (
             "Standard supports insert, replace and append. Before replace, verify the contents and permission "
             'to overwrite the entire field. To clear it, prefer mode="replace" with text="" in one call. '
@@ -230,10 +232,11 @@ tool("task", "Navigate and read on iPhone", "reference goal", "app steps provide
                  "Default auto uses your steps with no model calls. Explicit codex or allow_codex sends AX, PNG and "
                  "progress via the user's Codex login. Review evidence and any remaining steps. Never replay input.")
 tool("batch", "Run ordered steps on iPhone", "reference actions", positional="reference", after=True,
-     description="Standard only. Run edits in order, including repeated fields "
-                 "(empty before inserts, nonempty before replaces), wait for exact visible labels, "
-                 "tap once at x,y (optionally wait for an until label), or find one exact "
-                 "label by scrolling a list downward. No submissions, sends, deletions or authorization. "
+     description="Standard only. Tap a target eN or x,y, then type with the active keyboard in one call. "
+                 'Example actions [{"op":"tap","target":"e3"},{"op":"type","text":"Apple"}]. '
+                 "Type alone never taps an app control. Mode defaults to insert. Use replace or append explicitly. "
+                 "Wait for an exact label with wait or tap's until, or find a label by scrolling a list downward. "
+                 "No submissions, sends, deletions or authorization. "
                  "Inspect steps, stopReason and final observation. Never replay a partial or uncertain batch.")
 tool("observe", "Observe iPhone screen",
      description="Capture a fresh screenshot and Compact AX for this session. This read-only observation "
@@ -252,12 +255,16 @@ tool("pinch", "Pinch iPhone screen", "reference x y from_distance to_distance",
      "duration " + GUARDS, positional="reference", after=True)
 tool("home", "Go to iPhone Home Screen", "reference", positional="reference", after=True)
 tool("type", "Type text on iPhone", "reference text", "mode method " + FIELD, positional="reference", after=True,
-     description="Standard types directly using the active keyboard. Keyboard preparation is automatic. "
+     description="Standard types on the active keyboard without tapping a field. Keyboard preparation is automatic. "
+                 "Use batch for explicit tap then type in one call. "
                  "Inspect the returned screen. Never replay uncertain input. "
                  'To clear the entire field after verifying contents and permission use mode="replace" with text="". '
                  "Runner insert requires a focused oN:eN.")
-tool("press", "Press iPhone key", "reference key", FIELD, positional="reference", after=True)
-tool("focus", "Focus iPhone field", "reference", positional="reference", after=True)
+tool("press", "Press iPhone key", "reference key", FIELD, positional="reference", after=True,
+     description="Send one key without a tap. Standard uses the current observation oN. "
+                 "Runner requires a focused oN:eN. Return may submit or accept a composition.")
+tool("focus", "Focus iPhone field", "reference", positional="reference", after=True,
+     description="Runner only. In Standard use tap to change focus, or batch to tap then type in one call.")
 tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True,
      description="Runner only. Delete a visually confirmed selection once. For a whole field in Standard, "
                  'verify contents and permission, then prefer type with mode="replace" and text="".')
@@ -291,8 +298,9 @@ def encode_plan(data, too_large):
 def batch_payload(actions):
     for step in actions:
         op = step.get("op") if isinstance(step, dict) else None
-        spec = BATCH_FIELDS.get(op) if isinstance(op, str) else None
-        if not spec or not spec.keys() - {"until"} <= step.keys() <= spec.keys() | {"op"}:
+        spec = next((fields for name, fields in BATCH_FIELDS if op == name
+                     and fields.keys() - BATCH_OPTIONAL <= step.keys() <= fields.keys() | {"op"}), None)
+        if spec is None:
             raise NotDispatched("Unknown batch operation or fields")
         for key, rule in spec.items():
             if key not in step:
@@ -302,6 +310,7 @@ def batch_payload(actions):
                 valid = valid_number(value)
             else:
                 valid = (isinstance(value, str) and "\0" not in value and len(value) >= rule.get("minLength", 0)
+                         and ("enum" not in rule or value in rule["enum"])
                          and ("pattern" not in rule or re.fullmatch(rule["pattern"], value)))
             if not valid or (key in ("until", "label") and not value.strip()):
                 raise NotDispatched(f"Invalid batch {key}")

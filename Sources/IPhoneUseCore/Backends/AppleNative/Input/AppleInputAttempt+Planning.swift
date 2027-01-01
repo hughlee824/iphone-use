@@ -44,7 +44,7 @@ extension AppleInputAttempt {
         // Registration changes iOS's keyboard window. The first modifier
         // report can otherwise arrive before the new device is bound. Use
         // the new layout when available without requiring a focus echo.
-        if !focusTapQueued, let capture = target.textSource {
+        if let capture = target.textSource {
             if let editor = keyboardEditor {
                 let start = state(capture.nodes, editor: editor)
                 if start.source != .unknown || start.multiline {
@@ -109,14 +109,7 @@ extension AppleInputAttempt {
         if let node = AXNode.keyboardFocus(in: snapshot.nodes),
            let live = NativeTextResponder(node: node, cleanup: snapshot.cleanup, bundle: snapshot.bundle,
                                           insertAlias: nil, allowCoveredFocus: true) {
-            // A layout refresh can reveal a different focused control.
-            // Its keys describe the keyboard, but its AX identity must
-            // never replace an explicitly addressed write destination.
-            if action.reference.node == nil || live.sameEditor(as: target.textEditor) {
-                keyboardEditor = live
-            } else {
-                keyboardEditor = nil
-            }
+            keyboardEditor = live
             return state(snapshot.nodes, editor: live, selection: snapshot.editorSelection)
         }
         guard let editor = keyboardEditor else { return nil }

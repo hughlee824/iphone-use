@@ -3,7 +3,7 @@ import IPhoneUseRunnerSupport
 
 // A responder token is meaningful only within the same AX reader lease and foreground application.
 struct NativeTextResponder: Equatable {
-    enum Use { case target, focusedEditor }
+    enum Use { case visibleEditor, focusedEditor }
 
     let lease: String
     let bundle: String
@@ -14,32 +14,16 @@ struct NativeTextResponder: Equatable {
     let field: ScreenRect
     let insertAlias: InsertAlias?
 
-    init?(_ capture: CapturedObservation, selecting selected: AXNode? = nil, use: Use = .target) {
+    init?(_ capture: CapturedObservation, use: Use = .visibleEditor) {
         let metadata = capture.metadata
         guard metadata["axStatus"] as? String == "available", metadata["sourceTruncated"] as? Bool != true,
             let cleanup = metadata["axCleanup"] as? [String: Any],
             let bundle = metadata["axApplicationBundleId"] as? String else { return nil }
-        if let selected {
-            guard let node = Self.selectedNode(selected, in: capture.nodes) else { return nil }
-            self.init(node: node, cleanup: cleanup, bundle: bundle, insertAlias: nil)
-            return
-        }
         // AX can keep reporting a covered editor after its edit menu or keyboard disappears.
         // Focus identifies the keyboard recipient. It does not establish a touch target.
         guard let node = AXNode.keyboardFocus(in: capture.nodes) else { return nil }
         self.init(node: node, cleanup: cleanup, bundle: bundle, insertAlias: nil,
                   allowCoveredFocus: use == .focusedEditor)
-    }
-
-    private static func selectedNode(_ selected: AXNode, in nodes: [AXNode]) -> AXNode? {
-        guard selected.attributes["attributeSource"] as? String == "axp-native-snapshot",
-            let token = selected.attributes["nativeElement"] as? [String: Any],
-            let pid = token["pid"] as? Int, let identity = token["objectID"] as? String else { return nil }
-        let matches = nodes.filter {
-            let element = $0.attributes["nativeElement"] as? [String: Any]
-            return element?["pid"] as? Int == pid && element?["objectID"] as? String == identity
-        }
-        return matches.count == 1 ? matches.first : nil
     }
 
     init?(node: AXNode, cleanup: [String: Any], bundle: String, insertAlias: InsertAlias?,
@@ -64,7 +48,7 @@ struct NativeTextResponder: Equatable {
     // read only. This does not renew the public reference or any later action.
     func candidateNode(_ read: AXCandidateRead, source: [String: Any], screen: CGRect) -> AXNode? {
         // The IME can cover the editor after spelling begins. A candidate
-        // belongs to the live keyboard for every edit mode and reference.
+        // belongs to the live keyboard for every edit mode.
         let snapshot = read.snapshot
         guard source["displayRotation"] as? String == "rot0", source["nativeRotation"] as? String == "rot0",
             snapshot.screen == screen, snapshot.displayID == source["displayID"] as? UInt64,

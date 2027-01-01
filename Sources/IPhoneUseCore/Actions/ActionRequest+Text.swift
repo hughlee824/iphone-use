@@ -16,7 +16,7 @@ extension ActionRequest {
     var delegatedSearchEdit: Bool {
         operation == "type" && allowScreenText && request["taskSearchEdit"] as? Bool == true
             && request["includeTaskFrame"] as? Bool == true
-            && (request["expectedText"] is String || request["toolbarSearchText"] is String)
+            && request["expectedText"] is String
     }
 
     var pinyinSpelling: Bool {
@@ -24,41 +24,46 @@ extension ActionRequest {
             && request["taskSearchCandidate"] == nil
     }
 
+    func parsedText(touchPaste: Bool) throws -> (mode: String, text: String) {
+        let modes = ["insert", "replace", "append"]
+        guard let mode = request["mode"] as? String, modes.contains(mode) else {
+            throw IPhoneUseError("invalid_input_mode", "Choose --mode insert, replace or append")
+        }
+        if !allowScreenText && !touchPaste && mode != "insert" {
+            throw IPhoneUseError(
+                "explicit_edit_required",
+                "Runner type only inserts into existing focus. Use focus, observe, explicit editing keys, "
+                    + "clear, observe, then type. Append must never clear or rewrite the field.")
+        }
+        let allowNewlines =
+            touchPaste || !allowScreenText
+            || request["textMethod"] as? String != "keys"
+        guard let text = request["text"] as? String, text.utf8.count <= TextInput.maximumBytes,
+            mode == "replace" || !text.isEmpty,
+            text.unicodeScalars.allSatisfy({ scalar in
+                let value = scalar.value
+                if allowNewlines && (value == 10 || ((allowScreenText || touchPaste) && value == 13)) {
+                    return true
+                }
+                return value >= 32 && value != 127 && value != 133 && value != 0x2028 && value != 0x2029
+                    && !(0xF700...0xF8FF).contains(value)
+            })
+        else {
+            throw IPhoneUseError(
+                "invalid_text",
+                """
+                Use up to 4096 UTF-8 bytes without control keys; LF requires a Runner text_view or\
+                 clipboard method; CR/CRLF require native auto/paste or touch-paste, and only replace\
+                 accepts empty text
+                """
+            )
+        }
+        return (mode, text)
+    }
+
     func textFields(touchPaste: Bool, fields: inout [String: Any]) throws {
         if operation == "type" {
-            let modes = ["insert", "replace", "append"]
-            guard let mode = request["mode"] as? String, modes.contains(mode) else {
-                throw IPhoneUseError("invalid_input_mode", "Choose --mode insert, replace or append")
-            }
-            if !allowScreenText && !touchPaste && mode != "insert" {
-                throw IPhoneUseError(
-                    "explicit_edit_required",
-                    "Runner type only inserts into existing focus. Use focus, observe, explicit editing keys, "
-                        + "clear, observe, then type. Append must never clear or rewrite the field.")
-            }
-            let allowNewlines =
-                touchPaste || !allowScreenText
-                || request["textMethod"] as? String != "keys"
-            guard let text = request["text"] as? String, text.utf8.count <= TextInput.maximumBytes,
-                mode == "replace" || !text.isEmpty,
-                text.unicodeScalars.allSatisfy({ scalar in
-                    let value = scalar.value
-                    if allowNewlines && (value == 10 || ((allowScreenText || touchPaste) && value == 13)) {
-                        return true
-                    }
-                    return value >= 32 && value != 127 && value != 133 && value != 0x2028 && value != 0x2029
-                        && !(0xF700...0xF8FF).contains(value)
-                })
-            else {
-                throw IPhoneUseError(
-                    "invalid_text",
-                    """
-                    Use up to 4096 UTF-8 bytes without control keys; LF requires a Runner text_view or\
-                     clipboard method; CR/CRLF require native auto/paste or touch-paste, and only replace\
-                     accepts empty text
-                    """
-                )
-            }
+            let (mode, text) = try parsedText(touchPaste: touchPaste)
             fields["mode"] = mode; fields["text"] = text
             fields["textMethod"] = request["textMethod"]
         }
@@ -81,9 +86,9 @@ extension ActionRequest {
         }
     }
 
-    func textRegion(reference: ObservationReference) throws -> ScreenRect? {
+    func textRegion() throws -> ScreenRect? {
         if let raw = request["fieldRect"] {
-            guard allowScreenText, ["type", "press"].contains(operation), reference.node == nil,
+            guard allowScreenText, ["type", "press"].contains(operation),
                 let value = raw as? String
             else {
                 throw IPhoneUseError(
@@ -105,9 +110,9 @@ extension ActionRequest {
         }
     }
 
-    func caretRegion(reference: ObservationReference, textRegion: ScreenRect?) throws -> ScreenRect? {
+    func caretRegion(textRegion: ScreenRect?) throws -> ScreenRect? {
         if let raw = request["caretRect"] {
-            guard allowScreenText, ["type", "press"].contains(operation), reference.node == nil,
+            guard allowScreenText, ["type", "press"].contains(operation),
                 let field = textRegion, let value = raw as? String
             else {
                 throw IPhoneUseError(
@@ -135,14 +140,11 @@ extension ActionRequest {
         }
     }
 
-    func ignoredRegion(reference: ObservationReference, coordinate: Bool, textRegion: ScreenRect?) throws
-        -> ScreenRect? {
+    func ignoredRegion(coordinate: Bool, textRegion: ScreenRect?) throws -> ScreenRect? {
         if let raw = request["ignoreRect"] {
             let gesture =
                 coordinate && ["tap", "double-tap", "long-press", "pinch", "swipe"].contains(operation)
-            let nativeText =
-                allowScreenText && reference.node == nil && ["type", "press"].contains(operation)
-                && textRegion != nil
+            let nativeText = textRegion != nil
             guard gesture || nativeText, let value = raw as? String else {
                 throw IPhoneUseError(
                     "invalid_ignored_region",

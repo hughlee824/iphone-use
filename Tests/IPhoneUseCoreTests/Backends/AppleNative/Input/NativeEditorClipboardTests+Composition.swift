@@ -29,11 +29,12 @@ extension NativeEditorClipboardTests {
             let capture = try host.backend.observe()
             let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
             let destination = try XCTUnwrap(capture.nodes.last { $0.role == "text_view" })
+            let currentRef = try tap(host, ref + ":" + destination.ref)
             let reply = try issue(host, "type", [
-                "reference": ref + ":" + destination.ref, "mode": "insert", "text": "a\nb"
+                "reference": currentRef, "mode": "insert", "text": "a\nb"
             ])
             let facts = try XCTUnwrap(reply["result"] as? TaskReply)
-            XCTAssertEqual(facts["focusTapQueued"] as? Bool, true)
+            XCTAssertEqual(transport.destinations.filter { $0 == 987 }.count, 2)
             let newline = current == "Return"
             XCTAssertEqual(facts["textInputMethod"] as? String, newline ? "ime-hid" : "apple-pasteboard-hid-paste")
             let composition = facts["composition"] as? TaskReply

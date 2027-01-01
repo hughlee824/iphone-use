@@ -55,6 +55,14 @@ struct ActionObservationPlan {
 }
 
 extension ActionObservationPlan {
+    static func matchesExpectedText(_ expected: String?, in nodes: [AXNode]) -> Bool {
+        guard let expected else { return true }
+        guard let node = AXNode.keyboardFocus(in: nodes) else { return false }
+        let state = node.attributes["textState"] as? String
+        if expected.isEmpty { return state == "empty" }
+        return state == "nonempty" && (node.value as? String)?.utf8.elementsEqual(expected.utf8) == true
+    }
+
     // This is an observation of the whole value, not a HID acknowledgement
     // or proof that an edit was submitted, persisted, or caused by this action.
     func observedRequestedValue(in capture: CapturedObservation) -> Bool {
@@ -63,7 +71,7 @@ extension ActionObservationPlan {
               let editor, editor.sameEditor(as: NativeTextResponder(capture, use: .focusedEditor)),
               let text = action.fields["text"] as? String,
               let mode = action.fields["mode"] as? String, mode == "replace" || mode == "insert" else { return false }
-        return BatchFrame.matchesExpectedText(text, in: capture.nodes)
+        return Self.matchesExpectedText(text, in: capture.nodes)
     }
 
     // A committed task search has its own result observer. Composition keys,
@@ -92,7 +100,7 @@ extension ActionObservationPlan {
         throws -> CapturedObservation {
         let first = try read(true)
         guard source.sameEditor(as: NativeTextResponder(first)),
-              BatchFrame.matchesExpectedText("", in: first.nodes) else { return first }
+              Self.matchesExpectedText("", in: first.nodes) else { return first }
         // A late empty receipt is a reason to read once, not evidence of a missed keystroke.
         let fresh = try read(false)
         var metadata = fresh.metadata

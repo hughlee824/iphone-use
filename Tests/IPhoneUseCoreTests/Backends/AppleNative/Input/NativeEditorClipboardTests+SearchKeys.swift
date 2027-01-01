@@ -9,11 +9,11 @@ extension NativeEditorClipboardTests {
             let host = try makeHost(worker, clipboard: clipboard, transport: transport)
             let source = try host.backend.observe()
             let ref = try XCTUnwrap(host.observations.store(source)["observation"] as? String)
-            let editor = try XCTUnwrap(source.nodes.first { $0.role == "search_field" })
+            XCTAssertTrue(source.nodes.contains { $0.role == "search_field" })
             let flag = try XCTUnwrap(worker.arguments.last) + "." + (change == "manual" ? "moved" : change)
             XCTAssertTrue(FileManager.default.createFile(atPath: flag, contents: Data()))
             let response = try issue(host, "type-with-method", [
-                "reference": ref + ":" + editor.ref, "mode": "insert", "expectedText": "",
+                "reference": ref, "mode": "insert", "expectedText": "",
                 "text": "az", "textMethod": "keys", "includeTaskFrame": true, "taskSearchEdit": change != "manual"
             ])
             let facts = try XCTUnwrap(response["result"] as? TaskReply)

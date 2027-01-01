@@ -215,16 +215,9 @@ extension TaskExecution {
 
     private func edit(_ step: TaskStep, before: String, in field: TaskElement, page: TaskPage)
         throws -> TaskPage {
-        var fields: TaskReply = ["text": step.text, "mode": before.isEmpty ? "insert" : "replace"]
-        if controller != nil { fields["taskSearchEdit"] = true }
-        if page.focusRequested ||
-            (field.role != "search_field" && page.editingHint?.responder?.ref == field.ref && field.focused) {
-            fields["toolbarSearchText"] = before
-            if page.editingHint?.toolbar != nil { fields["taskSearchEdit"] = true }
-        } else {
-            fields["reference"] = page.frame.observation + ":" + field.ref
-            fields["expectedText"] = before
-        }
+        var fields: TaskReply = ["text": step.text, "mode": before.isEmpty ? "insert" : "replace",
+                                 "expectedText": before]
+        if controller != nil || page.editingHint?.toolbar != nil { fields["taskSearchEdit"] = true }
         return try dispatchEdit(fields, step: step, field: field, before: before, from: page)
     }
 

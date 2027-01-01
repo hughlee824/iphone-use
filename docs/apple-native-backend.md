@@ -26,7 +26,7 @@ On devices advertising multiple built-in touchscreens, standard mode matches the
 
 ## Keyboard and clipboard
 
-The first keyboard-backed `type` or `press` registers a session-owned keyboard over the shared HID connection. Bare keyboard commands use the current responder, even when AX is missing or the software keyboard has closed. A targeted `type oN:eN` can tap the captured field once. An explicit `press` never performs a focus tap. Neither command waits for AX focus, visibility or value confirmation.
+The first keyboard-backed `type` or `press` registers a session-owned keyboard over the shared HID connection. Standard `type oN` and `press oN` use the current responder, even when AX is missing or the software keyboard has closed. To change focus, send an explicit `tap`. A [batch](../skills/iphone-use/references/batch.md) can send both actions in one call without waiting for AX focus, visibility or value confirmation.
 
 The caller can use `text-prepare` to prepare the keyboard separately. Optional `--field-rect` and `--caret-rect` request visual comparison. Clipboard preservation can require an additional read of an unresolved flavor before writing. Explicit paste never changes into a different input method on failure.
 `text-prepare --rsd-keyboard` remains a compatibility alias. A connection used only for
@@ -94,7 +94,7 @@ Keyboard paste checks for a known disconnect after the final clipboard identity 
 Explicit `touch-paste` uses a separate clipboard service. If staging succeeds but control is unavailable,
 do not continue the paste or reuse its transaction. Check cleanup with the original session owner.
 An interrupted touch-surface lookup (`native_hid_inventory_failed`) sends no input and returns
-`not_dispatched`. Once a gesture, focus tap or key may have been sent, keep the original `unknown`
+`not_dispatched`. Once a gesture or key may have been sent, keep the original `unknown`
 outcome and release facts. A new connection cannot confirm delivery of a previous input.
 
 ### Home service setup

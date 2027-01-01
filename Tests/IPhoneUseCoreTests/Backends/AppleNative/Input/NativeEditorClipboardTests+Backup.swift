@@ -65,9 +65,9 @@ extension NativeEditorClipboardTests {
         let host = try makeHost(worker, clipboard: clipboard, transport: transport)
         let capture = try host.backend.observe()
         let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
-        let node = try XCTUnwrap(capture.nodes.first { $0.role == "search_field" })
+        XCTAssertTrue(capture.nodes.contains { $0.role == "search_field" })
         let response = try issue(host, "type-with-method", [
-            "reference": ref + ":" + node.ref, "text": text, "mode": "insert", "textMethod": "paste",
+            "reference": ref, "text": text, "mode": "insert", "textMethod": "paste",
             "expectedText": "", "includeTaskFrame": true, "taskSearchEdit": delegated
         ])
         return (response, transport.reports.count)

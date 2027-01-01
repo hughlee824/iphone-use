@@ -56,7 +56,7 @@ The agent chooses a plan and reviews the final observation. Single actions and b
 
 The optional `start` adapter groups local capability checks, device selection, connection and observation under one client call. A borrowed session keeps its original owner. Protocols requiring separate connection and observation still use those calls.
 
-`BatchPlan` is an ordered array of edits, taps, waits and list searches. `BatchExecution` passes each step to the same serial device queue. A step may repeat a previous one. The host uses the current observation for each request. When an edit refers to an earlier field in the batch, binding on a new observation requires the same object on the same AX connection.
+`BatchPlan` is an ordered array of edits, taps, waits and list searches. `BatchExecution` passes each step to the same serial device queue. A step may repeat a previous one. The host uses the current observation for each request. Only taps and list searches address elements. Later references to the initial observation follow the same object on the same AX connection. A tap followed immediately by typing can use a lightweight preview receipt. The client receives the new observation ID and display context without a list of controls. It checks cancellation between the two requests and reports each action separately.
 
 The executor accepts a request function, a monotonic clock and cancellation. Its decisions depend on typed frame and action facts. A different planner can supply the same bounded requests without owning the transport or receiving every frame. Preview events wake local capture consumers. A frame notification alone grants no control rights. No model, account or background screenshot uploader is required by the executor.
 
@@ -104,7 +104,7 @@ During continuous reading, a new full-size [reading frame](../Sources/IPhoneUseC
 
 The continuous [row lookup](../Sources/IPhoneUseCore/Execution/Task/TaskLookup.swift) reuses the image used to measure scroll progress. A weak or split caption, or a matching row with unresolved visibility, can trigger one AX refresh before the next swipe. The executor repeats the lookup on that observation. Weak matches carry no authority to tap or report a successful find.
 
-A search bar can expand into a different editor when tapped. After the tap is released the executor uses the keyboard with the new observation. The OS chooses the responder. An AX read can describe the recipient, its value and the active keyboard layout. The executor does not request fresh evidence of focus to send a key.
+Standard keyboard commands carry an observation ID and never select an application element. When a search needs focus, the local or delegated task issues a separate tap. A search bar can expand into a different editor when tapped. After the tap is released the executor uses the keyboard with the new observation. The OS chooses the responder. An AX read can describe the recipient, its value and the active keyboard layout. The executor does not request fresh evidence of focus to send a key.
 
 Explicit edits keep their text, mode and order. A query for the exact text already in the focused editor may submit directly unless the caller asked for an edit. A submit request stays separate from input-method selection. An application that filters as the user types can provide evidence for the thread. Only a live query with submission disabled omits the requested submit phase.
 

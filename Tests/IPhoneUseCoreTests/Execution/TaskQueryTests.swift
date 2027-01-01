@@ -12,16 +12,18 @@ final class TaskQueryTests: XCTestCase {
         let host = try TaskHarness()
         host.replies = try [
             host.reply(host.frame(1, [editor(nil, focused: false)])),
-            host.reply(host.frame(2, [editor("")]), source: "o1", facts: ["keyboardReleaseQueued": true]),
-            host.reply(host.frame(3, [editor("blue", focused: false)]), source: "o2")
+            host.reply(host.frame(2, [editor("")]), source: "o1", facts: ["contactReleaseQueued": true]),
+            host.reply(host.frame(3, [editor("")]), source: "o2", facts: ["keyboardReleaseQueued": true]),
+            host.reply(host.frame(4, [editor("blue", focused: false)]), source: "o3")
         ]
         let result = try host.run([query])
         XCTAssertEqual(result["ok"] as? Bool, true)
-        XCTAssertEqual(host.calls, ["batch-inspect", "type", "press"])
-        XCTAssertEqual(host.fields[1]["reference"] as? String, "o1:e1")
-        XCTAssertEqual(host.fields[1]["mode"] as? String, "insert")
-        XCTAssertEqual(host.fields[1]["expectedText"] as? String, "")
-        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
+        XCTAssertEqual(host.calls, ["batch-inspect", "tap", "type", "press"])
+        let input = try XCTUnwrap(host.fields.dropFirst(2).first)
+        XCTAssertEqual(input["reference"] as? String, "o2")
+        XCTAssertEqual(input["mode"] as? String, "insert")
+        XCTAssertEqual(input["expectedText"] as? String, "")
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o3")
         XCTAssertEqual(host.fields.last?["expectedText"] as? String, "blue")
         XCTAssertEqual(host.fields.last?["searchSubmission"] as? Bool, true)
     }
@@ -60,7 +62,7 @@ final class TaskQueryTests: XCTestCase {
         let action = try DeviceAction(operation: "press", request: request, allowScreenText: true)
         XCTAssertTrue(action.searchSubmission)
         XCTAssertThrowsError(try DeviceAction(operation: "press", request: request))
-        let changes: [TaskReply] = [["key": "escape"], ["reference": "o1:e4"], ["includeTaskFrame": false],
+        let changes: [TaskReply] = [["key": "escape"], ["includeTaskFrame": false],
                                     ["expectedText": ""], ["fieldRect": "30,40,120,40"]]
         for change in changes {
             let args = request.merging(change) { _, new in new }
@@ -72,9 +74,9 @@ final class TaskQueryTests: XCTestCase {
     func testSearchRebindsOnlyAfterExplicitRefusalWithNoQueuedInput() throws {
         for queued in [false, true] {
             let host = try TaskHarness()
-            let facts: TaskReply = ["focusTapQueued": queued, "rejectedObservationID": "o2"]
+            let facts: TaskReply = ["keyboardReleaseQueued": queued, "rejectedObservationID": "o2"]
             var refusal: TaskReply = ["ok": false, "outcome": queued ? "unknown" : "not_dispatched", "result": facts]
-            refusal["error"] = ["code": "native_keyboard_focus_unverified"]
+            refusal["error"] = ["code": "stale_observation"]
             host.replies = try [
                 host.reply(host.frame(1, [editor("")])), refusal,
                 host.reply(host.frame(2, [editor("")])), host.reply(host.frame(3, [editor("blue")]), source: "o2")
@@ -87,7 +89,7 @@ final class TaskQueryTests: XCTestCase {
                 XCTAssertEqual(host.calls, ["batch-inspect", "type"])
             } else {
                 XCTAssertEqual(host.calls, ["batch-inspect", "type", "batch-inspect", "type"])
-                XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e1")
+                XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
             }
         }
     }

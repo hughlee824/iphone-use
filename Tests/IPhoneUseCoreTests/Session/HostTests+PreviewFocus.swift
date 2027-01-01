@@ -4,7 +4,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension HostTests {
-    func testBackendCancellationOnTargetedTypingInvalidatesThePreviewWithoutReplaying() throws {
+    func testBackendCancellationOnKeyboardInputInvalidatesThePreviewWithoutReplaying() throws {
         let backend = ControlledBackend()
         let editor = AXNode(index: 0, parent: nil, role: "text_field", attributes: [
             "attributeSource": "axp-native-snapshot", "visible": true, "keyboardFocus": false,
@@ -26,7 +26,7 @@ extension HostTests {
             wait(for: [running.finished], timeout: 3)
         }
         _ = try call(running.paths, session: running.session, op: "observe")
-        let fields = ["reference": "o1:e1", "mode": "insert", "text": "7"]
+        let fields = ["reference": "o1", "mode": "insert", "text": "7"]
         let rejected = try call(running.paths, session: running.session, op: "type", fields: fields)
         XCTAssertEqual((rejected["error"] as? [String: Any])?["code"] as? String, failure.code)
         XCTAssertEqual(rejected["outcome"] as? String, "not_dispatched")

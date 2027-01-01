@@ -50,8 +50,8 @@ PLAN
 
 ```sh
 iphone-use --session "$SESSION" batch o1 --stdin --observe --agent-output <<'PLAN'
-[{"op":"type","field":"e3","before":"","text":"Ada"},
- {"op":"type","field":"e5","before":"Li","text":"Lee"}]
+[{"op":"tap","target":"e3"},{"op":"type","text":"Ada"},
+ {"op":"tap","target":"e5"},{"op":"type","mode":"replace","text":"Lee"}]
 PLAN
 ```
 
@@ -59,10 +59,12 @@ PLAN
 
 | 操作 | 执行方式 |
 | --- | --- |
-| `type` | `field` 指向起始观察中的控件。空 `before` 表示插入，非空表示整框替换。它无需与 AX 读数匹配。可重复操作同一控件。 |
-| `tap` | 在 `x`、`y` 点击一次。提供 `until` 时才等待指定标签。 |
+| `tap` | 点击 `target` 指定的元素（如 `e3`），或点击 `x`、`y` 指定的坐标。提供 `until` 时才等待指定标签。 |
+| `type` | 对当前焦点输入 `text`。`mode` 默认为 `insert`，整框替换用 `replace`，追加用 `append`。 |
 | `wait` | 等待指定 `label` 可见。 |
 | `find` | 在 `container` 指定的列表内查找 `label`，停在匹配位置。 |
+
+`target` 和 `container` 引用起始观察中的元素。后续步骤只沿用同一 AX 连接中的同一对象。点击和输入有独立回执，输入使用点击后的新观察，无需调用方再次观察或确认焦点。点击结果会影响输入决策时，请在点击处结束这一批。
 
 总预算为 45 秒，已发出的操作可能稍后才返回。读取 `completed`、`steps`、`stopReason` 和最后的观察。取消或超时停止后续派发。遇到部分完成的计划，不要重新运行整份计划。
 
@@ -72,11 +74,11 @@ PLAN
 
 `type oN` 和 `press oN` 直接向当前系统键盘发送。可以使用 AX 不完整、没有编辑器节点或软键盘隐藏的观察。系统会把文字或按键交给当时的响应者，Agent 负责选择目标并查看结果。
 
-指定 `type oN:eN` 时，宿主使用所选控件的当前几何位置。若未聚焦，可以先点击一次再发键。`press oN:eN` 不附加点击。直接 `tap` 总是独立动作，即使落在已聚焦的输入框内。
+标准模式的 `type` 和 `press` 只接受当前观察 ID `oN`，不会点击应用控件。要改变焦点，显式调用 `tap oN:eN` 或坐标点击，再用新观察 ID 输入。需要在一次调用内完成两步时，使用上面的 `batch`。即使目标已有焦点，显式 `tap` 也会执行。
 
 需要比较可见内容时，可显式使用 `--field-rect x,y,width,height`。输入前比较指定区域，详见[字段和光标比较](native-text-phase-matching.md)。
 
-如需在输入前单独准备键盘并观察指定区域，可使用 `text-prepare --field-rect x,y,width,height` 建立文字基准；画面中有视频时可同时给出位于字段外、至多占屏幕 25% 的 `--ignore-rect`。预热仍在启动时，键盘准备后的判稳最多等 500 ms。预览就绪时用全尺寸帧判稳，在读 AX 时再取更新的一帧，否则使用原生截图。先检查返回的新观察，确认字段及焦点后再输入。视觉校验沿用该观察的图源，不能中途切换。未提供字段的旧调用仍兼容。带字段的 type/press 及其 text-finish 后续观察保留字段选项；不需要每次输入前重复 prepare。
+如需在输入前单独准备键盘并观察指定区域，可使用 `text-prepare --field-rect x,y,width,height` 建立文字基准；画面中有视频时可同时给出位于字段外、至多占屏幕 25% 的 `--ignore-rect`。预热仍在启动时，键盘准备后的判稳最多等 500 ms。预览就绪时用全尺寸帧判稳，在读 AX 时再取更新的一帧，否则使用原生截图。先检查返回的新观察，确认字段及焦点后再输入。视觉校验沿用该观察的图源，不能中途切换。带字段的 type/press 及其 text-finish 后续观察保留字段选项；不需要每次输入前重复 prepare。
 
 显式 `text-prepare` 只准备键盘并返回新观察。普通输入可以直接注册键盘，不要求提前准备。设备或连接变化会在回执里单独报告。
 

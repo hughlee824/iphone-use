@@ -88,7 +88,7 @@ extension AXPObservationTests {
         XCTAssertNil(NativeTextResponder(source))
         let target = try cache.resolveTarget(for: insertAction())
         let editor = try XCTUnwrap(target.textEditor)
-        XCTAssertNil(target.focusPoint)
+        XCTAssertNil(target.geometry)
         XCTAssertNotNil(target.keyboardContext)
         XCTAssertNil(target.textGuard)
         let live = try AXPSnapshot.decode(insertPayload(lease, shifted: true), device: "device")
@@ -159,18 +159,18 @@ extension AXPObservationTests {
         for options in [["mode": "replace"], ["mode": "replace", "text": ""], ["mode": "append"]] {
             let target = try cache.resolveTarget(for: insertAction(options))
             XCTAssertNotNil(target.keyboardContext)
-            XCTAssertNil(target.focusPoint)
+            XCTAssertNil(target.geometry)
         }
         let backspace = try DeviceAction(operation: "press", request: ["reference": "o1", "key": "backspace"],
                                          allowScreenText: true)
         let deletion = try cache.resolveTarget(for: backspace)
-        XCTAssertNil(deletion.focusPoint)
+        XCTAssertNil(deletion.geometry)
         XCTAssertNil(deletion.textFieldGuard)
         let visual = try cache.resolveTarget(for: insertAction(["fieldRect": "8,10,310,36"]))
         XCTAssertNotNil(visual.keyboardContext)
         XCTAssertNotNil(visual.textFieldGuard)
         for ref in ["o1:e4", "o1:e6"] {
-            XCTAssertNotNil(try cache.resolveTarget(for: insertAction(["reference": ref])).keyboardContext)
+            XCTAssertThrowsError(try insertAction(["reference": ref]))
         }
     }
 

@@ -13,8 +13,7 @@ extension AppleInputAttempt {
             if let alias = target.textEditor?.insertAlias { return source.nodes[alias.index] }
             return AXNode.keyboardFocus(in: source.nodes)
         }
-        let value = node?.attributes["textState"] as? String == "empty" ? "" : node?.value as? String
-        let initial = focusTapQueued ? nil : value
+        let initial = node?.attributes["textState"] as? String == "empty" ? "" : node?.value as? String
         var sampling = KeyboardSampling(lease: editor?.lease ?? "")
         let driver = KeyboardComposition(mode: mode, originalValue: initial,
                                          requested: action.fields["text"] as? String, change: { source in

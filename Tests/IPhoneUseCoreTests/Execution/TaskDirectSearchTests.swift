@@ -63,7 +63,7 @@ final class TaskDirectSearchTests: XCTestCase {
     func testExplicitTypingCarriesOnlyTheActualSourceAfterARefusal() throws {
         let host = try TaskHarness(), planner = TaskPlannerStub(), controller = try control(literal: true)
         let refusal: TaskReply = ["ok": false, "outcome": "not_dispatched",
-                                  "error": ["code": "native_keyboard_focus_unverified"],
+                                  "error": ["code": "stale_observation"],
                                   "result": ["rejectedObservationID": "o2", "sourceObservationID": "o1"]]
         let result = host.frame(4, [TaskHarness.row("Directions", 160)])
         let release: TaskReply = ["keyboardReleaseQueued": true]
@@ -140,7 +140,7 @@ final class TaskDirectSearchTests: XCTestCase {
         let reply = try host.continuous(control, planner: planner)
         XCTAssertEqual(reply["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", useReturn ? "press" : "tap"])
-        XCTAssertEqual(host.fields[1]["toolbarSearchText"] as? String, "")
+        XCTAssertEqual(host.fields[1]["expectedText"] as? String, "")
         XCTAssertEqual(host.fields[2]["reference"] as? String, "o2")
         XCTAssertEqual(host.reads, 0)
         if useReturn {

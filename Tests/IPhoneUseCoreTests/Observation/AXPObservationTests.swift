@@ -183,18 +183,22 @@ final class AXPObservationTests: XCTestCase {
         XCTAssertEqual(capture.metadata["axElementActions"] as? Bool, false)
         let query = try cache.inspect(ObservationReference("o1"), offset: 0, query: "Repeated")
         XCTAssertTrue((query["text"] as? String)?.contains("matched_nodes=2") == true)
-        for operation in ["tap", "double-tap", "long-press", "swipe", "type", "press"] {
+        for operation in ["tap", "double-tap", "long-press", "swipe"] {
             var request: [String: Any] = ["reference": "o1:e2"]
-            if operation == "type" { request["text"] = "never sent"; request["mode"] = "insert" }
-            if operation == "press" { request["key"] = "return" }
             if operation == "swipe" { request["direction"] = "up" }
             let action = try DeviceAction(operation: operation, request: request, allowScreenText: true)
+            XCTAssertNotNil(try cache.resolveTarget(for: action).directGesture)
+        }
+        for operation in ["type", "press"] {
+            var request = operation == "type" ? ["text": "never sent", "mode": "insert"] : ["key": "return"]
+            request["reference"] = "o1"
+            let action = try DeviceAction(operation: operation, request: request, allowScreenText: true)
             let target = try cache.resolveTarget(for: action)
-            if operation == "press" || operation == "type" {
-                XCTAssertNotNil(target.keyboardContext)
-                if operation == "press" { XCTAssertNil(target.focusPoint) }
-            } else {
-                XCTAssertNotNil(target.directGesture)
+            XCTAssertNotNil(target.keyboardContext)
+            XCTAssertNil(target.geometry)
+            request["reference"] = "o1:e2"
+            XCTAssertThrowsError(try DeviceAction(operation: operation, request: request, allowScreenText: true)) {
+                XCTAssertEqual(($0 as? IPhoneUseError)?.code, "invalid_reference")
             }
         }
         let tap = try DeviceAction(operation: "tap", request: ["reference": "o1", "x": 100, "y": 200])

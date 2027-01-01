@@ -109,7 +109,6 @@ final class NativeEditorFocusTests: XCTestCase {
             "axCleanup": ["connectionLease": ["generation": lease]]
         ], screenshot: Data())
         XCTAssertNil(NativeTextResponder(capture))
-        XCTAssertNil(NativeTextResponder(capture, selecting: covered, use: .focusedEditor))
         let bound = try XCTUnwrap(NativeTextResponder(capture, use: .focusedEditor))
         XCTAssertTrue(bound.resolvesCandidate(snapshot([covered, key]), source: source, screen: screen))
         let other = field(["nativeElement": ["pid": 4, "objectID": "22"]])

@@ -16,7 +16,7 @@ extension NativeEditorClipboardTests {
             let reply = try issue(host, "type", ["reference": ref, "mode": "insert", "text": text])
             let facts = try XCTUnwrap(reply["result"] as? TaskReply)
             XCTAssertEqual(facts["textInputMethod"] as? String, method)
-            XCTAssertEqual(facts["focusTapQueued"] as? Bool, false)
+            XCTAssertFalse(transport.destinations.contains(987))
             XCTAssertEqual(facts["preInputCaptures"] as? Int, 0)
             let checks = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
             XCTAssertTrue(checks.isEmpty)
@@ -72,24 +72,5 @@ extension NativeEditorClipboardTests {
         XCTAssertEqual(facts["transportStatus"] as? String, "sent")
         XCTAssertEqual((facts["composition"] as? TaskReply)?["keyboardReads"] as? Int, 1)
         XCTAssertEqual(clipboard.writes, 0)
-    }
-
-    func testOnlyAnExplicitlySelectedDifferentEditorAddsAFocusTap() throws {
-        let reader = try editorWorker(keyboard: """
-            for field in children[:2]: field['attributes']['2025'] = False
-            """)
-        let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
-        let host = try makeHost(reader, clipboard: clipboard, transport: transport)
-        let capture = try host.backend.observe()
-        let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
-        for (reference, mode) in [(ref, "replace"), (ref, "append"), (ref + ":e2", "insert"),
-                                  (ref + ":e3", "insert")] {
-            let action = try DeviceAction(operation: "type", request: [
-                "reference": reference, "mode": mode, "text": "x"
-            ], allowScreenText: true)
-            let target = try host.observations.resolveTarget(for: action)
-            XCTAssertEqual(target.focusPoint != nil, reference.hasSuffix(":e3"))
-        }
-        XCTAssertTrue(transport.reports.isEmpty)
     }
 }

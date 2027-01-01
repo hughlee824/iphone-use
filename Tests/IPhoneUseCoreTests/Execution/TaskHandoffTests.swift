@@ -78,7 +78,7 @@ final class TaskHandoffTests: XCTestCase {
     }
 
     func testContradictoryReceiptCannotLeadToRecoveryOrAnotherAction() throws {
-        for key in ["focusTapQueued", "keyboardReleaseQueued", "contactReleaseQueued", "writeUncertain"] {
+        for key in ["keyboardReleaseQueued", "contactReleaseQueued", "writeUncertain"] {
             let host = try TaskHarness()
             let initial = host.frame(1, [TaskHarness.row("Journal", 220)])
             host.replies = try [host.reply(initial), [

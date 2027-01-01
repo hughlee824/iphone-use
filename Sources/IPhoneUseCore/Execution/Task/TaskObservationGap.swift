@@ -45,8 +45,7 @@ extension TaskExecution {
         guard controller != nil, latest?["ok"] as? Bool == false, latest?["error"] is String,
               latest?["result"] == nil, lastFacts["afterObservationID"] == nil,
               lastFacts["controlAvailable"] as? Bool == true, lastFacts["sessionClosing"] as? Bool == false,
-              lastFacts["cleanup"] == nil, lastFacts["writeUncertain"] as? Bool != true,
-              lastFacts["focusTapQueued"] as? Bool != true else { return false }
+              lastFacts["cleanup"] == nil, lastFacts["writeUncertain"] as? Bool != true else { return false }
         switch operation {
         case "text-finish": return lastFacts["pasteboardRestoreAcknowledged"] as? Bool == true
         case "task-open": return lastFacts["transportStatus"] as? String == "acknowledged"

@@ -50,11 +50,11 @@ final class TaskSearchValueTests: XCTestCase {
 
     func testToolbarHintsAreNotPreconditionsForText() throws {
         let valid: TaskReply = ["reference": "o1", "includeTaskFrame": true, "text": "Hill",
-                                "toolbarSearchText": "", "mode": "insert"]
+                                "expectedText": "", "mode": "insert"]
         XCTAssertNoThrow(try DeviceAction(operation: "type", request: valid, allowScreenText: true))
         let changes: [TaskReply] = [
-            ["mode": "replace"], ["toolbarSearchText": "Other"], ["includeTaskFrame": false],
-            ["reference": "o1:e2"], ["fieldRect": "4,6,100,60"], ["text": "a\nb"], ["expectedText": ""]
+            ["mode": "replace"], ["expectedText": "Other"], ["includeTaskFrame": false],
+            ["fieldRect": "4,6,100,60"], ["text": "a\nb"], ["taskSearchEdit": true]
         ]
         for change in changes {
             let request = valid.merging(change) { _, newer in newer }
@@ -79,7 +79,7 @@ final class TaskSearchValueTests: XCTestCase {
         let response = try host.continuous(plan)
         XCTAssertEqual(response["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "tap"])
-        XCTAssertEqual(host.fields[1]["toolbarSearchText"] as? String, "")
+        XCTAssertEqual(host.fields[1]["expectedText"] as? String, "")
         XCTAssertEqual(host.fields[1]["reference"] as? String, "o1")
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
     }
@@ -186,7 +186,7 @@ final class TaskSearchValueTests: XCTestCase {
         let response = try host.continuous(controller, planner: planner)
         XCTAssertEqual(response["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "tap"])
-        XCTAssertEqual(host.fields.dropFirst().first?["toolbarSearchText"] as? String, "")
+        XCTAssertEqual(host.fields.dropFirst().first?["expectedText"] as? String, "")
         XCTAssertEqual(host.fields.dropFirst().first?["taskSearchEdit"] as? Bool, true)
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
         let original = TaskPage(blank, result: [:])
@@ -319,6 +319,6 @@ extension TaskSearchValueTests {
         let replacement = try XCTUnwrap(host.fields.first { $0["mode"] as? String == "replace" })
         XCTAssertEqual(replacement["reference"] as? String, "o4")
         XCTAssertEqual(replacement["mode"] as? String, "replace")
-        XCTAssertEqual(replacement["toolbarSearchText"] as? String, "oak")
+        XCTAssertEqual(replacement["expectedText"] as? String, "oak")
     }
 }

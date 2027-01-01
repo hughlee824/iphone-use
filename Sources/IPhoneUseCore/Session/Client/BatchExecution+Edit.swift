@@ -3,20 +3,30 @@ import Foundation
 extension BatchExecution {
     /// Resolve a batch address on the current frame using the object from
     /// the caller's observation. Never reinterpret an old eN as a new one.
-    private func reference(_ field: String, in source: BatchFrame, current: BatchFrame) throws -> String {
-        if current.observation == source.observation { return field }
-        guard let identity = source.elements.first(where: { $0.ref == field })?.identity,
+    private func reference(_ target: String, in source: BatchFrame, current: BatchFrame) throws -> String {
+        if current.observation == source.observation { return target }
+        guard let identity = source.elements.first(where: { $0.ref == target })?.identity,
               let live = current.elements.first(where: { $0.identity == identity }) else {
-            throw IPhoneUseError("batch_field_changed", "The current observation has no address for \(field)")
+            throw IPhoneUseError("batch_target_changed", "The current observation has no address for \(target)")
         }
         return live.ref
     }
 
-    func execute(_ step: BatchPlan.Step, from frame: BatchFrame, origin: BatchFrame) throws -> BatchFrame {
+    private func tapFields(_ touch: BatchPlan.Touch, from frame: BatchFrame, origin: BatchFrame) throws -> Reply {
+        switch touch {
+        case .element(let target):
+            let ref = try reference(target, in: origin, current: frame)
+            return ["reference": frame.observation + ":" + ref]
+        case .point(let point):
+            return ["reference": frame.observation, "x": point.x, "y": point.y]
+        }
+    }
+
+    func execute(_ step: BatchPlan.Step, next: BatchPlan.Step?,
+                 from frame: BatchFrame, origin: BatchFrame) throws -> BatchFrame {
         switch step {
-        case let .edit(field, mode, text):
-            let ref = try reference(field, in: origin, current: frame)
-            let fields: Reply = ["reference": "\(frame.observation):\(ref)", "mode": mode, "text": text]
+        case let .type(mode, text):
+            let fields: Reply = ["reference": frame.observation, "mode": mode, "text": text]
             let next = try dispatch("type", fields, from: frame)
             guard let paste = steps.last?["pasteboard"] as? Reply else { return next }
             guard let receipt = KeyboardPasteReceipt(paste, source: frame.observation) else {
@@ -24,10 +34,12 @@ extension BatchExecution {
             }
             guard let token = receipt.finishTransaction else { return next }
             return try dispatch("text-finish", ["reference": next.observation, "transaction": token], from: next)
-        case let .tap(point, until):
-            let next = try dispatch("tap", ["reference": frame.observation, "x": point.x, "y": point.y],
-                                    from: frame)
-            return try until.map { try wait($0, from: next) } ?? next
+        case let .tap(touch, until):
+            var fields = try tapFields(touch, from: frame, origin: origin)
+            // The next keyboard action needs the new observation, never the list of touch targets.
+            if until == nil, case .type? = next { fields["batchKeyboardNext"] = true }
+            let tapped = try dispatch("tap", fields, from: frame)
+            return try until.map { try wait($0, from: tapped) } ?? tapped
         case .wait(let label):
             return try wait(label, from: frame)
         case let .find(container, label):

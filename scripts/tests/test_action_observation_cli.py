@@ -73,7 +73,8 @@ class ActionObservationCLITests(unittest.TestCase):
                 self.assertIn("without --session", result.stderr)
                 self.assertEqual(result.stdout, "")
 
-    def run_cli(self, args, outcome="completed", refresh=None, capture_ok=True, stdin=None, lose_action=False, attached=None, details=None, action_error=None):
+    def run_cli(self, args, outcome="completed", refresh=None, capture_ok=True, stdin=None, lose_action=False,
+                attached=None, details=None, action_error=None, replies=None):
         with tempfile.TemporaryDirectory(prefix="as-cli-", dir="/private/tmp") as root:
             session = "s" + "a" * 32
             directory = Path(root) / session
@@ -98,7 +99,9 @@ class ActionObservationCLITests(unittest.TestCase):
                                 if lose_action and request["op"] != "observe":
                                     continue
                                 response = {"id": request["id"], "session": session}
-                                if request["op"] == "observe":
+                                if replies is not None:
+                                    response.update(replies[len(requests) - 1])
+                                elif request["op"] == "observe":
                                     response.update(ok=capture_ok, result={"text": "observation=o2 refs=current", "screenshot": "/fixture/o2.png"})
                                     if not capture_ok:
                                         response["error"] = {"code": "capture_failed"}
@@ -187,8 +190,8 @@ class ActionObservationCLITests(unittest.TestCase):
     def test_type_help_describes_direct_keyboard_and_optional_comparison(self):
         output = subprocess.check_output([str(CLI), "type", "--help"], text=True, timeout=5)
         help_text = " ".join(output.split())
-        self.assertIn("oN input to the system keyboard, even with partial or missing AX", help_text)
-        self.assertIn("use its current oN:eN. This may tap the editor before typing", help_text)
+        self.assertIn("Standard takes oN only and types at the current focus, even with partial or missing AX", help_text)
+        self.assertIn("Use tap to change focus, or batch for a tap followed by typing", help_text)
         self.assertIn("Touch-paste uses oN without rectangles", help_text)
         self.assertIn("Runner requires a focused oN:eN", help_text)
         field = help_text.rpartition("--field-rect <field-rect>")[2].partition("--caret-rect")[0]
@@ -197,6 +200,7 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertIn("Omit to send directly, including in landscape", field)
         press = subprocess.check_output([str(CLI), "press", "--help"], text=True, timeout=5)
         press_field = " ".join(press.split()).rpartition("--field-rect <field-rect>")[2].partition("--caret-rect")[0]
+        self.assertIn("current system keyboard using oN only", " ".join(press.split()))
         self.assertEqual(press_field, field)
         for stale in ("Omit to protect the whole screen", "refs=inspect_only", "requires oN with --field-rect"):
             self.assertNotIn(stale, help_text)
@@ -214,7 +218,36 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertEqual(requests[0]["mode"], "replace")
         self.assertEqual(requests[0]["text"], "")
 
-    def test_explicit_input_primitives_use_new_protocol_once_without_hidden_steps(self):
+    def test_batch_tap_then_type_uses_one_cli_call_and_keeps_independent_delivery_facts(self):
+        def frame(ref):
+            return {"observation": ref, "elements": [], "context": "display", "stable": True,
+                    "screen": {"x": 0, "y": 0, "width": 390, "height": 844}}
+
+        def sent(source, after, **facts):
+            return {"ok": False, "outcome": "unknown", "error": {"code": "native_input_unacknowledged"},
+                    "result": {"sourceObservationID": source, "afterObservationID": after,
+                               "transportStatus": "sent", **facts},
+                    "batchFrame": frame(after), "observation": {"ok": True, "result": {"observation": after}}}
+
+        replies = [{"ok": True, "frame": frame("o1"), "result": {"observation": "o1"}},
+                   sent("o1", "o2", contactReleaseQueued=True),
+                   sent("o2", "o3", keyboardReleaseQueued=True, charactersQueued=1)]
+        steps = [{"op": "tap", "x": 55, "y": 30}, {"op": "type", "text": "木", "mode": "replace"}]
+        code, result, requests = self.run_cli(["batch", "o1", "--stdin", "--observe", "--agent-output"],
+                                              stdin=json.dumps(steps).encode(), replies=replies)
+        self.assertEqual(code, 0, result)
+        self.assertEqual([(r["op"], r["reference"]) for r in requests],
+                         [("batch-inspect", "o1"), ("tap", "o1"), ("type", "o2")])
+        self.assertEqual((requests[1]["x"], requests[1]["y"]), (55, 30))
+        self.assertEqual((requests[2]["text"], requests[2]["mode"]), ("木", "replace"))
+        self.assertNotIn("x", requests[2])
+        self.assertNotIn("target", requests[2])
+        self.assertEqual(result["completed"], 2)
+        self.assertTrue(result["steps"][0]["contactReleaseQueued"])
+        self.assertTrue(result["steps"][1]["keyboardReleaseQueued"])
+        self.assertEqual(result["observation"]["result"]["observation"], "o3")
+
+    def test_explicit_runner_input_primitives_use_new_protocol_once_without_hidden_steps(self):
         for args in (["focus", "o1:e2"], ["clear", "o1:e2"],
                      ["type", "o1:e2", "--text", "once"],
                      ["press", "o1:e2", "--key", "select-all"],
