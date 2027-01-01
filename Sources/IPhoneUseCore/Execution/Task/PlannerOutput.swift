@@ -12,6 +12,7 @@ final class PlannerOutput {
     private var held = false
     private(set) var firstDelta: TimeInterval?
     private(set) var signalled = false
+    private(set) var pointHint = false
     var metrics: TaskReply = [:]
 
     init(review: Bool = false, proposal: Bool = false, visualChoice: Bool = false) {
@@ -31,6 +32,7 @@ final class PlannerOutput {
         suffix = String(window.suffix(48))
         if review {
             guard mayNeedFreshView(window) else { return }
+            pointHint = visualChoice && window.contains(#""op":"point""#)
         } else {
             // A held proposal can be reviewed from the actual opening image.
             // Defer its single refresh to the inspection turn. If a hint is
@@ -43,7 +45,7 @@ final class PlannerOutput {
         available.signal()
     }
 
-    // The review schema puts the operation name before its arguments. A
+    // Optional fields may precede the operation, even across deltas. A
     // missing hint simply leaves observation until after the completed turn.
     // Empty answers and explicit refresh requests need no speculative read.
     private func mayNeedFreshView(_ window: String) -> Bool {
@@ -54,7 +56,7 @@ final class PlannerOutput {
         // Leave AX idle for that case, including split or very late tokens.
         if !visualChoice && window.contains(#""outcome":"act""#) { return true }
         return TaskStep.Kind.allCases.contains { kind in
-            kind != .refresh && window.contains(#""steps":[{"op":""# + kind.rawValue + "\"")
+            kind != .refresh && window.contains(#""op":""# + kind.rawValue + "\"")
         }
     }
 

@@ -24,7 +24,7 @@ extension SessionClient {
         if plan.steps.contains(where: { [.read, .find, .gallery, .query, .choose].contains($0.kind) }) {
             TaskRecognition.prewarm()
         }
-        let planner = plan.mayDelegate ? CodexTaskPlanner(cancelled: cancelled) : nil
+        let planner = plan.mayDelegate ? CodexTaskPlanner(timing: plan.timing, cancelled: cancelled) : nil
         let run = TaskExecution(session: session, plan: plan, evidence: evidence, planner: planner,
                                 cancelled: cancelled) { operation, fields in
             try call(session: session, operation: operation, fields: fields)
@@ -44,13 +44,13 @@ final class TaskExecution {
     let planner: TaskPlanner?
     let cancelled: () -> Bool
     let lease = UUID().uuidString
-    let deadline: TimeInterval
     var reader: TaskPage.Reader = TaskVision.read
     var controller: TaskController?
     var current: TaskPage?
     var latest: TaskReply?
     var lastFacts: TaskReply = [:]
     var scope: String?
+    var viewingScreen = false
     var receipts: [TaskReply] = []
     var trace: [TaskReply] = []
     var completed: [TaskReply] = []
@@ -63,7 +63,6 @@ final class TaskExecution {
     var observations = Set<String>()
     var recovered = Set<String>()
     // Duplicate suppression only. Never a source of coordinates for input.
-    var releasedTap: (image: Data, point: CGPoint)?
     var lastInputUnresolved = false
     var controlRecoveryAttempted = false
     var archiveErrors: [String] = []
@@ -77,22 +76,15 @@ final class TaskExecution {
         self.planner = planner
         self.cancelled = cancelled
         self.request = request
-        self.deadline = ProcessInfo.processInfo.systemUptime + (planner == nil ? 90 : 210)
     }
 
-    var atActionLimit: Bool {
-        let available = controller.map { 48 - $0.priorOperations } ?? 24
-        return trace.count >= available || completed.count >= 16
+    var deviceActions: Int { trace.lazy.filter { $0["op"] as? String != "observe" }.count }
+
+    func check() throws {
+        if let stop = plan.timing.stopReason(cancelled) { throw stop }
     }
 
-    func check(reviewOnly: Bool = false) throws {
-        guard !cancelled() else { throw IPhoneUseError("task_cancelled", "Stopped before the next operation") }
-        guard reviewOnly || !atActionLimit, ProcessInfo.processInfo.systemUptime < deadline else {
-            throw IPhoneUseError("task_limit", "Stopped at the local execution limit")
-        }
-    }
-
-    func run(reference: String?) -> TaskReply {
+    func run(reference: String?, resumed: TaskReply? = nil) -> TaskReply {
         if controller?.entry == .delegated { memory = TaskEvidence(delegated: true) }
         defer {
             controller?.finishPlanning()
@@ -100,32 +92,33 @@ final class TaskExecution {
         }
         var error: Error?
         do {
-            let initial = try reference.map(inspect) ?? initialObservation()
+            let initial = try reference.map { try inspect($0, resumed: resumed) } ?? initialObservation()
             try controller?.start?.verifyOrigin(initial)
             let page = try start(initial)
-            scope = page.frame.bundle
-            guard scope != nil else { throw Self.noScope }
+            scope = page.frame.bundle ?? scope ?? page.frame.reportedForeground
+            viewingScreen = page.frame.hasScreen(for: scope)
+            guard page.frame.bundle != nil || viewingScreen else { throw Self.noScope }
             if let controller {
                 try drive(controller, on: page)
             } else {
                 try interpret(page)
             }
-        } catch let failure as IPhoneUseError where failure.code == "task_limit" && atActionLimit {
-            do { try finishFromEvidence(at: failure) } catch let finalError { error = finalError }
+            try check()
         } catch let failure {
-            error = failure
+            do { try finishFromArchive(after: failure) } catch let finalError { error = finalError }
         }
         // The caller needs real controls on handoff. Never turn a historical
         // label or frame-only reading receipt into a current AX reference.
         let finalRead = controller?.standalone == true && controller?.review?.outcome == .answer &&
             !lastInputUnresolved && error == nil
-        if let page = current, page.frame.visual, !finalRead {
+        if let page = current, page.frame.visual, !finalRead, plan.timing.stopReason(cancelled) == nil {
             do { _ = try refresh(page) } catch let failure { error = error ?? failure }
         }
-        return report(error)
+        return report(plan.timing.stopReason(cancelled) ?? error)
     }
 
     private func interpret(_ initial: TaskPage) throws {
+        bindAddresses(count: pending.count, to: initial)
         var page = initial
         var reason: String?
         while true {
@@ -143,6 +136,7 @@ final class TaskExecution {
                     return
                 }
                 pending = decision.steps
+                bindAddresses(count: pending.count, to: page)
                 reason = nil
             }
             guard let step = pending.first else { return }
@@ -151,7 +145,7 @@ final class TaskExecution {
                 completed.append(["step": step.value, "observation": page.frame.observation])
                 pending.removeFirst()
             } catch let failure as IPhoneUseError {
-                guard planner != nil, decisions < 4, !lastInputUnresolved,
+                guard planner != nil, !lastInputUnresolved,
                       Self.replannable.contains(failure.code), let fresh = current else { throw failure }
                 page = fresh
                 reason = failure.description
@@ -160,15 +154,13 @@ final class TaskExecution {
     }
 
     private static let replannable: Set<String> = [
-        "task_target_missing", "task_ambiguous", "task_search_unavailable", "task_read_end", "task_gallery_missing"
+        "task_target_missing", "task_ambiguous", "task_search_unavailable", "task_read_end"
     ]
 
     func consult(_ planner: TaskPlanner, page: TaskPage?, reason: String?,
                  reviewOnly: Bool = false) throws -> TaskDecision {
         if let page { try validate(page) } else if !reviewOnly { throw Self.noFrame }
-        guard decisions < (controller == nil ? 4 : TaskController.turnLimit) else {
-            throw IPhoneUseError("task_limit", "Reached the planner turn limit. Review the latest evidence.")
-        }
+        try check()
         guard !lastInputUnresolved || reviewOnly else {
             throw IPhoneUseError("task_handoff", "Inspect the last screen before deciding how to continue")
         }
@@ -180,7 +172,7 @@ final class TaskExecution {
         } else {
             next = try planner.decide(context, png: page?.png() ?? controller?.pictures.last?.png ?? Data())
         }
-        try check(reviewOnly: reviewOnly)
+        try check()
         if controller?.entry == .delegated {
             controller?.decisionFrame = page?.frame
             controller?.review = next
@@ -188,16 +180,22 @@ final class TaskExecution {
         return next
     }
 
-    private func reviewContext(page: TaskPage?, reason: String?, reviewOnly: Bool) -> TaskReply {
-        let actions = trace.map { item in
+    private var actionHistory: [TaskReply] {
+        trace.map { item in
             item.filter {
-                ["op", "outcome", "sourceObservationID", "afterObservationID", "selection", "progress",
-                 "taskControlLoss", "transportStatus", "rejectedObservationID", "contactReleaseQueued",
-                 "keyboardReleaseQueued", "charactersQueued", "focusTapQueued", "writeUncertain"].contains($0.key)
+                ["op", "outcome", "sourceObservationID", "afterObservationID", "selection", "progress", "purpose",
+                 "direction", "navigation", "taskControlLoss", "transportStatus", "rejectedObservationID",
+                 "contactReleaseQueued", "keyboardReleaseQueued", "charactersQueued", "focusTapQueued",
+                 "writeUncertain", "possibleClipping", "inputSource"].contains($0.key)
             }
         }
+    }
+
+    private func reviewContext(page: TaskPage?, reason: String?, reviewOnly: Bool) -> TaskReply {
         var context: TaskReply = ["goal": plan.goal, "completed": completed, "remaining": pending.map(\.value),
-                                  "evidence": memory.pages, "actions": actions]
+                                  "evidence": memory.pages, "actions": actionHistory]
+        context["items"] = memory.items?.context
+        context["navigationFeedback"] = controller?.browse.feedback
         describeSearch(on: page, context: &context)
         context["obstacle"] = reason
         guard let page else {
@@ -212,7 +210,10 @@ final class TaskExecution {
         if page.frame.applicationSheet == true { context["presentation"] = "applicationSheet" }
         if page.frame.galleryPane != nil && page.delegated { context["mediaPane"] = true }
         if let controller {
-            context["turnsRemaining"] = TaskController.turnLimit - decisions
+            if pending.isEmpty && !controller.afterSelection.isEmpty {
+                context["selectBeforeRemaining"] = true
+                context["remaining"] = controller.afterSelection.map(\.value)
+            }
             if controller.sameView { context["sameView"] = true }
             if reason != nil {
                 context["obstacleCode"] = controller.stoppedAt
@@ -224,10 +225,11 @@ final class TaskExecution {
             context["readOnly"] = reviewOnly
             context["criteria"] = controller.criteria.context
             context["reading"] = controller.reading
-            context["remainingQueries"] = controller.originalQueries.filter { !controller.issued.contains($0) }
-            let entered = controller.originalQueries.filter {
-                controller.edits[$0] != nil && !controller.issued.contains($0)
+            let remaining = controller.originalQueries.filter {
+                !controller.issued.contains($0) && !controller.bypassedLookups.contains($0)
             }
+            context["remainingQueries"] = remaining
+            let entered = remaining.filter { controller.edits[$0] != nil }
             if !entered.isEmpty { context["enteredQueries"] = entered }
             if controller.stoppedAt == "task_search_scope" || (!page.frame.hasKeys &&
                 (pending + controller.proposed).contains(where: { $0.kind == .query })) {
@@ -244,10 +246,13 @@ final class TaskExecution {
         var result: TaskReply = [
             "session": session, "ok": error == nil, "goal": plan.goal, "provider": decisions == 0 ? "agent" : "codex",
             "automaticReplayAllowed": false, "completed": completed, "remaining": pending.map(\.value),
+            "deviceActions": deviceActions, "observations": trace.count - deviceActions,
+            "timeoutSeconds": plan.timing.seconds,
             "steps": trace, "actionReceipts": receipts, "evidence": memory.pages,
             "evidenceTruncated": memory.truncated, "plannerTurns": decisions,
             "next": error == nil ? "review_evidence" : "handoff", "inputUnresolved": lastInputUnresolved
         ]
+        result["items"] = memory.items?.context
         result["observation"] = latest
         result["plannerNote"] = note
         if let controller {
@@ -260,6 +265,7 @@ final class TaskExecution {
             if !controller.plannerTiming.isEmpty { result["plannerTiming"] = controller.plannerTiming }
             result["sources"] = controller.review?.sources
             result["revision"] = controller.revisions
+            if !controller.browse.events.isEmpty { result["navigationEvents"] = controller.browse.events }
             if !controller.rejectedPlans.isEmpty { result["rejectedPlans"] = controller.rejectedPlans }
             if !cancelled(), !lastInputUnresolved, let page = current,
                let failure = error as? IPhoneUseError, Self.canRefer.contains(failure.code),

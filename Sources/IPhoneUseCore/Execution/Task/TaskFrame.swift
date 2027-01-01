@@ -60,7 +60,11 @@ struct TaskFrame: Codable {
     var singlePageList: Bool?
     var missingTree: MissingTree?
     var reportedForeground: String?
+    // A normal, full-screen observation can lack an AX owner. A borrowed
+    // reading/review image or conflicting application metadata cannot.
+    var screenOnly: Bool?
     var homeSource: Bool?
+    var launcherVisible: Bool?
     var sampledUptime: Double?
     var visualReview: Bool?
 
@@ -87,7 +91,7 @@ struct TaskFrame: Codable {
         result.recordLookupHints(capture.nodes)
         let cleanup = meta["axCleanup"] as? TaskReply
         result.axLease = (cleanup?["connectionLease"] as? TaskReply)?["generation"] as? String
-        let hint = TaskSearchAccessory.project(capture.nodes, screen: context.screen.cgRect, allowSuggestions: true)
+        let hint = TaskSearchAccessory.project(capture.nodes, screen: context.screen.cgRect, includeToolbar: true)
         if hint?.toolbar == .readback { result.searchEcho = hint } else { result.searchHint = hint }
         result.deferredSearchEditor = capture.partialAXReason == .applicationOnly || capture.nodes.contains {
             guard $0.role == "search_field", $0.attributes["visible"] == nil,
@@ -113,6 +117,7 @@ struct TaskFrame: Codable {
         if result.bundle == "com.apple.springboard" {
             result.homeSource = meta["sourceBundleId"] as? String == result.bundle
         }
+        result.launcherVisible = meta["visualHomeScreen"] as? Bool
         result.recordCaptureState(capture)
         return result
     }
@@ -150,7 +155,13 @@ struct TaskFrame: Codable {
         if !visual, capture.nodes.isEmpty {
             missingTree = MissingTree(metadata: meta)
             reportedForeground = meta["foregroundBundleId"] as? String
+            if capture.unownedScreen { screenOnly = true }
         }
+    }
+
+    func hasScreen(for expected: String? = nil) -> Bool {
+        screenOnly == true && !visual && !interrupted && bundle == nil && elements.isEmpty
+            && (reportedForeground == nil || expected == nil || reportedForeground == expected)
     }
 
     /// A picker presented by the current app can be a normal destination.

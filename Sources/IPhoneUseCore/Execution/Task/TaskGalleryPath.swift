@@ -7,7 +7,7 @@ extension TaskPage {
         let screen = frame.bounds
         let area = pane?.intersection(screen) ?? screen
         let center = pane == nil ? screen.height * 0.43 : area.midY
-        let margin = area.insetBy(dx: 32, dy: 32)
+        let margin = area.insetBy(dx: min(32, area.width * 0.1), dy: min(32, area.height * 0.1))
         var best: (CGPoint, CGPoint)?
         var score = Int.max
         let canRank = priorGalleryBody != nil && image != nil && pane != nil
@@ -16,7 +16,8 @@ extension TaskPage {
             for ratio in [0.77, 0.7, 0.83, 0.64] {
                 let start = CGPoint(x: area.minX + area.width * ratio, y: level)
                 let end = CGPoint(x: area.minX + area.width * 0.23, y: level)
-                guard margin.contains(start), margin.contains(end), clear(start), clear(end) else { continue }
+                guard margin.contains(start), margin.contains(end),
+                      frame.bounds.contains(start), frame.bounds.contains(end) else { continue }
                 guard canRank, let body = priorGalleryBody, let image else { return (start, end) }
                 let change = image.patchChange(at: start, from: body, screen: screen)
                 if change == 0 { return (start, end) }
@@ -24,14 +25,13 @@ extension TaskPage {
             }
             if pane == nil { break }
         }
-        guard let best else { throw TaskTarget.unsafe }
+        guard let best else { throw TaskTarget.missing }
         return best
     }
 }
 
 extension TaskVision {
     /// Rank candidates using the reader's existing 72 x 120 sample.
-    /// The device still validates the selected region before contact.
     func patchChange(at point: CGPoint, from prior: Data, screen: CGRect) -> Int {
         guard body.count == 72 * 120 * 3, prior.count == body.count else { return 0 }
         let width = screen.width * 0.92 / 72

@@ -53,26 +53,24 @@ final class TaskDelegatedInputTests: XCTestCase {
         XCTAssertEqual(host.fields.dropFirst().first?["taskSearchEdit"] as? Bool, true)
     }
 
-    func testDelayedEchoCanOnlyReadAndCannotMigrateToAnotherField() throws {
-        for same in [true, false] {
-            let host = try TaskHarness(), planner = TaskPlannerStub()
-            let controller = try TaskController(entry: .delegated, fields: ["goal": "Type maple"])
-            let route = try plan(["live": true])
-            controller.standalone = true
-            controller.routeReady = PreparedRoute(stop: {}, prepare: { route })
-            var early = host.frame(2)
-            early.stable = false
-            let last = host.frame(3, [editor("maple", identity: same ? "field" : "other")])
-            host.replies = try [
-                host.reply(host.frame(1, [editor("")])),
-                host.reply(early, source: "o1", facts: ["keyboardReleaseQueued": true]), host.reply(last)
-            ]
-            planner.decisions = [TaskDecision(steps: [], note: "Reviewed", outcome: .answer)]
-            let result = try host.continuous(controller, planner: planner)
-            XCTAssertEqual(result["ok"] as? Bool, same)
-            XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe"])
-            XCTAssertEqual(controller.issued.contains("maple"), same)
-        }
+    func testReleasedLiveInputDoesNotWaitForAnUpdatedEditorIdentity() throws {
+        let host = try TaskHarness(), planner = TaskPlannerStub()
+        let controller = try TaskController(entry: .delegated, fields: ["goal": "Type maple"])
+        let route = try plan(["live": true])
+        controller.standalone = true
+        controller.routeReady = PreparedRoute(stop: {}, prepare: { route })
+        var early = host.frame(2)
+        early.stable = false
+        host.replies = try [
+            host.reply(host.frame(1, [editor("")])),
+            host.reply(early, source: "o1", facts: ["keyboardReleaseQueued": true])
+        ]
+        planner.decisions = [TaskDecision(steps: [], note: "Reviewed", outcome: .answer)]
+        let result = try host.continuous(controller, planner: planner)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type"])
+        XCTAssertTrue(controller.issued.contains("maple"))
+        XCTAssertEqual(planner.contexts.first?["observation"] as? String, "o2")
     }
 
     func testTerminalLiveFilterSharesEvidenceWithoutReissuingOrForcingAnAnswer() throws {
@@ -108,7 +106,7 @@ final class TaskDelegatedInputTests: XCTestCase {
         }
     }
 
-    func testDeferredGalleryRunsOnlyAfterASelectionWithLivePageNumbers() throws {
+    func testPlannerCanInsertAChoiceInFrontOfTheGalleryEvenWithoutPageNumbers() throws {
         for numbered in [true, false] {
             let host = try TaskHarness(), planner = TaskPlannerStub()
             let controller = try TaskController(entry: .delegated, fields: ["goal": "Read maple pictures"])
@@ -116,7 +114,7 @@ final class TaskDelegatedInputTests: XCTestCase {
                 "live": true, "reading": "gallery",
                 "selection": ["resultKind": "images", "target": NSNull(),
                               "qualifiers": [], "first": false] as TaskReply,
-                "scan": ["terms": [], "limit": 2, "minimum": 1, "section": false,
+                "scan": ["terms": [], "limit": 1, "minimum": 1, "section": false,
                          "fields": [], "disclosure": NSNull()] as TaskReply
             ])
             controller.routeReady = PreparedRoute(stop: {}, prepare: { route })
@@ -132,14 +130,17 @@ final class TaskDelegatedInputTests: XCTestCase {
                 host.reply(host.frame(2, [editor("maple"), result]), source: "o1"),
                 host.reply(host.frame(3, [destination, title] + (numbered ? [number("1/2")] : [])), source: "o2")
             ]
-            if numbered {
-                host.replies.append(try host.reply(host.frame(4, [destination, number("2/2")]), source: "o3"))
-            }
-            planner.decisions = try [TaskDecision(steps: [TaskStep(["op": "choose", "text": "maple"])], note: ""),
+            host.replies.append(try host.reply(host.frame(4, [destination, number("2/2")]), source: "o3",
+                                               facts: ["contactReleaseQueued": true]))
+            let choose = try TaskStep(["op": "choose", "text": "maple"])
+            planner.decisions = [TaskDecision(steps: [choose], note: "", outcome: .act, replace: .insert),
                                      TaskDecision(steps: [], note: "Reviewed", outcome: .answer)]
             let response = try host.continuous(controller, planner: planner)
             XCTAssertEqual(response["ok"] as? Bool, true)
-            XCTAssertEqual(host.calls, ["batch-inspect", "type", "tap"] + (numbered ? ["swipe"] : []))
+            XCTAssertEqual(planner.contexts.first?["selectBeforeRemaining"] as? Bool, true)
+            let remaining = try XCTUnwrap(planner.contexts.first?["remaining"] as? [TaskReply])
+            XCTAssertEqual(remaining.first?["op"] as? String, "gallery")
+            XCTAssertEqual(host.calls, ["batch-inspect", "type", "tap", "swipe"])
         }
     }
 }

@@ -51,7 +51,7 @@ struct TaskLiveResults {
     }
 
     /// An observed response belongs to this edit when it is new, in the
-    /// same search field and attached to the exact query. No extra Return.
+    /// same search field and attached to the exact query.
     static func appeared(since original: TaskPage, on page: TaskPage, query: String) -> Bool {
         guard let latest = Self(page, query: query),
               let field = try? original.searchField(), field.identity == latest.editor else { return false }
@@ -61,10 +61,8 @@ struct TaskLiveResults {
 
 extension TaskExecution {
     func confirmLiveResult(_ step: TaskStep, original: TaskPage, finished: TaskPage) {
-        guard controller?.entry == .delegated, step.submit,
+        guard controller != nil, step.submit,
               TaskLiveResults.appeared(since: original, on: finished, query: step.text) else { return }
-        submitted = step.text
-        controller?.issued.insert(step.text)
         trace[trace.count - 1]["progress"] = "live_search_result"
     }
 }

@@ -95,6 +95,21 @@ extension HostTests {
         }
     }
 
+    func testCancellableStartupLeavesReadyByteUnreadAndStopsWithoutWaitingForHost() throws {
+        let (client, host) = try SessionStartupHandoff.endpoints()
+        defer { try? client.close(); try? host.close() }
+        var calls = 0
+        let deadline = ProcessInfo.processInfo.systemUptime + 4
+        XCTAssertFalse(SessionStartupHandoff.waitForReady(client, deadline: deadline) {
+            calls += 1
+            return calls > 1 ? TaskTiming.cancelled : nil
+        })
+        XCTAssertGreaterThan(calls, 1)
+        XCTAssertTrue(SessionStartupHandoff.notify(host, ready: true))
+        XCTAssertFalse(SessionStartupHandoff.waitForReady(client, deadline: deadline) { TaskTiming.cancelled })
+        XCTAssertTrue(SessionStartupHandoff.waitForReady(client, deadline: deadline))
+    }
+
     func testStartupHandoffFailureByteDeadlineAndClosedPeersDoNotSignalSuccess() throws {
         let (client, child) = try SessionStartupHandoff.endpoints()
         defer { try? client.close(); try? child.close() }

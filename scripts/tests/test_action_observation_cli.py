@@ -3,9 +3,11 @@ import os
 from pathlib import Path
 import socket
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 
@@ -14,6 +16,53 @@ CLI = Path(os.environ.get("IPHONE_USE_TEST_CLI", Path(__file__).resolve().parent
 
 @unittest.skipUnless(CLI.is_file(), "Run swift build or swift test before CLI integration tests")
 class ActionObservationCLITests(unittest.TestCase):
+    def test_delegate_drains_the_initial_read_on_cancel_or_timeout(self):
+        for interruption in (signal.SIGTERM, signal.SIGINT, None):
+            with self.subTest(interruption=interruption):
+                self.interrupted_delegate(interruption)
+
+    def interrupted_delegate(self, interruption):
+        with tempfile.TemporaryDirectory(prefix="task-", dir="/private/tmp") as root:
+            session = "s" + "a" * 32
+            directory = Path(root) / session
+            directory.mkdir(mode=0o700)
+            # No genuine planner, credentials or phone. Simulate a cold planner
+            # which would outlive the task if its own wait ignored cancellation.
+            fixture = Path(root) / "codex"
+            fixture.write_text("#!/bin/sh\nexec /bin/sleep 15\n")
+            fixture.chmod(0o700)
+            env = {**os.environ, "IPHONE_USE_STATE_DIR": root, "PATH": root, "CODEX_HOME": root}
+            goal = {"goal": "Read a chart", "timeoutSeconds": 10 if interruption else 0.6}
+            source = Path(root) / "plan"
+            source.write_text(json.dumps(goal))
+            with socket.socket(socket.AF_UNIX) as server, source.open("rb") as plan:
+                server.bind(str(directory / "ipc.sock"))
+                server.listen()
+                server.settimeout(4)
+                command = [str(CLI), "--session", session, "delegate-codex", "o1", "--stdin"]
+                with subprocess.Popen(command, stdin=plan, env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE) as child:
+                    try:
+                        with server.accept()[0] as connection, connection.makefile("rb") as stream:
+                            connection.settimeout(3)
+                            request = json.loads(stream.readline())
+                            self.assertEqual(request["op"], "batch-inspect")
+                            if interruption:
+                                child.send_signal(interruption)
+                            time.sleep(0.12 if interruption else 0.7)
+                            self.assertIsNone(child.poll())
+                            reply = {"id": request["id"], "session": session, "ok": False,
+                                     "error": {"code": "fixture_end"}}
+                            connection.sendall(json.dumps(reply).encode() + b"\n")
+                            output, error = child.communicate(timeout=4)
+                        self.assertTrue(output, error)
+                        expected = "task_cancelled" if interruption else "task_timeout"
+                        self.assertEqual(json.loads(output)["stopReason"], expected)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.wait()
+
     def test_start_local_rejects_an_existing_session_in_either_position(self):
         existing = ["--session", "s" + "a" * 32]
         for args in (existing + ["start-local"], ["start-local"] + existing):

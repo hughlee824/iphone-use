@@ -12,7 +12,11 @@ struct TaskRoute {
     var inspectFirst = false
     var routeAfterSelection = false
     var openingPassage = false
+    var lookupIfMissing = false
     var criteria = TaskCriteria()
+    var readEntries = false
+    var itemCount: Int?
+    var itemFields: [String] = []
     let route: [String]
     let queries: [String]
     let target: String?
@@ -32,33 +36,33 @@ struct TaskRoute {
               let kind = Reading(rawValue: fields["reading"] as? String ?? defaultReading),
               fields["reading"] == nil || fields["reading"] is String,
               let number = (fields["limit"] ?? (kind == .gallery ? 4 : 11)) as? Int,
-              !isJSONBool(fields["limit"]), (1...12).contains(number),
-              let count = (fields["minimum"] ?? 1) as? Int, !isJSONBool(fields["minimum"]), (1...8).contains(count),
+              !isJSONBool(fields["limit"]), number > 0,
+              let count = (fields["minimum"] ?? 1) as? Int, !isJSONBool(fields["minimum"]), count > 0,
               fields["first"] == nil || isJSONBool(fields["first"]),
               fields["section"] == nil || isJSONBool(fields["section"]),
               fields["live"] == nil || isJSONBool(fields["live"]) else { throw TaskPlan.invalid }
-        route = try Self.list(fields["route"], maximum: 6)
-        queries = try Self.list(fields["queries"], maximum: 4)
-        qualifiers = try Self.list(fields["qualifiers"], maximum: 6)
-        terms = try Self.list(fields["terms"], maximum: 10)
+        route = try Self.list(fields["route"])
+        queries = try Self.list(fields["queries"])
+        qualifiers = try Self.list(fields["qualifiers"])
+        terms = try Self.list(fields["terms"])
         target = TaskPlan.text(fields["target"])
-        before = TaskPlan.text(fields["before"])
+        before = fields["before"] as? String == "" ? "" : TaskPlan.text(fields["before"])
         live = fields["live"] as? Bool == true
         first = fields["first"] as? Bool == true
         reading = kind
         limit = number
         minimum = count
         section = fields["section"] as? Bool == true
-        guard fields["target"] == nil || target != nil, fields["before"] == nil || before != nil,
+        guard fields["target"] == nil || target != nil,
+              fields["before"] == nil || fields["before"] as? String == "" || before != nil,
               minimum == 1 || (terms.count == 1 && kind == .document),
               !section || (kind == .document && minimum == 1 && !terms.isEmpty),
               (!live && before == nil) || !queries.isEmpty,
-              (!first && qualifiers.isEmpty) || target != nil,
-              Set(queries.map(TaskString.key)).count == queries.count else { throw TaskPlan.invalid }
+              (!first && qualifiers.isEmpty) || target != nil else { throw TaskPlan.invalid }
     }
 
-    private static func list(_ raw: Any?, maximum: Int) throws -> [String] {
-        guard let values = (raw ?? []) as? [String], values.count <= maximum,
+    private static func list(_ raw: Any?) throws -> [String] {
+        guard let values = (raw ?? []) as? [String],
               values.allSatisfy({ TaskPlan.text($0) != nil }) else { throw TaskPlan.invalid }
         return values
     }
@@ -70,7 +74,9 @@ struct TaskRoute {
         for term in queries {
             var query: TaskReply = ["op": "query", "text": term, "submit": !live]
             query["before"] = prior
-            steps.append(try TaskStep(query))
+            var step = try TaskStep(query)
+            step.lookupIfMissing = lookupIfMissing
+            steps.append(step)
             prior = term
         }
         if let target {
@@ -78,12 +84,7 @@ struct TaskRoute {
             choice.resultKind = criteria.kind
             steps.append(choice)
         }
-        if routeAfterSelection {
-            // A visual choice is still pending. Return the result list to
-            // the thread before attempting anything inside an unknown item.
-            if target == nil { return steps }
-            steps.append(contentsOf: navigation)
-        }
+        if routeAfterSelection { steps.append(contentsOf: navigation) }
         if reading != .screen {
             var read: TaskReply = ["op": reading == .gallery ? "gallery" : "read", "terms": terms, "limit": limit]
             if minimum > 1 { read["minimum"] = minimum }
@@ -97,10 +98,11 @@ struct TaskRoute {
 }
 
 extension TaskPlan {
-    init(goal: String, app: String?, delegated: Bool, steps: [TaskStep]) {
+    init(goal: String, app: String?, delegated: Bool, steps: [TaskStep], timing: TaskTiming? = nil) {
         self.goal = goal
         self.app = app
         self.provider = delegated ? .codex : .agent
+        self.timing = timing ?? TaskTiming(seconds: TaskTiming.standardTimeout(delegated: delegated))
         self.mayDelegate = delegated
         self.steps = steps
     }

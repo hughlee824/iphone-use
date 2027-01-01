@@ -50,6 +50,10 @@ extension TaskExecution {
         switch operation {
         case "text-finish": return lastFacts["pasteboardRestoreAcknowledged"] as? Bool == true
         case "task-open": return lastFacts["transportStatus"] as? String == "acknowledged"
+        case "type" where controller?.entry == .delegated &&
+            (trace.last?["error"] as? TaskReply)?["code"] as? String == "native_ime_selection":
+            // Read the editor only. The original dispatch is still unresolved.
+            return lastFacts["keyboardReleaseQueued"] as? Bool == true && lastFacts["pasteboard"] == nil
         case "tap", "swipe", "press", "type":
             let release = operation == "tap" || operation == "swipe" ? "contactReleaseQueued" : "keyboardReleaseQueued"
             return lastFacts["transportStatus"] as? String == "sent" && lastFacts[release] as? Bool == true
@@ -61,11 +65,15 @@ extension TaskExecution {
     /// has arrived. Only read again, never issue a second launch.
     func destination(of opened: TaskPage, from origin: TaskPage, expected: String) throws -> TaskPage {
         var page = opened
-        let reads = controller?.entry == .delegated ? 2 : 1
+        let reads = controller != nil ? 2 : 1
         for attempt in 0...reads {
             let frame = page.frame
             guard !frame.interrupted, !frame.visual, !expected.isEmpty else { break }
             if frame.bundle == expected { return page }
+            if frame.hasScreen(for: expected), frame.missingTree != .changingRoot || attempt > 0 {
+                _ = try page.png()
+                return page
+            }
             guard attempt < reads, !frame.hasKeys else { break }
             let prior = frame.bundle == origin.frame.bundle && frame.bundle != nil
             let missing = frame.bundle == nil && frame.elements.isEmpty &&

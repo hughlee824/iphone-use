@@ -31,43 +31,45 @@ final class TaskEvidenceRouteTests: XCTestCase {
         }
     }
 
-    func testCaptionPointUsedOnlyToLocateTextAgain() throws {
+    func testPointPreservesCoordinatesAcrossCaptionAndControlChanges() throws {
         let host = try TaskHarness()
         let fields: TaskReply = ["op": "point", "text": "Sailing", "x": 72, "y": 240]
-        let step = try TaskStep(fields, selection: true)
+        let step = try TaskStep(fields)
         let locator = try XCTUnwrap(step.locator)
         let words = [caption("Sailing", yPos: 220), caption("Sailing", yPos: 500)]
         let first = page(host, index: 1, words: words)
-        let hit = try locator.locate(on: first, decision: nil)
-        XCTAssertEqual(hit.point, CGPoint(x: 75, y: 230))
+        let hit = try locator.locate(on: first, decision: first)
+        XCTAssertEqual(hit.point, locator.point)
         let next = page(host, index: 2, words: [words[1]])
-        XCTAssertThrowsError(try locator.locate(on: next, decision: first.frame))
+        XCTAssertEqual(try locator.locate(on: next, decision: first).point, locator.point)
         let toggle = TaskHarness.row("Sailing", 218, role: "switch")
         let changed = page(host, index: 3, words: words, elements: [toggle])
-        XCTAssertThrowsError(try locator.locate(on: changed, decision: first.frame))
-        XCTAssertThrowsError(try TaskStep(fields))
-        XCTAssertThrowsError(try TaskStep(fields.merging(["text": "Send"]) { _, val in val }, selection: true))
-        XCTAssertThrowsError(try TaskStep(fields.merging(["x": true]) { _, val in val }, selection: true))
+        XCTAssertEqual(try locator.locate(on: changed, decision: first).point, locator.point)
+        XCTAssertEqual(try locator.locate(on: changed, decision: changed).point, locator.point)
+        XCTAssertNoThrow(try TaskStep(fields))
+        XCTAssertNoThrow(try TaskStep(fields.merging(["text": "Send"]) { _, val in val }))
+        XCTAssertThrowsError(try TaskStep(fields.merging(["x": true]) { _, val in val }))
     }
 
-    func testBoundButtonMayUseItsOwnVisibleCaptionButNotAnOverlappingIcon() throws {
+    func testPointUsesCurrentButtonWithoutRequiringOCRToRepeatItsTitle() throws {
         let host = try TaskHarness()
         let locator = try TaskLocator(["x": 72, "y": 240], caption: "Sailing")
         let label = caption("Sailing", yPos: 220)
         var hit = TaskHarness.row("", 208, role: "button")
         hit.identity = "row"
         let source = page(host, index: 1, words: [label, label], elements: [hit])
-        XCTAssertEqual(try locator.locate(on: source, decision: nil).point, CGPoint(x: 75, y: 230))
+        XCTAssertEqual(try locator.locate(on: source, decision: source).point, locator.point)
         hit.identifier = "Send"
         let sensitive = page(host, index: 2, words: [label], elements: [hit])
-        XCTAssertThrowsError(try locator.locate(on: sensitive, decision: nil))
+        XCTAssertEqual(try locator.locate(on: sensitive, decision: sensitive).point, locator.point)
         hit.identifier = ""
         let longer = page(host, index: 3, words: [caption("Sailing event", yPos: 220)], elements: [hit])
-        XCTAssertThrowsError(try locator.locate(on: longer, decision: nil))
+        XCTAssertEqual(try locator.locate(on: longer, decision: longer).point, locator.point)
         var icon = TaskHarness.row("", 230, role: "button")
         icon.identity = "icon"
-        let overlaid = page(host, index: 4, words: [label], elements: [icon])
-        XCTAssertThrowsError(try locator.locate(on: overlaid, decision: nil))
+        icon.disabled = true
+        let overlaid = page(host, index: 4, words: [label], elements: [hit, icon])
+        XCTAssertEqual(try locator.locate(on: overlaid, decision: overlaid).point, locator.point)
     }
 
     func testAlternateHeadingDoesNotStopAtAMentionInBodyText() throws {

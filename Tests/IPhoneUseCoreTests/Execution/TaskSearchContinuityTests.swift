@@ -10,34 +10,27 @@ final class TaskSearchContinuityTests: XCTestCase {
         return item
     }
 
-    func testGenericSearchPrefixCanBeSatisfiedAcrossLanguages() throws {
-        let host = try TaskHarness()
-        let heading = TaskHarness.row("Rechercher", 45, role: "heading", ref: "e2")
-        let tab = TaskHarness.row("Rechercher", 758, role: "tab", ref: "e3")
-        let scope = TaskHarness.row("Search folder", 355, role: "button", ref: "e4")
-        let field = editor(nil)
-        let steps = try TaskRoute(["route": ["Search"], "queries": ["leaf"]]).compile()
-        var narrowed = TaskCriteria()
-        narrowed.scopeTitle = "Journal"
-        func count(_ rows: [TaskElement], criteria: TaskCriteria = TaskCriteria(), partial: Bool = false) -> Int {
-            var frame = host.frame(1, rows)
-            frame.partial = partial
-            let page = TaskPage(frame, result: [:])
-            return page.scopedSteps(steps, criteria: criteria).count
+    func testSearchPrefixIsDispatchedEvenWhenAlreadyOnSearchPage() throws {
+        for focused in [true, false] {
+            let host = try TaskHarness()
+            let heading = TaskHarness.row("Rechercher", 45, role: "heading", ref: "e2")
+            let field = editor(focused ? "" : nil)
+            let start = host.frame(1, [heading, field])
+            let ready = host.frame(2, [heading, editor("")])
+            host.replies = try [
+                host.reply(start),
+                host.reply(ready, source: "o1", facts: ["contactReleaseQueued": true]),
+                host.reply(host.frame(3, [editor("")]), source: "o2", facts: ["keyboardReleaseQueued": true])
+            ]
+            let controller = try TaskController(entry: .local, fields: [
+                "goal": "Find a leaf", "route": ["Search"], "queries": ["leaf"], "live": true
+            ])
+            let result = try host.continuous(controller)
+            XCTAssertEqual(result["ok"] as? Bool, true)
+            XCTAssertEqual(host.calls, ["batch-inspect", "tap", "type"])
+            XCTAssertEqual(host.fields[1]["y"] as? CGFloat, field.center.y)
+            XCTAssertEqual(host.fields.last?["text"] as? String, "leaf")
         }
-        XCTAssertEqual(count([heading, field, tab]), 1)
-        var placeholder = field
-        placeholder.value = "Titles, authors or dates"
-        XCTAssertEqual(count([heading, placeholder, tab]), 1)
-        placeholder.state = "nonempty"
-        XCTAssertEqual(count([heading, placeholder, tab]), 2)
-        XCTAssertEqual(count([heading, field], criteria: narrowed), 2)
-        XCTAssertEqual(count([heading, field], partial: true), 2)
-        XCTAssertEqual(count([heading, field, scope]), 2)
-        XCTAssertEqual(count([heading, field, editor(nil, key: "second", ref: "e5")]), 2)
-        XCTAssertEqual(count([heading, editor("old")]), 2)
-        XCTAssertEqual(count([heading, tab]), 2)
-        XCTAssertEqual(count([field, tab]), 2)
     }
 
     private func pasted(_ host: TaskHarness, change: String) throws -> [TaskReply] {
@@ -77,48 +70,37 @@ final class TaskSearchContinuityTests: XCTestCase {
         return try [host.reply(start), host.reply(page, source: "o1", facts: facts), ack]
     }
 
-    func testNewAXLeaseCanOnlyConfirmACompletedOwnedPasteInOneMatchingNativeField() throws {
-        let valid = ["none", "second", "unstable", "again", "finish"]
-        for change in valid + ["value", "name", "element", "focus", "conflict", "absent", "partial",
-                       "display", "app", "owner", "held", "shortcut", "keys", "changed",
-                       "renamed", "truncated"] {
+    func testOwnedPasteIsFinishedAcrossAXChangesWithoutEditorApproval() throws {
+        let finishable = ["none", "second", "unstable", "again", "finish", "value", "name", "element",
+                          "focus", "conflict", "absent", "partial", "shortcut", "changed", "renamed", "truncated"]
+        for change in finishable + ["display", "app", "owner", "held", "keys"] {
             let host = try TaskHarness(), planner = TaskPlannerStub()
             let controller = try TaskController(entry: .delegated, fields: ["goal": "Filter for leaf"])
             let route = try TaskRoute(["queries": ["leaf"], "live": true])
             controller.routeReady = PreparedRoute(stop: {}, prepare: { route })
             host.replies = try pasted(host, change: change)
-            planner.decisions = [TaskDecision(steps: [], note: "Reviewed",
-                                              outcome: valid.contains(change) ? .answer : .blocked)]
+            planner.decisions = [TaskDecision(steps: [], note: "Reviewed", outcome: .answer)]
             let response = try host.continuous(controller, planner: planner)
-            let finish = valid.contains(change) || ["changed", "renamed", "truncated"].contains(change)
+            let finish = finishable.contains(change)
             XCTAssertEqual(host.calls, ["batch-inspect", "type"] + (finish ? ["text-finish"] : []), change)
-            XCTAssertEqual(response["ok"] as? Bool, valid.contains(change), change)
+            XCTAssertEqual(response["ok"] as? Bool, finish || change == "keys", change)
             if finish { XCTAssertEqual(host.fields.last?["reference"] as? String, "o2", change) }
         }
     }
 
-    func testRestoredClipboardWithMissingEditorOnlyReacquiresTheSubmissionTarget() throws {
-        for live in [true, false] {
-            let host = try TaskHarness(), planner = TaskPlannerStub()
-            let control = try TaskController(entry: .delegated, fields: ["goal": "Search for leaf"])
-            control.routeReady = PreparedRoute(stop: {}, prepare: { try TaskRoute(["queries": ["leaf"]]) })
-            host.replies = try pasted(host, change: "late")
-            var fresh = host.frame(4, [editor("leaf", key: live ? "field" : "foreign", ref: "e8")])
-            fresh.axLease = "renewed"
-            host.replies.append(try host.reply(fresh))
-            var result = editor("leaf")
-            result.focused = false
-            host.replies.append(try host.reply(host.frame(5, [result, TaskHarness.row("Match", 260)]), source: "o4"))
-            planner.decisions = [TaskDecision(steps: [], note: "Review", outcome: live ? .answer : .blocked)]
-            let reply = try host.continuous(control, planner: planner)
-            XCTAssertEqual(reply["ok"] as? Bool, live)
-            XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish", "observe"] + (live ? ["press"] : []))
-            if live {
-                XCTAssertEqual(host.fields.last?["reference"] as? String, "o4")
-            } else {
-                XCTAssertEqual(planner.contexts.first?["enteredQueries"] as? [String], ["leaf"])
-            }
-        }
+    func testRestoredClipboardSubmitsWithoutReacquiringTheEditor() throws {
+        let host = try TaskHarness(), planner = TaskPlannerStub()
+        let control = try TaskController(entry: .delegated, fields: ["goal": "Search for leaf"])
+        control.routeReady = PreparedRoute(stop: {}, prepare: { try TaskRoute(["queries": ["leaf"]]) })
+        host.replies = try pasted(host, change: "late")
+        host.replies.append(try host.reply(host.frame(4, [TaskHarness.row("Match", 260)]),
+                                           source: "o3", facts: ["keyboardReleaseQueued": true]))
+        planner.decisions = [TaskDecision(steps: [], note: "Review", outcome: .answer)]
+        let reply = try host.continuous(control, planner: planner)
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish", "press"])
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o3")
+        XCTAssertEqual(host.fields.last?["key"] as? String, "return")
     }
 
     func testNativeKeystrokesCanProveAnEditAcrossReconnectionWithoutClipboardOwnership() throws {
@@ -137,7 +119,7 @@ final class TaskSearchContinuityTests: XCTestCase {
             planner.decisions = [TaskDecision(steps: [], note: "Reviewed", outcome: .answer)]
             let output = try host.continuous(task, planner: planner)
             XCTAssertEqual(host.calls, ["batch-inspect", "type"], change)
-            XCTAssertEqual(output["ok"] as? Bool, change == "ok")
+            XCTAssertEqual(output["ok"] as? Bool, change != "held", change)
         }
     }
 

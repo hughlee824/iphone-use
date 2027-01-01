@@ -57,7 +57,7 @@ extension TaskPage {
     func iconEntry() throws -> TaskTarget? {
         guard !frame.hasKeys, !frame.elements.contains(where: \.focused) else { return nil }
         let entries = frame.elements.filter {
-            TaskSearchIcon.eligible($0, on: frame.bounds) && clear($0.center, except: $0.ref)
+            TaskSearchIcon.eligible($0, on: frame.bounds) && frame.bounds.contains($0.center)
         }
         guard !entries.isEmpty else { return nil }
         let image = try ScreenImage(png: png())

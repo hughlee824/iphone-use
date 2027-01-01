@@ -20,10 +20,11 @@ enum TaskReview {
     // untrusted UI data in its own JSON record after the fixed protocol.
     static let guide = CodexDecision.operationRules(continuous: true) + "\n" + """
     Review. Retain priorEvidence, updates replace IDs. Images in order, currentImage last.
+    Append actions, completed and reading to prior counts. remaining always shows the current plan.
     Reuse imageAlreadyProvided and sameImageAs in this thread. queryViews links searches to images.
     Compare actual earlierImages. Use visible order top down, then left to right. AX may interleave
     columns. matchedIdentifiers are hints only. Report visible names. Only current controls are live.
-    Answer in the user's language in note with supporting observation IDs in sources. Check every
+    Answer concisely in the user's language in note. Cite observation IDs in sources. Check every
     requested fact. No guesses from suggestions, loading, clipped rows or dispatch. For absence cite
     an explicit response or complete relevant results. emptySearchBeforeInput marks the blank editor.
     If blocked say why. Both use steps=[]. readOnly or archivedOnly: no actions.
@@ -31,26 +32,42 @@ enum TaskReview {
     passage_preview. section_entry may open details. Compare fromOpening (heading), firstBody,
     intervening text and tail. stationary_body and short_scroll are clues only. Return for a specific
     gap. Once covered, answer. One example needs one supported fact.
-    Honor scope, prerequisites and prompts. For proposedSteps inspect only the starting page and scope.
+    Honor scope, prerequisites and prompts. When AX is missing, judge the visible app and page from
+    the screenshot. A launch receipt alone does not identify the page. For proposedSteps inspect the start and scope.
     Approve via proceed, empty steps/note and currentImage as sole source, or correct/block.
     decisionFeedback concerns unsent proposals. Keep issued actions. Never repeat a failed approach.
-    act: short reason, up to 8 steps. replace first substitutes first remaining step, insert runs before
+    navigationFeedback means a scan paused. Use current controls to take a different route, open a
+    visible candidate, or answer with evidence. A stalled scroll cannot establish absence. Avoid
+    cycling or reversing a long scan to seek an exact caption when the relevant item is visible.
+    act: note="", next segment. replace first substitutes first remaining step, insert runs before
     it, all replaces remainder. Avoid duplicates. navigate opens the heading and saves initial rows.
-    Don't seek nested labels outside. First step only: select oN:eN for identical live labels, point
-    with visible caption and center x,y in screenPoints for incomplete AX (never generic icons), or
-    refresh for loading or mismatch. For visualChoice replace the pending choice with choose using
-    one distinctive visible title or point at its caption. Keep the remaining read. Refresh
+    Use select oN:eN for a live control, point with optional caption and x,y in screenPoints, or refresh
+    for loading. Coordinates are absolute. A caption never redirects the tap. Steps run in order.
+    Use point for a clear visual target even if the label repeats or AX omits it. Never guess an icon.
+    For visualChoice use point at the caption or choose a unique title. Keep the remaining read. Refresh
     alone for a loading image. With mediaPane use gallery directly, even if the page number faded.
-    Check searchControls and scope. Keep pending query after entering scope. Use literal goal phrases
-    in order. Never redo issuedSearches. For enteredQueries resume submission only in a matching editor.
-    queryContinuation: keys sent. Use query with original target to finish IME selection or correct
-    text in place if canCorrectSpelling. After clearIssued resume the same query in the cleared editor.
-    Never append again, tap app suggestions or submit raw spelling.
+    To open an already visible named destination, choose it directly. A query requests a search.
+    Keep required searches and scope. Use literal goal phrases
+    in order. Inspect issuedSearches and enteredQueries before choosing another search.
+    possibleClipping: partial spelling. Compare progress with current editor and remaining goal.
+    Do not replay the input. Choose a new action from the current screen.
+    queryContinuation: keys sent. Use query with the same text and no before to continue IME selection.
+    After clearIssued resume the same query in the cleared editor. Set before for an explicit edit.
+    Never append again, tap autocomplete or submit raw spelling. For literal spelling with a
+    visible destination and optional lookup, replace the lookup with a new choose or select
+    on the actual result, even if it has the same name. When literalChoiceVisible is false,
+    resuming the same spelling cannot choose it on this keyboard view. Keep the remaining goal.
     Live results can arrive with keys visible. searchEvidence is a hint. If only editor changed, refresh.
+    For items, open a relevant visible entry now with point, select or choose. Use item=1,2,...
+    on entry, item=0 when returning to the list, null otherwise. autoRead collects the opening
+    and nearby content on entry. Open alone unless a particular scan is needed. Return for the
+    next entry. When a distinct next title is already clear, you can batch return then choose
+    that title on the live list. Otherwise inspect the list again. Keep facts separate.
+    Append items.listViews and items.visits observations by item.
     Check ordered results and explicit conditions. For details inspect earliest eligible candidate.
     An incomplete preview cannot disqualify it. choose shortest unique title fragment, terms only to
-    disambiguate. Keep pending reads or add one for missing details. With galleryAfterChoice and no
-    remaining steps choose alone. Otherwise batch choose and gallery for multi-image reading.
+    disambiguate. With selectBeforeRemaining, insert the choice before the requested route or scan.
+    Use insert for a refresh that should keep remaining steps. Use all to supply a new sequence.
     Count the opening image. Gallery limit counts advances left.
     Step fields op, text, values (null for simple title, otherwise group arguments there). For read
     use text=null, values with terms, limit, direction, minimum, section, opening. First prose uses
@@ -60,18 +77,16 @@ enum TaskReview {
     static func schema(for input: TaskReply) -> TaskReply {
         let readOnly = input["readOnly"] as? Bool == true
         let proposal = input["proposedSteps"] != nil
-        let singleChoice = !proposal && input["galleryAfterChoice"] != nil && input["obstacle"] == nil &&
-            (input["remaining"] as? [TaskReply])?.isEmpty == true && input["decisionFeedback"] == nil
-        return schema(canProceed: proposal, readOnly: readOnly, singleChoice: singleChoice)
+        return schema(canProceed: proposal, readOnly: readOnly, items: input["items"] != nil)
     }
 
-    static func schema(canProceed: Bool, readOnly: Bool = false, singleChoice: Bool = false) -> TaskReply {
-        var schema = CodexDecision.makeSchema(selection: true, singleChoice: singleChoice)
+    static func schema(canProceed: Bool, readOnly: Bool = false, items: Bool = false) -> TaskReply {
+        var schema = CodexDecision.makeSchema(selection: true, items: items)
         var fields = schema["properties"] as? TaskReply ?? [:]
         let outcomes = readOnly ? ["answer", "blocked"] :
             ["act", "answer", "blocked"] + (canProceed ? ["proceed"] : [])
-        if var steps = fields["steps"] as? TaskReply {
-            steps["maxItems"] = readOnly ? 0 : singleChoice ? 1 : 8
+        if readOnly, var steps = fields["steps"] as? TaskReply {
+            steps["maxItems"] = 0
             fields["steps"] = steps
         }
         fields["outcome"] = ["type": "string", "enum": outcomes] as TaskReply
@@ -99,8 +114,8 @@ enum TaskReview {
         guard raw.utf8.count <= 65_536, var fields = try? jsonObject(Data(raw.utf8)), fields.count == 5,
               let result = Outcome(rawValue: fields.removeValue(forKey: "outcome") as? String ?? ""),
               let replace = Replacement(rawValue: fields.removeValue(forKey: "replace") as? String ?? ""),
-              let sources = fields.removeValue(forKey: "sources") as? [String], sources.count <= 48,
-              Set(sources).isSubset(of: delivered) else { throw TaskPlan.invalid }
+              let sources = fields.removeValue(forKey: "sources") as? [String],
+              result == .act || Set(sources).isSubset(of: delivered) else { throw TaskPlan.invalid }
         guard let body = String(data: try jsonData(fields), encoding: .utf8) else { throw TaskPlan.invalid }
         var decision = try CodexDecision.parse(body, selection: true)
         let hasNote = !decision.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -138,7 +153,6 @@ extension TaskExecution {
             context.removeValue(forKey: "ax")
         }
         context["originalQueries"] = controller.originalQueries
-        context["galleryAfterChoice"] = controller.galleryAfterChoice?.limit
         let images = try controller.reviewImages(page, context: &context)
         controller.delivered.formUnion(memory.pages.compactMap { $0["observation"] as? String })
         let sent = controller.delivered
@@ -160,6 +174,7 @@ extension TaskExecution {
             output.metrics["obstacleCode"] = input["obstacleCode"]
             if input["obstacle"] != nil { output.metrics["readOnly"] = input["readOnly"] }
             output.metrics["sameView"] = input["sameView"]
+            output.metrics["navigation"] = (input["navigationFeedback"] as? TaskReply)?["reason"]
             return decision
         }
         // The host keeps receiving preview frames and AX events. Do not
@@ -174,21 +189,29 @@ extension TaskExecution {
     func joinReview(_ job: PlannerJob<TaskDecision>, on page: TaskPage?, controller: TaskController,
                     phase: String, readOnly: Bool) throws -> TaskDecision {
         let choosing = page?.frame.visualReview == true
+        var sampledPoint = false
         let next = try controller.take(job, phase: phase, overlap: { [self] in
             // Bring forward only the read a correction already needs. A
             // partial response can never choose, target or dispatch an action.
             guard let page, controller.standalone, current === page, !lastInputUnresolved,
-                  !readOnly, !atActionLimit,
+                  !readOnly,
                   choosing || page.age > TaskPage.refreshInterval || page.frame.visual else { return }
-            let updated = try choosing ? choiceControls(after: page) : refresh(page, for: .decision)
-            updated.prefetch()
+            sampledPoint = choosing && job.prefersPointFrame
+            let purpose: TaskReadPurpose = sampledPoint ? .visualPoint : .decision
+            _ = try choosing ? planningView(after: page, for: purpose) : refresh(page, for: purpose)
         })
         guard let page, !readOnly, next.steps.first?.kind != .refresh else { return next }
+        let point = next.steps.first?.kind == .point
         if next.outcome == .proceed || !next.steps.isEmpty, let live = current, !lastInputUnresolved,
-           live.frame.visualReview == true || live.age > TaskPage.refreshInterval || live.frame.visual {
-            let updated = try live.frame.visualReview == true ? choiceControls(after: live) : refresh(live)
-            updated.prefetch()
+           live.frame.visualReview == true || live.age > TaskPage.refreshInterval || live.frame.visual ||
+           (sampledPoint && !point) {
+            // A late point still gets the small projection. A different
+            // completed operation gets its usual controls even after a hint.
+            let purpose: TaskReadPurpose = point && controller.standalone && choosing ? .visualPoint : .decision
+            _ = try choosing ? planningView(after: live, for: purpose) : refresh(live)
         }
+        // Overlap capture with planning. A point needs the image, not a second text pass.
+        if let live = current, live !== page, next.steps.first?.kind != .point { live.prefetch() }
         if next.steps.first?.kind == .gallery, let current, current !== page, !lastInputUnresolved {
             current.galleryReview = TaskGalleryIndex.review(from: page, to: current)
         }

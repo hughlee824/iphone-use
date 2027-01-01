@@ -28,9 +28,11 @@ final class ContinuousTaskTests: XCTestCase {
         let invalid: [TaskReply] = [
             ["model": "custom"], ["provider": "codex"], ["effort": "low"], ["allowCodex": true],
             ["steps": []], ["reading": "send"], ["route": ["x\nx"]], ["before": "old"], ["first": true],
-            ["live": true], ["limit": false], ["limit": 13], ["queries": ["Hello", "hello"]], ["queries": [42]]
+            ["live": true], ["limit": false], ["limit": 0], ["queries": [42]]
         ]
         for args in invalid { XCTAssertThrowsError(try local(args)) }
+        let queries = try local(["queries": ["Hello", "hello", "Hello"]]).plan.steps
+        XCTAssertEqual(queries.map(\.text), ["Hello", "hello", "Hello"])
         XCTAssertThrowsError(try TaskController(entry: .delegated, fields: ["goal": "Read", "route": ["Buy"]]))
     }
 

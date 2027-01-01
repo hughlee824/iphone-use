@@ -22,7 +22,6 @@ enum NativePressKey: String, CaseIterable {
 }
 
 enum NativeKeyboard {
-    static let maximumCharacters = 64
     // This is the size of one conversion segment, not the length of a typing command.
     static let compositionSegment = 64
     // These are editing requests, not proof of focus, selection or caret position.

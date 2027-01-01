@@ -8,7 +8,6 @@ struct TaskPendingComposition {
     let spelling: String
     var committed = ""
     var pages = KeyboardPages()
-    var reviewedValue: String?
     var awaitingClear = false
     var corrections = Set<String>()
 
@@ -43,7 +42,6 @@ struct TaskPendingComposition {
         guard committed.isEmpty, let raw = marked(on: page)?.value else { return nil }
         let visible = normalized(raw)
         guard !corrections.contains(visible) else { return nil }
-        if edit.joinedEcho(on: page) != nil { return raw }
         // A complete, visibly reordered composition is a known result. A
         // prefix can still be arriving. Never replace an unrelated value.
         guard visible != spelling, visible.utf8.sorted() == spelling.utf8.sorted() else { return nil }
@@ -58,29 +56,28 @@ struct TaskPendingComposition {
         result["keyboardChoices"] = keyboard?.cells?.map(\.word) ?? keyboard?.choices.map(\.word)
         if let editor = marked(on: page) {
             result["markedText"] = editor.value
+            if literal {
+                result["literal"] = true
+                result["literalChoiceVisible"] = keyboard.flatMap {
+                    TaskComposition(self, editor: editor, keyboard: $0)
+                } != nil
+            }
             if replacementValue(on: page) != nil {
                 result["expectedSpelling"] = spelling
-                if edit.joinedEcho(on: page) != nil { result["canCorrectSpelling"] = true }
             }
         }
         return result
     }
+}
 
-    /// If the thread names the intended word, resolve it on the keyboard.
-    /// An app completion by that name may have moved during inference.
-    func continuing(_ decision: TaskDecision, on page: TaskPage) -> TaskDecision {
-        guard let first = decision.steps.first, marked(on: page) != nil else { return decision }
-        switch first.kind {
-        case .navigate, .choose, .point, .query:
-            guard first.text == step.text else { return decision }
-        case .select:
-            guard page.frame.elements.contains(where: {
-                page.frame.observation + ":" + $0.ref == first.text && $0.label == step.text && !$0.directInput
-            }) else { return decision }
-        default: return decision
-        }
-        let tail = decision.steps.dropFirst().drop { $0.kind == .query && $0.text == step.text }
-        return TaskDecision(steps: [step] + tail, note: decision.note, outcome: decision.outcome,
-                            replace: decision.replace == .insert ? .first : decision.replace, sources: decision.sources)
+extension TaskController {
+    /// The thread took another route. Retain evidence that keys have
+    /// already been sent without suggesting a commit on the new page.
+    func leaveComposition(on page: TaskPage, pending: [TaskStep]) {
+        guard let input = composition, input.marked(on: page) == nil,
+              !pending.contains(where: { $0.kind == .query && $0.text == input.step.text }) else { return }
+        edits[input.step.text] = input.edit
+        bypassedLookups.insert(input.step.text)
+        composition = nil
     }
 }

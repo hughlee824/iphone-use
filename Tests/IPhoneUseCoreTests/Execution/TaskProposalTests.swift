@@ -20,20 +20,24 @@ final class TaskProposalTests: XCTestCase {
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
     }
 
-    func testIntentSharesTheTaskBudgetWithCorrectionsAndDoesNotRetryTransport() throws {
-        let transport = IPhoneUseError("transport", "Closed")
-        for error in [TaskPlan.invalid, transport] {
-            let controller = try TaskController(entry: .delegated, fields: ["goal": "Inspect the page"])
-            let job = PreparedRoute(stop: {}, prepare: { throw error })
-            var corrections = 0
-            XCTAssertThrowsError(try controller.intent(job) {
-                corrections += 1
-                return PreparedRoute(stop: {}, prepare: { throw TaskPlan.invalid })
+    func testIntentCanRepairBeyondEightTurnsAndDoesNotRetryTransport() throws {
+        let controller = try TaskController(entry: .delegated, fields: ["goal": "Inspect the page"])
+        let job = PreparedRoute(stop: {}, prepare: { throw TaskPlan.invalid })
+        var corrections = 0
+        let route = try controller.intent(job) {
+            corrections += 1
+            return PreparedRoute(stop: {}, prepare: { [corrections] in
+                guard corrections == 10 else { throw TaskPlan.invalid }
+                return try TaskRoute(["route": ["Catalog"]])
             })
-            XCTAssertEqual(corrections, error.code == "invalid_task" ? TaskController.turnLimit - 1 : 0)
-            XCTAssertEqual(controller.plannerTiming.count, 1 + corrections)
-            XCTAssertTrue(controller.proposed.isEmpty)
         }
+        XCTAssertEqual(try route.compile().map(\.text), ["Catalog"])
+        XCTAssertEqual(controller.plannerTiming.count, 11)
+        let failed = PreparedRoute(stop: {}, prepare: { throw IPhoneUseError("transport", "Closed") })
+        XCTAssertThrowsError(try controller.intent(failed) {
+            XCTFail("Transport failure must propagate")
+            throw TaskPlan.invalid
+        })
     }
 
     func testRepairedIntentStillCompilesAndRetainsScopeReview() throws {
@@ -88,18 +92,20 @@ final class TaskProposalTests: XCTestCase {
         XCTAssertEqual((response["completed"] as? [TaskReply])?.count, 2)
     }
 
-    func testWrongSourceOrNoProposalNeverPermitsExecution() throws {
+    func testProceedExecutesTheHeldRouteOnTheCurrentObservation() throws {
         for route: TaskReply in [[:], ["route": ["Trees"]]] {
             let host = try TaskHarness()
             let controller = try inspect(route)
             let planner = TaskPlannerStub()
             planner.decisions = [proceed(route.isEmpty ? "o1" : "o3"),
-                                 TaskDecision(steps: [], note: "Missing context", outcome: .blocked)]
-            host.replies = [try host.reply(host.frame(1, [TaskHarness.row("Trees", 200)]))]
+                                 TaskDecision(steps: [], note: "Review", outcome: route.isEmpty ? .blocked : .answer)]
+            host.replies = try [host.reply(host.frame(1, [TaskHarness.row("Trees", 200)])),
+                                host.reply(host.frame(2), source: "o1", facts: ["contactReleaseQueued": true])]
             let response = try host.continuous(controller, planner: planner)
-            XCTAssertEqual(controller.rejectedPlans, ["proposal"])
-            XCTAssertEqual(response["ok"] as? Bool, false)
-            XCTAssertEqual(host.calls, ["batch-inspect"])
+            XCTAssertEqual(controller.rejectedPlans, route.isEmpty ? ["proposal"] : [])
+            XCTAssertEqual(response["ok"] as? Bool, !route.isEmpty)
+            XCTAssertEqual(host.calls, route.isEmpty ? ["batch-inspect"] : ["batch-inspect", "tap"])
+            if !route.isEmpty { XCTAssertEqual(host.fields.last?["reference"] as? String, "o1") }
         }
     }
 

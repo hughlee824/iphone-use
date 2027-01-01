@@ -34,24 +34,25 @@ final class TaskHandoffTests: XCTestCase {
         host.replies = try [host.reply(first), host.reply(last, source: "o1")]
         let response = try host.continuous(resumed)
         XCTAssertEqual(response["ok"] as? Bool, true)
-        XCTAssertEqual((host.fields.last?["y"] as? CGFloat), 538)
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o1:e2")
+        XCTAssertNil(host.fields.last?["y"])
         XCTAssertEqual(host.calls.filter { $0 == "tap" }.count, 1)
         XCTAssertEqual((response["completed"] as? [TaskReply])?.count, 2)
-        XCTAssertThrowsError(try TaskStep(correction))
-        let invalid: TaskReply = ["ticket": token, "steps": [["op": "read"], correction]]
+        XCTAssertNoThrow(try TaskStep(correction))
+        let invalid: TaskReply = ["ticket": token, "steps": [["op": "read"], ["op": "select", "text": "e2"]]]
         XCTAssertThrowsError(try TaskController(entry: .resume, fields: invalid) { _ in
             XCTFail("A malformed correction must not consume the ticket")
             return checkpoint
         })
     }
 
-    func testDelayedSelectionResolvesOnlyTheSameControlOnACurrentLease() throws {
+    func testDelayedSelectionUsesOnlyTheSelectedObjectOnItsOwnConnection() throws {
         let host = try TaskHarness()
         var button = TaskHarness.row("Summer", 215, role: "button")
         button.identity = "one"
         var old = host.frame(1, [button])
         old.axLease = "lease"
-        let select = try TaskStep(["op": "select", "text": "o1:e1"], selection: true)
+        let select = try TaskStep(["op": "select", "text": "o1:e1"])
         func resolve(_ item: TaskElement, lease: String?) throws -> TaskTarget {
             var fresh = host.frame(2, [item])
             fresh.axLease = lease
@@ -59,17 +60,21 @@ final class TaskHandoffTests: XCTestCase {
         }
         XCTAssertEqual(try resolve(button, lease: "lease").point.y, button.center.y)
         XCTAssertThrowsError(try resolve(button, lease: nil))
-        XCTAssertEqual(try resolve(button, lease: "reconnected").point.y, button.center.y)
+        XCTAssertThrowsError(try resolve(button, lease: "reconnected"))
         var moved = TaskHarness.row("Summer", 402, role: "button", ref: "e7")
         moved.identity = button.identity
-        XCTAssertEqual(try resolve(moved, lease: "lease").point.y, moved.center.y)
+        XCTAssertEqual(try resolve(moved, lease: "lease").point, moved.center)
         XCTAssertThrowsError(try resolve(moved, lease: "reconnected"))
         button.identity = "other"
         XCTAssertThrowsError(try resolve(button, lease: "lease"))
-        XCTAssertThrowsError(try resolve(button, lease: "reconnected"))
+        var two = host.frame(3, [button, moved])
+        two.axLease = "lease"
+        XCTAssertEqual(try TaskPage(two, result: [:]).selection(select, decision: old).point, moved.center)
+        two.axLease = "new"
+        XCTAssertThrowsError(try TaskPage(two, result: [:]).selection(select, decision: old))
         button.identity = "one"
         button.disabled = true
-        XCTAssertThrowsError(try resolve(button, lease: "lease"))
+        XCTAssertEqual(try resolve(button, lease: "lease").point, button.center)
     }
 
     func testContradictoryReceiptCannotLeadToRecoveryOrAnotherAction() throws {
@@ -92,22 +97,21 @@ final class TaskHandoffTests: XCTestCase {
         let field = TaskHarness.row("Search", 60, role: "search_field", value: "path", focused: true)
         let first = host.frame(1, [field])
         var result = host.frame(2, [field])
-        var late = host.frame(3, [field])
         result.keyboard = true
-        late.keyboard = true
         let ticket = UUID().uuidString
-        host.replies = try [host.reply(first), host.reply(result, source: "o1"), host.reply(late),
+        host.replies = try [host.reply(first), host.reply(result, source: "o1"),
                             ["ok": true, "ticket": ticket]]
         let response = try host.continuous(route(["queries": ["path"], "target": "Map"]))
-        XCTAssertEqual(response["stopReason"] as? String, "task_search_pending")
+        XCTAssertEqual(response["stopReason"] as? String, "task_target_missing")
         XCTAssertEqual((response["remaining"] as? [TaskReply])?.first?["op"] as? String, "choose")
         XCTAssertEqual((response["completed"] as? [TaskReply])?.count, 1)
         let saved = try XCTUnwrap(host.fields.last?["taskCheckpoint"] as? TaskReply)
         XCTAssertEqual(saved["issued"] as? [String], ["path"])
         let retry = ["op": "query", "text": "path"]
         let fields: TaskReply = ["ticket": ticket, "steps": [retry]]
-        XCTAssertThrowsError(try TaskController(entry: .resume, fields: fields) { _ in saved })
-        XCTAssertEqual(host.calls, ["batch-inspect", "press", "observe", "batch-inspect"])
+        let newAction = try TaskController(entry: .resume, fields: fields) { _ in saved }
+        XCTAssertEqual(newAction.plan.steps.first?.text, "path")
+        XCTAssertEqual(host.calls, ["batch-inspect", "press", "batch-inspect"])
     }
 
     func testOnlyAnAnswerBasedOnDeliveredEvidenceCanFinish() throws {

@@ -212,7 +212,7 @@ final class TaskStartTests: XCTestCase {
         let attempts: [TaskReply] = [
             ["goal": "Browse"], ["fromHome": 1, "app": "A", "goal": "Read"],
             ["app": "A", "goal": "Read", "scopeTitle": ""], ["app": "A", "goal": "Read", "provider": "codex"],
-            ["app": "A", "goal": "Read", "idleSearch": "yes"], ["app": "A", "goal": "Read", "limit": 90]
+            ["app": "A", "goal": "Read", "idleSearch": "yes"], ["app": "A", "goal": "Read", "limit": 0]
         ]
         for fields in attempts {
             XCTAssertThrowsError(try SessionClient.startLocal(data: jsonData(fields), evidence: nil,

@@ -110,7 +110,10 @@ final class CodexPipe {
         try input.fileHandleForWriting.close()
         let deadline = Self.now + 10
         while try read(until: deadline) {}
-        while process.isRunning && Self.now < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        while process.isRunning && Self.now < deadline {
+            if cancelled() { throw TaskTiming.cancelled }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
         guard !process.isRunning, process.terminationStatus == 0 else { throw Self.unavailable }
         return buffer
     }

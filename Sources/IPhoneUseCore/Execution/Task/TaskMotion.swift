@@ -25,6 +25,26 @@ enum TaskMotion {
         return rows
     }
 
+    /// Identify textured areas which stayed put even if content in another
+    /// part of the body is animated. Empty margins contribute no votes.
+    static func stableRegions(_ before: [UInt64], _ after: [UInt64]) -> Bool {
+        guard before.count == after.count, before.count >= 96 else { return false }
+        let bands = 8
+        let height = before.count / bands
+        var stable: [Int] = []
+        for band in 0..<bands {
+            var overlap = 0
+            var edges = 0
+            for row in (band * height)..<((band + 1) * height) {
+                overlap += (before[row] & after[row]).nonzeroBitCount
+                edges += before[row].nonzeroBitCount + after[row].nonzeroBitCount
+            }
+            if overlap >= 32 && overlap * 5 >= edges * 2 { stable.append(band) }
+        }
+        guard let first = stable.first, let last = stable.last else { return false }
+        return stable.count >= bands / 2 && last - first >= bands / 2
+    }
+
     static func moved(_ before: [UInt64], _ after: [UInt64], upward: Bool) -> Bool {
         travel(before, after, upward: upward) != nil
     }

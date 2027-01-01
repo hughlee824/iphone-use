@@ -15,71 +15,110 @@ final class TaskNavigationDecisionTests: XCTestCase {
         return control
     }
 
-    func testTheThreadCanDistinguishOpeningAViewFromChangingItsContents() throws {
-        for kind in ["navigate", "select", "point", "proceed"] {
+    func testNoWordOrRoleRequiresASecondDecision() throws {
+        for role in ["switch", "button", "unknown"] {
             let host = try TaskHarness(), planner = TaskPlannerStub()
-            let title = "Edit palette"
-            let menu = TaskHarness.row(title, 206, role: "unknown", value: "0")
-            let chooser = TaskHarness.row("Blue", 275, role: "button")
-            host.replies = try [host.reply(host.frame(1, [menu])),
-                                host.reply(host.frame(2, [chooser]), source: "o1",
-                                           facts: ["contactReleaseQueued": true])]
-            let control = try route(title, inspect: kind == "proceed")
-            let decision: TaskDecision
-            if kind == "proceed" {
-                decision = TaskDecision(steps: [], note: "", outcome: .proceed, sources: ["o1"])
-            } else {
-                var operation: TaskReply = ["op": kind, "text": kind == "select" ? "o1:e1" : title]
-                if kind == "point" {
-                    operation["x"] = menu.center.x
-                    operation["y"] = menu.center.y
-                }
-                let fields: TaskReply = ["outcome": "act", "note": "Opens a chooser", "sources": ["o1"],
-                                         "replace": "first", "steps": [operation]]
-                let raw = try XCTUnwrap(String(data: jsonData(fields), encoding: .utf8))
-                decision = try TaskReview.parse(raw, delivered: ["o1"])
-            }
-            planner.decisions = [decision, answer]
+            let row = TaskHarness.row("Edit palette", 148, role: role, value: "0")
+            let control = try route(row.label)
+            host.replies = try [
+                host.reply(host.frame(1, [row])),
+                host.reply(host.frame(2, [row]), source: "o1", facts: ["contactReleaseQueued": true])
+            ]
+            planner.decisions = [answer]
             let report = try host.continuous(control, planner: planner)
-            XCTAssertEqual(report["ok"] as? Bool, true, kind)
-            XCTAssertEqual(host.calls, ["batch-inspect", "tap"], kind)
-            XCTAssertEqual(planner.images, [Data([1]), Data([2])], kind)
-            XCTAssertEqual(host.fields.last?["reference"] as? String, "o1")
-            let review = try XCTUnwrap(planner.contexts.first)
-            XCTAssertEqual(review["readOnly"] as? Bool, false)
-            XCTAssertNotNil(review["ax"])
-            if kind != "proceed" {
-                XCTAssertEqual(review["obstacleCode"] as? String, "task_navigation_review")
-                XCTAssertEqual((review["remaining"] as? [TaskReply])?.count, 1)
-            }
+            XCTAssertEqual(report["ok"] as? Bool, true)
+            XCTAssertEqual(host.calls, ["batch-inspect", "tap"])
+            XCTAssertEqual(planner.images, [Data([2])])
+            XCTAssertNil(planner.contexts.first?["obstacleCode"])
         }
     }
 
-    func testNavigationDecisionOnlyAppliesToTheImmediateStep() throws {
-        let host = try TaskHarness(), planner = TaskPlannerStub()
-        let row = TaskHarness.row("Edit palette", 148, role: "button")
-        let first = try TaskStep(["op": "navigate", "text": row.label])
-        let control = try route(row.label)
-        host.replies = try [host.reply(host.frame(1, [row])),
-                            host.reply(host.frame(2, [row]), source: "o1", facts: ["contactReleaseQueued": true])]
-        planner.decisions = [TaskDecision(steps: [first, first], note: "", outcome: .act), answer]
-        let report = try host.continuous(control, planner: planner)
-        XCTAssertEqual(report["ok"] as? Bool, true)
-        XCTAssertEqual(host.calls, ["batch-inspect", "tap"])
-        XCTAssertEqual(planner.contexts.compactMap { $0["obstacleCode"] as? String },
-                       ["task_navigation_review", "task_navigation_review"])
+    func testAddressedStepsRunIdenticallyOnAgentResumeAndDelegatedReview() throws {
+        let steps: [TaskReply] = [
+            ["op": "point", "x": 74, "y": 251, "text": "Send"],
+            ["op": "refresh"],
+            ["op": "point", "x": 74, "y": 251, "text": "Delete"],
+            ["op": "select", "text": "o1:e1"]
+        ]
+        for delegated in [false, true] {
+            let host = try TaskHarness(), planner = TaskPlannerStub()
+            let control = try commandController(steps, planner: planner, delegated: delegated)
+            func screen(_ index: Int) -> TaskFrame {
+                let ref = index == 1 ? "e1" : "e8"
+                var row = TaskHarness.row("Changed", 200, role: "text_field", ref: ref, focused: true)
+                row.identity = "same-object"
+                row.disabled = true
+                var frame = host.frame(index, [row])
+                frame.axLease = "one-lease"
+                frame.partial = true
+                frame.stable = false
+                frame.interrupted = true
+                return frame
+            }
+            let release = ["contactReleaseQueued": true]
+            host.replies = try [
+                host.reply(screen(1)), host.reply(screen(2), source: "o1", facts: release),
+                host.reply(screen(3)), host.reply(screen(4), source: "o3", facts: release),
+                host.reply(screen(5), source: "o4", facts: release)
+            ]
+            let result = try host.continuous(control, planner: delegated ? planner : nil)
+            XCTAssertEqual(result["ok"] as? Bool, true, "\(result["stopReason"] ?? "-")")
+            XCTAssertEqual(host.calls, ["batch-inspect", "tap", "observe", "tap", "tap"])
+            let taps = host.fields.filter { $0["x"] != nil }
+            XCTAssertEqual(taps.compactMap { $0["reference"] as? String }, ["o1", "o3", "o4"])
+            XCTAssertEqual(taps.compactMap { $0["x"] as? CGFloat }, [74, 74, 190])
+            XCTAssertEqual(taps.compactMap { $0["y"] as? CGFloat }, [251, 251, 222])
+            XCTAssertEqual((result["completed"] as? [TaskReply])?.count, 4)
+            XCTAssertEqual(planner.contexts.count, delegated ? 2 : 0)
+        }
     }
 
-    func testAReadOnlyDecisionCannotOperateAValue() throws {
+    func testExactSelectionReachesHostEvenIfCompactProjectionHasNoRows() throws {
+        let selection: TaskReply = ["op": "select", "text": "o1:e28"]
+        for delegated in [false, true] {
+            let host = try TaskHarness(), planner = TaskPlannerStub()
+            let control = try commandController([selection], planner: planner, delegated: delegated)
+            if delegated { planner.decisions[1] = answer }
+            var source = host.frame(1)
+            source.partial = true
+            host.replies = try [
+                host.reply(source),
+                host.reply(host.frame(2), source: "o1", facts: ["contactReleaseQueued": true])
+            ]
+            let reply = try host.continuous(control, planner: delegated ? planner : nil)
+            XCTAssertEqual(reply["ok"] as? Bool, true, "\(reply["stopReason"] ?? "-")")
+            XCTAssertEqual(host.calls, ["batch-inspect", "tap"])
+            XCTAssertEqual(host.fields.last?["reference"] as? String, "o1:e28")
+            XCTAssertNil(host.fields.last?["x"])
+            XCTAssertNil(host.fields.last?["y"])
+        }
+    }
+
+    private func commandController(_ steps: [TaskReply], planner: TaskPlannerStub,
+                                   delegated: Bool) throws -> TaskController {
+        if delegated {
+            let fields: TaskReply = ["outcome": "act", "note": "Proceed", "sources": ["o1"],
+                                     "replace": "first", "steps": steps]
+            let raw = try XCTUnwrap(String(data: jsonData(fields), encoding: .utf8))
+            planner.decisions = [try TaskReview.parse(raw, delivered: ["o1"]),
+                                 TaskDecision(steps: [], note: "Done", outcome: .answer, sources: ["o5"])]
+            return try route("Palette", inspect: true)
+        }
+        let input: TaskReply = ["ticket": UUID().uuidString, "steps": steps]
+        return try TaskController(entry: .resume, fields: input) { _ in
+            ["goal": "Inspect controls", "revisions": 0, "operations": 1,
+             "display": "one", "bundle": "test.reader", "completed": [], "remaining": [],
+             "truncated": false, "pages": []]
+        }
+    }
+
+    func testPlannerMayDeclineAProposalWithoutInput() throws {
         let host = try TaskHarness(), planner = TaskPlannerStub()
         let item = TaskHarness.row("Edit palette", 154, role: "switch")
-        let blocked = TaskDecision(steps: [], note: "Only a switch", outcome: .blocked)
-        let selection = try TaskStep(["op": "select", "text": "o1:e1"], continuous: true, selection: true)
         host.replies = [try host.reply(host.frame(1, [item]))]
-        planner.decisions = [TaskDecision(steps: [selection], note: "", outcome: .act), blocked]
-        let result = try host.continuous(route(item.label), planner: planner)
+        planner.decisions = [TaskDecision(steps: [], note: "Stop", outcome: .blocked)]
+        let result = try host.continuous(route(item.label, inspect: true), planner: planner)
         XCTAssertEqual(result["plannerOutcome"] as? String, "blocked")
-        XCTAssertEqual(planner.contexts.last?["sameView"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect"])
     }
 

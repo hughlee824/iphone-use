@@ -18,10 +18,10 @@ extension TaskPage {
     /// A live, uniquely bound heading button is usable even if OCR split
     /// its caption. A substring in a list or a message isn't a heading.
     func namedHeading(_ name: String, menu: Bool = false) -> Bool {
-        guard !frame.visual, delegated || !frame.partial, !frame.interrupted else { return false }
+        guard !frame.visual, continuous || !frame.partial, !frame.interrupted else { return false }
         let maxY = frame.bounds.height * (menu ? 0.30 : 0.16)
         let matches = frame.elements.filter { item in
-            !item.disabled && !item.changesState && !item.isEditor && (delegated || item.identity != nil)
+            !item.disabled && !item.changesState && !item.isEditor && (continuous || item.identity != nil)
                 && item.box.midY > 20 && item.box.midY < maxY && item.box.height < frame.bounds.height * 0.115
                 && abs(item.center.x - frame.bounds.midX) < frame.bounds.width * 0.21
                 && ["button", "text", "heading", "static_text"].contains(item.role)
@@ -29,7 +29,7 @@ extension TaskPage {
         }
         guard let item = matches.first(where: { menu || $0.role == "button" || $0.role == "heading" })
         else { return false }
-        if delegated { return true }
+        if continuous { return true }
         // A title may also be exposed as the label inside the title button.
         // Only its location matters here. The menu resolves its own button.
         return matches.allSatisfy {
@@ -81,21 +81,24 @@ extension TaskExecution {
                 try planner.route(request, bounds: bounds, correcting: true, opening: opening, output: output)
             }
         })
+        try check()
         controller.routeReady = nil
         var steps = try resolved.compile()
-        if resolved.criteria.kind == .images, resolved.target == nil, !resolved.queries.isEmpty,
-           steps.last?.kind == .gallery {
-            // The first group is speculative. Let the planner inspect that
-            // evidence before taking a longer series of horizontal gestures.
-            var gallery = steps.removeLast().value
-            gallery["limit"] = min(resolved.limit, 2)
-            controller.galleryAfterChoice = try TaskStep(gallery, continuous: true)
+        // Preserve the exact suffix for the planner. A visual selection
+        // supplies the missing address, not permission to discard the suffix.
+        if resolved.target == nil {
+            if resolved.routeAfterSelection {
+                controller.afterSelection = Array(steps.dropFirst(resolved.queries.count))
+                steps = Array(steps.prefix(resolved.queries.count))
+            } else if resolved.criteria.kind == .images, !resolved.queries.isEmpty, steps.last?.kind == .gallery {
+                controller.afterSelection = [steps.removeLast()]
+            }
         }
+        memory.beginSelection(resolved, steps: &steps)
         controller.criteria = resolved.criteria
         controller.originalQueries = resolved.queries
         controller.proposed = resolved.inspectFirst ? steps : []
         pending = resolved.inspectFirst ? [] : steps
-        if opening != nil { page.reviewedNavigation = TaskNavigationDecision(pending.first, on: page) }
     }
 
     func verifyOpening(_ controller: TaskController, on page: TaskPage) throws {
@@ -115,11 +118,7 @@ extension TaskExecution {
         if let heading {
             let named = page.namedHeading(heading)
             if !named, !page.matchesScopeTitle(heading, lines: (try? page.vision().lines) ?? []) {
-                // Keep the plan on hold if the opening title is only visible
-                // in one channel or the requested object isn't on this page.
-                controller.proposed = pending
-                pending.removeAll()
-                controller.stoppedAt = "task_initial_context"
+                controller.initialContext?["titleChecked"] = false
                 return
             }
             controller.initialContext?["titleChecked"] = true

@@ -12,17 +12,17 @@ final class TaskReviewedRegionTests: XCTestCase {
         }
     }
 
-    private func reviewed(_ live: TaskFrame, pixelsOnly: Bool = false) -> TaskFrame {
+    private func reviewed(_ live: TaskFrame, pixelsOnly: Bool = false) -> TaskPage {
         var result = TaskFrame(observation: "o1", screen: live.screen, display: live.display,
                                bundle: pixelsOnly ? nil : live.bundle, digest: live.digest, elements: [])
         if pixelsOnly {
             result.visualLease = UUID().uuidString
             result.visualReview = true
         }
-        return result
+        return TaskPage(result, result: [:])
     }
 
-    func testReviewPointRanksCurrentNamesAndNeverCarriesOverToDifferentPixels() throws {
+    func testUnchangedPictureKeepsTheSelectedPointBetweenIdenticalNames() throws {
         let host = try TaskHarness()
         let control = try TaskController(entry: .delegated, fields: ["goal": "Inspect the tower"])
         let first = TaskHarness.row("Tower", 212, ref: "e1")
@@ -32,16 +32,16 @@ final class TaskReviewedRegionTests: XCTestCase {
         let hint = try TaskLocator(["x": 65, "y": 480], caption: "Tower")
         for pixels in [false, true] {
             let fresh = try hint.locate(on: now, decision: reviewed(live, pixelsOnly: pixels))
-            XCTAssertNotEqual(fresh.point, hint.point)
-            XCTAssertEqual(fresh.point.y, other.center.y)
-            XCTAssertEqual(fresh.source, "ax")
+            XCTAssertEqual(fresh.point, hint.point)
+            XCTAssertEqual(fresh.source, "caption")
         }
-        XCTAssertThrowsError(try hint.locate(on: now, decision: host.frame(3)))
+        XCTAssertEqual(try hint.locate(on: now, decision: TaskPage(host.frame(3), result: [:])).point,
+                       hint.point)
         XCTAssertTrue(host.calls.isEmpty)
         XCTAssertEqual(host.reads, 0)
     }
 
-    func testReadingPictureBindsTheCaptionOnceOnTheCurrentTree() throws {
+    func testReadingPictureKeepsTheRequestedPointOnTheSameDisplay() throws {
         let host = try TaskHarness()
         let control = try TaskController(entry: .delegated, fields: ["goal": "Read a guide"])
         let row = TaskHarness.row("River trail", 432)
@@ -52,23 +52,25 @@ final class TaskReviewedRegionTests: XCTestCase {
         var picture = TaskFrame(observation: first.observation, screen: first.screen, display: first.display,
                                 bundle: nil, digest: first.digest, elements: [])
         picture.visualLease = UUID().uuidString
-        let selected = try locator.locate(on: current, decision: picture)
-        XCTAssertEqual(selected.point.y, row.center.y)
-        XCTAssertEqual(selected.source, "ax")
+        let prior = TaskPage(picture, result: [:])
+        let selected = try locator.locate(on: current, decision: prior)
+        XCTAssertEqual(selected.point, locator.point)
+        XCTAssertEqual(selected.source, "caption")
         XCTAssertEqual(host.reads, 0)
         let duplicate = TaskHarness.row("River trail", 188, ref: "e2")
         let ambiguous = try page(host, frame: host.frame(3, [row, duplicate]), control: control)
-        XCTAssertThrowsError(try locator.locate(on: ambiguous, decision: picture))
+        XCTAssertEqual(try locator.locate(on: ambiguous, decision: prior).point, locator.point)
         let otherDisplay = TaskFrame(observation: "o4", screen: first.screen, display: "another",
                                      bundle: fresh.bundle, digest: fresh.digest, elements: [row])
         let replaced = try page(host, frame: otherDisplay, control: control)
-        XCTAssertThrowsError(try locator.locate(on: replaced, decision: picture))
+        XCTAssertThrowsError(try locator.locate(on: replaced, decision: prior))
         picture.visualLease = nil
-        XCTAssertThrowsError(try locator.locate(on: current, decision: picture))
+        XCTAssertEqual(try locator.locate(on: current, decision: TaskPage(picture, result: [:])).point,
+                       locator.point)
         XCTAssertTrue(host.calls.isEmpty)
     }
 
-    func testCurrentOCRDistinguishesLabelsInsideTheReviewedPicture() throws {
+    func testNoOCRVoteOrRedirectToAnUnrelatedAXCaptionOnMatchingPixels() throws {
         let host = try TaskHarness()
         let control = try TaskController(entry: .delegated, fields: ["goal": "Read a field guide"])
         let captions = [170, 300, 420].map { top in
@@ -78,22 +80,28 @@ final class TaskReviewedRegionTests: XCTestCase {
         let current = try page(host, frame: frame, control: control)
         let locator = try TaskLocator(["x": 88, "y": 308], caption: "Atlas")
         let result = try locator.locate(on: current, decision: reviewed(frame))
-        XCTAssertEqual(result.point, CGPoint(x: 128, y: 312))
-        XCTAssertEqual(result.source, "ocr")
+        XCTAssertEqual(result.point, locator.point)
+        XCTAssertEqual(result.source, "caption")
         let other = TaskHarness.row("Atlas", 409, ref: "e7")
         let labelled = TaskFrame(observation: "o2", screen: frame.screen, display: frame.display,
                                  bundle: frame.bundle, digest: frame.digest, elements: [other])
         let partial = try page(host, frame: labelled, control: control)
         let chosen = try locator.locate(on: partial, decision: reviewed(frame))
         XCTAssertEqual(chosen.point, result.point)
-        XCTAssertEqual(host.reads, 1)
-        XCTAssertThrowsError(try locator.locate(on: current, decision: host.frame(3)))
-        XCTAssertEqual(host.reads, 1)
+        XCTAssertEqual(host.reads, 0)
+        XCTAssertEqual(try locator.locate(on: current, decision: TaskPage(host.frame(3), result: [:])).point,
+                       locator.point)
+        XCTAssertEqual(host.reads, 0)
     }
 
     func testPanelCanBeReadWithoutAnExtraVisibleLabelOrCounter() throws {
-        let host = try TaskHarness()
-        let control = try TaskController(entry: .delegated, fields: ["goal": "Read the image sequence"])
+        for entry in [TaskEntry.local, .delegated] {
+            try checkPanel(TaskHarness(), entry: entry)
+        }
+    }
+
+    private func checkPanel(_ host: TaskHarness, entry: TaskEntry) throws {
+        let control = try TaskController(entry: entry, fields: ["goal": "Read the image sequence"])
         var frame = host.frame(2)
         let pane = CGRect(x: 12, y: 110, width: 360, height: 380)
         frame.galleryPane = ScreenRect(pane)
@@ -101,9 +109,8 @@ final class TaskReviewedRegionTests: XCTestCase {
         let locator = try TaskLocator(["x": 110, "y": 156], caption: "Canyon")
         let target = try locator.locate(on: current, decision: reviewed(frame))
         XCTAssertEqual(target.source, "media_pane")
-        XCTAssertEqual(target.point, CGPoint(x: pane.midX, y: pane.midY))
+        XCTAssertEqual(target.point, locator.point)
         XCTAssertEqual(host.reads, 0)
-        XCTAssertTrue(current.hasGalleryToRead)
         let step = try TaskStep(["op": "gallery", "limit": 1])
         let scroll = try TaskScroll(current, step: step, image: current.vision(), continuous: true)
         XCTAssertTrue(scroll.horizontal)

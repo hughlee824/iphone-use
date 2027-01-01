@@ -5,6 +5,7 @@ import Foundation
 struct TaskEvidence {
     private let delegated: Bool
     private let pageLimit: Int
+    var items: TaskItems?
     private var seen = Set<String>()
     private var savedPassages = Set<String>()
     private var characters = 0
@@ -14,9 +15,8 @@ struct TaskEvidence {
 
     init(delegated: Bool = false) {
         self.delegated = delegated
-        // Include a slot for every bounded operation, even if the only
-        // novelty was a screenshot or an updated field. The total text limit
-        // remains unchanged. Local checkpoint size stays compatible.
+        // The window bounds context size, never task length. The thread
+        // also retains earlier pages already delivered during review.
         pageLimit = delegated ? 48 : 16
     }
 
@@ -34,11 +34,10 @@ struct TaskEvidence {
     mutating func emptySearch(on id: String) {
         if let index = pages.lastIndex(where: { $0["observation"] as? String == id }) {
             pages[index]["emptySearchBeforeInput"] = true
-        } else if pages.count < pageLimit {
+        } else {
+            makeRoom()
             pages.append(["observation": id, "emptySearchBeforeInput": true,
                           "sources": ["ax"], "lines": [String](), "visualOnly": false])
-        } else {
-            truncated = true
         }
     }
 
@@ -46,10 +45,7 @@ struct TaskEvidence {
                           identities: [TaskReadIdentity] = []) {
         let frame = page.frame
         let merge = pages.last?["observation"] as? String == frame.observation
-        guard merge || pages.count < pageLimit else {
-            truncated = true
-            return
-        }
+        if !merge { makeRoom() }
         let lines = ordered(page.labels + (vision?.lines ?? []))
         let prior = merge ? pages.removeLast() : [:]
         var rows = prior["lines"] as? [String] ?? []
@@ -63,12 +59,12 @@ struct TaskEvidence {
             let found = terms.filter { TaskString.contains(key, $0) }
             hits.formUnion(found)
             matches.formUnion(found)
-            guard !seen.contains(key) else { continue }
+            guard !seen.contains(scoped(key)) else { continue }
             guard characters + value.count <= 10_000, count + value.count <= 2000 || !found.isEmpty else {
                 truncated = true
                 continue
             }
-            seen.insert(key)
+            seen.insert(scoped(key))
             rows.append(value)
             count += value.count
             characters += value.count
@@ -92,7 +88,35 @@ struct TaskEvidence {
             truncated = truncated || hints.count != identities.count
             item["matchedIdentifiers"] = hints.map { $0.evidence }
         }
+        item["item"] = items?.active
+        items?.record(frame.observation)
         pages.append(item)
+    }
+
+    // Identical labels on two entries may describe two independent facts.
+    private func scoped(_ value: String) -> String {
+        items.map { "\($0.active):\(value)" } ?? value
+    }
+
+    private mutating func makeRoom() {
+        while pages.count >= pageLimit || (delegated && characters > 8_000 && pages.count > 1) {
+            // Prefer removing an ordinary intermediate page. Keep recent
+            // evidence flowing even if every old page contained a match.
+            let candidate = pages.indices.dropFirst().first {
+                pages[$0]["matchedTerms"] == nil && pages[$0]["emptySearchBeforeInput"] == nil
+            }
+            let removed = pages.remove(at: candidate ?? 1)
+            let prefix = (removed["item"] as? Int).map { "\($0):" } ?? ""
+            for line in removed["lines"] as? [String] ?? [] {
+                characters -= line.count
+                seen.remove(prefix + TaskString.key(line))
+            }
+            for text in removed["axPassages"] as? [String] ?? [] {
+                characters -= text.count
+                savedPassages.remove(prefix + text)
+            }
+            truncated = true
+        }
     }
 
     // These words can outlive the opening image during a local read. Keep
@@ -101,12 +125,12 @@ struct TaskEvidence {
         guard delegated, !frame.visual, let texts = frame.axPassages else { return [] }
         var passages = prior["axPassages"] as? [String] ?? []
         count += passages.reduce(0) { $0 + $1.count }
-        for text in texts where !text.isEmpty && !savedPassages.contains(text) {
+        for text in texts where !text.isEmpty && !savedPassages.contains(scoped(text)) {
             let room = min(2_000 - count, 10_000 - characters)
             guard room > 0 else { truncated = true; break }
             let piece = String(text.prefix(room))
             if piece != text { truncated = true }
-            savedPassages.insert(text)
+            savedPassages.insert(scoped(piece))
             passages.append(piece)
             characters += piece.count
             count += piece.count

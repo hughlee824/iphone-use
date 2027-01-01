@@ -81,6 +81,28 @@ final class TaskReadBoundaryTests: XCTestCase {
         XCTAssertEqual(coverage.last?["pausedFor"] as? String, "short_scroll")
     }
 
+    func testShortScrollReturnsQueuedWorkToPlannerWithoutAnExecutionError() throws {
+        let host = try TaskHarness(), planner = TaskPlannerStub()
+        let controller = try TaskController(entry: .delegated, fields: ["goal": "Read the catalog"])
+        let scan = try TaskStep(["op": "read", "limit": 7], continuous: true)
+        let next = try TaskStep(["op": "navigate", "text": "Next"])
+        planner.decisions = [TaskDecision(steps: [scan, next], note: "", outcome: .act),
+                             TaskDecision(steps: [], note: "Reviewed", outcome: .answer, sources: ["o4"])]
+        for (index, offset) in [0, 145, 290, 304].enumerated() {
+            let frame = host.frame(index + 1)
+            host.images[Data([UInt8(index + 1)])]?.edges = image(offset).edges
+            host.replies.append(try host.reply(frame, source: index == 0 ? nil : "o\(index)"))
+        }
+        host.replies.append(try host.reply(host.frame(5)))
+        let result = try host.continuous(controller, planner: planner)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        let review = try XCTUnwrap(planner.contexts.last)
+        XCTAssertEqual((review["navigationFeedback"] as? TaskReply)?["reason"] as? String, "short_scroll")
+        XCTAssertEqual((review["remaining"] as? [TaskReply])?.count, 2)
+        XCTAssertNil(review["obstacle"])
+        XCTAssertFalse(host.calls.contains("tap"))
+    }
+
     private func reader(limit: Int = 7) throws -> TaskController {
         let controller = try TaskController(entry: .delegated, fields: ["goal": "Read the catalog"])
         controller.routeReady = PreparedRoute(stop: {}, prepare: {

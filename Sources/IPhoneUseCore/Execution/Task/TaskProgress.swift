@@ -57,24 +57,22 @@ struct TaskProgress {
 extension TaskExecution {
     func landing(from source: TaskPage, to destination: TaskPage, previous: TaskVision,
                  move: TaskScroll, lookup: (label: String, first: Bool)?) throws -> TaskPage {
+        // A complete release and the corresponding current frame finish the
+        // gesture. The next reader can use AX immediately, or request the image
+        // once for its own purpose. Do not run OCR to prove the gesture.
+        if consumeRelease(on: destination) {
+            trace[trace.count - 1]["progress"] = "released"
+            if destination.frame.visual { destination.latinDocument = source.latinDocument }
+            return destination
+        }
         destination.prefetch()
         if let lookup, destination.frame.visual, TaskString.latin(lookup.label) {
             _ = destination.quickCaptions(wait: 0)
         }
         var page = destination
-        // A release and its new observation finish the gesture. Motion,
-        // page counters and OCR are reading evidence, not dispatch receipts.
-        let released = consumeRelease(on: destination)
-        if move.horizontal {
-            return try galleryLanding(on: destination, previous: previous, move: move)
-        }
+        if move.horizontal { return try galleryLanding(on: destination, previous: previous, move: move) }
         var image = try readingImage(destination, wait: 0.45, following: source)
         var verdict = TaskProgress(source, page, before: previous, after: image, upward: move.upward)
-        if released {
-            trace[trace.count - 1]["progress"] = verdict.method ?? (verdict.changed ? "body_changed" : "released")
-            if image.textAvailable { destination.readingSample = image }
-            return destination
-        }
         if !verdict.changed && !verdict.moved && controller == nil { throw Self.readBoundary }
         // Directional motion on an accepted reading frame stands on its
         // own. Only a wholesale replacement needs a shared landmark.

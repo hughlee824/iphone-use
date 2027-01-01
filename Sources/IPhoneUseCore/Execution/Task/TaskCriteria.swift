@@ -40,12 +40,12 @@ struct TaskCriteria {
     init(removing raw: inout TaskReply, goal: String, bounds: String?) throws {
         func label(_ key: String) throws -> String? {
             guard let value = raw.removeValue(forKey: key) else { return nil }
-            guard let name = TaskPlan.text(value, max: 160) else { throw TaskPlan.invalid }
+            guard let name = TaskPlan.text(value) else { throw TaskPlan.invalid }
             return name
         }
         func list(_ key: String) throws -> [String] {
-            guard let items = (raw.removeValue(forKey: key) ?? []) as? [String], items.count <= 8,
-                  items.allSatisfy({ TaskPlan.text($0, max: 120) != nil }) else { throw TaskPlan.invalid }
+            guard let items = (raw.removeValue(forKey: key) ?? []) as? [String],
+                  items.allSatisfy({ TaskPlan.text($0) != nil }) else { throw TaskPlan.invalid }
             return items
         }
         let choice = raw.removeValue(forKey: "resultKind") ?? "named"
@@ -62,15 +62,6 @@ struct TaskCriteria {
         fields = try list("fields")
         cues = try list("cues")
         disclosure = try label("disclosure")
-        if let name = scopeTitle, !TaskString.contains(goal, name), !TaskString.contains(bounds ?? "", name) {
-            throw TaskPlan.invalid
-        }
-        if let caption = searchLabel, !TaskTarget.namesSearch(caption) || TaskTarget.sensitive(caption) {
-            throw TaskPlan.invalid
-        }
-        if let title = disclosure, TaskTarget.sensitive(title) || !fields.contains(where: {
-            TaskString.key($0) == TaskString.key(title)
-        }) { disclosure = nil }
     }
 
     func applies(to step: TaskStep) -> Bool {

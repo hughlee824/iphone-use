@@ -70,7 +70,7 @@ final class TaskVisualChoiceTests: XCTestCase {
             started.signal()
         }
         let job = PlannerJob<TaskDecision>(stop: { started.signal() }, output: progress, prepare: {
-            for token in [#"{ "outcome": "act", "steps": [{"op":"cho"#, #"ose","text":""#] {
+            for token in [#"{ "outcome": "act", "steps": [{"item":2,"o"#, #"p":"cho"#, #"ose","text":""#] {
                 XCTAssertFalse(progress.signalled)
                 let params = ["threadId": "t", "turnId": "a", "delta": token]
                 progress.receive(["method": "item/agentMessage/delta", "params": params], thread: "t", turn: "a")
@@ -81,10 +81,51 @@ final class TaskVisualChoiceTests: XCTestCase {
         let decision = try run.joinReview(job, on: page, controller: controller, phase: "review", readOnly: false)
         XCTAssertNotNil(progress.firstDelta)
         XCTAssertEqual(decision.steps.first?.text, "Acacia")
+        XCTAssertNil(host.fields.first?["taskPointDecision"])
         XCTAssertEqual(host.calls, ["observe"])
         XCTAssertEqual(run.current?.frame.observation, "o2")
         XCTAssertNotNil(controller.plannerTiming.first?["observerOverlapSeconds"])
         XCTAssertThrowsError(try run.validate(page))
+    }
+
+    func testCompletedPointWithoutHintOnlyNeedsCurrentStructureAndPixels() throws {
+        let host = try TaskHarness()
+        let (controller, run) = try controls(host)
+        let page = try XCTUnwrap(run.current)
+        host.replies = [try host.reply(host.frame(2))]
+        let step = try TaskStep(["op": "point", "x": 132, "y": 258, "text": "Birch"],
+                                continuous: true)
+        let job = PlannerJob<TaskDecision>(stop: {}, prepare: {
+            TaskDecision(steps: [step], note: "", outcome: .act, sources: ["o1"])
+        })
+        XCTAssertTrue(job.ready(after: 3))
+        _ = try run.joinReview(job, on: page, controller: controller, phase: "review", readOnly: false)
+        XCTAssertEqual(host.calls, ["observe"])
+        XCTAssertEqual(host.fields.first?["taskPointDecision"] as? Bool, true)
+        XCTAssertEqual(run.current?.frame.observation, "o2")
+    }
+
+    func testCompletedNamedChoiceOverridesPointHintBeforeAnyInput() throws {
+        let host = try TaskHarness()
+        let (controller, run) = try controls(host)
+        let page = try XCTUnwrap(run.current)
+        host.replies = try [host.reply(host.frame(2)), host.reply(host.frame(3, [TaskHarness.row("Birch", 286)]))]
+        let started = DispatchSemaphore(value: 0)
+        host.onRequest = { _, _ in started.signal() }
+        let output = PlannerOutput(review: true, visualChoice: true)
+        let job = PlannerJob<TaskDecision>(stop: { started.signal() }, output: output, prepare: {
+            for chunk in [#"{"outcome":"act","steps":[{"item":1,"op":"po"#, #"int""#] {
+                let params = ["threadId": "t", "turnId": "a", "delta": chunk]
+                output.receive(["method": "item/agentMessage/delta", "params": params], thread: "t", turn: "a")
+            }
+            guard started.wait(timeout: .now() + 3) == .success else { throw TaskPlan.invalid }
+            return try TaskDecision(steps: [TaskStep(["op": "choose", "text": "Birch"])], note: "")
+        })
+        _ = try run.joinReview(job, on: page, controller: controller, phase: "review", readOnly: false)
+        XCTAssertEqual(host.calls, ["observe", "observe"])
+        XCTAssertEqual(host.fields.first?["taskPointDecision"] as? Bool, true)
+        XCTAssertNil(host.fields.last?["taskPointDecision"])
+        XCTAssertEqual(run.current?.frame.observation, "o3")
     }
 
     func testFastDecisionGetsFreshControlsAndOnlyReadIsRetried() throws {
@@ -200,9 +241,9 @@ extension TaskVisualChoiceTests {
             image["bundle"] = nil
             host.replies[0]["taskFrame"] = image
         }
-        let refresh = try TaskStep(["op": "refresh"], continuous: true, selection: true)
+        let refresh = try TaskStep(["op": "refresh"], continuous: true)
         let choose = try TaskStep(["op": "choose", "text": "Native trees"])
-        planner.decisions = [TaskDecision(steps: [refresh], note: "", outcome: .act),
+        planner.decisions = [TaskDecision(steps: [refresh], note: "", outcome: .act, replace: .insert),
                              TaskDecision(steps: [choose], note: "", outcome: .act, replace: .first),
                              TaskDecision(steps: [], note: "Broad", outcome: .answer, sources: ["o5"])]
         let result = try host.continuous(control, planner: planner)
@@ -227,7 +268,7 @@ extension TaskVisualChoiceTests {
         image.visualReview = true
         let page = TaskPage(image, result: [:], controller: control)
         run.current = page
-        let refresh = try TaskStep(["op": "refresh"], continuous: true, selection: true)
+        let refresh = try TaskStep(["op": "refresh"], continuous: true)
         run.pending = [refresh]
         let output = PlannerOutput(review: true, visualChoice: true)
         let job = PlannerJob<TaskDecision>(stop: {}, output: output, prepare: {

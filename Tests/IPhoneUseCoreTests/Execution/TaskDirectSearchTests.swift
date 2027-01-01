@@ -89,17 +89,21 @@ final class TaskDirectSearchTests: XCTestCase {
         XCTAssertEqual(host.reads, 0)
     }
 
-    func testIncorrectEditorValueCannotSubmitEvenWithAnExactSuggestion() throws {
+    func testSubmitUsesTheReleasedKeyboardAndReturnsTheActualEditorToThePlanner() throws {
         let host = try TaskHarness()
-        host.replies = try [host.reply(host.frame(1, editor(""))),
-                            host.reply(host.frame(2, editor("North Train")), source: "o1",
-                                       facts: ["keyboardReleaseQueued": true])]
+        host.replies = try [
+            host.reply(host.frame(1, editor(""))),
+            host.reply(host.frame(2, editor("North Train")), source: "o1", facts: ["keyboardReleaseQueued": true]),
+            host.reply(host.frame(3, editor("North Train")), source: "o2", facts: ["keyboardReleaseQueued": true])
+        ]
         let planner = TaskPlannerStub()
         planner.decisions = [TaskDecision(steps: [], note: "Editor differs", outcome: .blocked)]
         let reply = try host.continuous(control(), planner: planner)
-        XCTAssertEqual(planner.contexts.first?["readOnly"] as? Bool, true)
-        XCTAssertEqual(reply["inputUnresolved"] as? Bool, true)
-        XCTAssertEqual(host.calls, ["batch-inspect", "type"])
+        XCTAssertEqual(reply["ok"] as? Bool, false)
+        XCTAssertEqual(planner.contexts.first?["observation"] as? String, "o3")
+        XCTAssertEqual(reply["inputUnresolved"] as? Bool, false)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type", "press"])
+        XCTAssertEqual(host.fields.last?["key"] as? String, "return")
     }
 
     func testCurrentToolbarNeedsNoSecondPositiveOCRVote() throws {
@@ -123,7 +127,7 @@ final class TaskDirectSearchTests: XCTestCase {
             page.axLease = "new"
             if useReturn { page.inputKeyboard = SystemKeyboard(pinyin: false, choices: [], searchAction: true) }
             page.searchHint = TaskSearchAccessory(field: item.rect, value: value, clear: nil, responder: item,
-                                                  submit: submit, suggestions: [],
+                                                  submit: submit,
                                                   toolbar: useReturn ? .readback : .visual)
             return page
         }
@@ -138,7 +142,7 @@ final class TaskDirectSearchTests: XCTestCase {
         XCTAssertEqual(host.calls, ["batch-inspect", "type", useReturn ? "press" : "tap"])
         XCTAssertEqual(host.fields[1]["toolbarSearchText"] as? String, "")
         XCTAssertEqual(host.fields[2]["reference"] as? String, "o2")
-        XCTAssertEqual(host.reads, useReturn ? 0 : 1)
+        XCTAssertEqual(host.reads, 0)
         if useReturn {
             XCTAssertEqual(host.fields[2]["key"] as? String, "return")
             XCTAssertEqual(host.fields[2]["taskSearchReturn"] as? Bool, true)

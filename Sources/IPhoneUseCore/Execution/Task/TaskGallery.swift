@@ -1,26 +1,6 @@
 import Foundation
 import IPhoneUseRunnerSupport
 
-extension TaskPage {
-    // This decision is made only on the destination of a confirmed selection.
-    // A full media pane can outlive the brief overlay showing page numbers.
-    var hasGalleryToRead: Bool {
-        guard !frame.hasKeys, !frame.interrupted, !frame.visual,
-              let image = try? vision(wait: 0.65), !image.possiblePrompt else { return false }
-        do {
-            if let index = try TaskGalleryIndex.resolve(self, image: image) { return index.page < index.count }
-        } catch { return false }
-        let numbers = Set(image.lines.compactMap { line -> TaskGalleryIndex? in
-            guard line.confidence >= 0.55, line.box.midX > frame.bounds.width * 0.60,
-                  (0.09...0.55).contains(line.box.midY / frame.bounds.height) else { return nil }
-            return TaskGalleryIndex(line.text)
-        })
-        if numbers.isEmpty, image.counter == nil, delegated, frame.galleryPane != nil { return true }
-        guard numbers.count == 1, let number = numbers.first, let counter = image.counter else { return false }
-        return number.page == counter.page && number.count == counter.count && number.page < number.count
-    }
-}
-
 /// Page numbers often disappear while the caller inspects an image. Reconfirm
 /// the same visible content on the new observation, never a touch location.
 struct TaskGalleryIndex: Hashable {
@@ -180,7 +160,7 @@ extension TaskExecution {
             if move.confirmedTurn(on: page, before: previous, after: image) {
                 return page
             }
-            guard controller?.entry == .delegated, attempt == 0, !image.possiblePrompt,
+            guard controller != nil, attempt == 0, !image.possiblePrompt,
                   !page.frame.hasKeys, !page.frame.interrupted else { break }
             page = try refresh(page)
         }

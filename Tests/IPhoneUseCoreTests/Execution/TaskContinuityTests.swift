@@ -74,19 +74,29 @@ final class TaskContinuityTests: XCTestCase {
                                                    "queries": ["Green Lane"], "live": true])
     }
 
-    func testFocusCanMoveButMustSettleOnTheSameSearchEditor() throws {
-        for replaced in [false, true] {
+    func testReleasedFocusGoesToTheKeyboardWithoutLookingForAnotherEditor() throws {
+        for rows in [[], [editor(nil)], [editor("", identity: "different", ref: "e7")]] {
             let host = try TaskHarness()
-            let fresh = editor("", identity: replaced ? "different" : "field", ref: "e7")
-            host.replies = try [host.reply(host.frame(1, [editor(nil)])),
-                                host.reply(host.frame(2, [editor(nil)]), source: "o1"),
-                                host.reply(host.frame(3, [fresh])),
-                                host.reply(host.frame(4, [editor("Green Lane")]), source: "o3")]
+            host.replies = try [
+                host.reply(host.frame(1, [editor(nil)])),
+                host.reply(host.frame(2, rows), source: "o1", facts: ["contactReleaseQueued": true]),
+                host.reply(host.frame(3), source: "o2", facts: ["keyboardReleaseQueued": true])
+            ]
             let result = try host.continuous(filter())
-            XCTAssertEqual(result["ok"] as? Bool, !replaced)
-            XCTAssertEqual(host.calls, ["batch-inspect", "tap", "observe"] + (replaced ? [] : ["type"]))
-            if !replaced { XCTAssertEqual(host.fields.last?["reference"] as? String, "o3:e7") }
+            XCTAssertEqual(result["ok"] as? Bool, true)
+            XCTAssertEqual(host.calls, ["batch-inspect", "tap", "type"])
+            XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
+            XCTAssertEqual(host.fields.last?["text"] as? String, "Green Lane")
         }
+    }
+
+    func testUncertainFocusNeverRepeatsTheTap() throws {
+        let host = try TaskHarness()
+        host.replies = try [host.reply(host.frame(1, [editor(nil)])),
+                            host.reply(host.frame(2, [editor(nil)]), source: "o1")]
+        let result = try host.continuous(filter())
+        XCTAssertEqual(result["inputUnresolved"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "tap"])
     }
 
     func testDelegateUsesTheFreshFocusedSearchWhenExpansionReplacesTheOldBar() throws {
@@ -103,18 +113,13 @@ final class TaskContinuityTests: XCTestCase {
                 host.reply(host.frame(2, [fresh]), source: "o1", facts: ["contactReleaseQueued": true]),
                 host.reply(host.frame(3, [typed]), source: "o2", facts: ["keyboardReleaseQueued": true])
             ]
-            planner.decisions = [TaskDecision(steps: [], note: "Review", outcome: empty ? .answer : .blocked,
-                                              sources: [empty ? "o3" : "o2"])]
+            planner.decisions = [TaskDecision(steps: [], note: "Review", outcome: .answer, sources: ["o3"])]
             let reply = try host.continuous(controller, planner: planner)
-            XCTAssertEqual(reply["ok"] as? Bool, empty)
-            XCTAssertEqual(host.calls, ["batch-inspect", "tap"] + (empty ? ["type"] : []))
+            XCTAssertEqual(reply["ok"] as? Bool, true)
+            XCTAssertEqual(host.calls, ["batch-inspect", "tap", "type"])
             XCTAssertEqual(planner.contexts.count, 1)
-            if empty {
-                XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e7")
-            } else {
-                XCTAssertEqual(planner.contexts.first?["readOnly"] as? Bool, false)
-                XCTAssertNotNil(planner.contexts.first?["obstacle"])
-            }
+            XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
+            XCTAssertEqual(host.fields.last?["mode"] as? String, empty ? "insert" : "replace")
         }
     }
 

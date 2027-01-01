@@ -2,7 +2,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 final class TaskNavigationFallbackTests: XCTestCase {
-    func testSearchResultPolicyOnlyAfterDelegatedReturnRelease() throws {
+    func testSearchResultPolicyOnlyAfterTaskReturnRelease() throws {
         func policy(task: Bool, released: Bool = true, status: String = "sent", adaptive: Bool = true)
             throws -> KeyboardObservationPolicy {
             let action = try DeviceAction(operation: "press", request: [
@@ -37,7 +37,7 @@ final class TaskNavigationFallbackTests: XCTestCase {
         XCTAssertEqual(fresh.stabilityReceipt?["automaticReplayAllowed"] as? Bool, false)
     }
 
-    func testOnlyDelegatedTapsAskForRecovery() throws {
+    func testLocalAndDelegatedNavigationRequestTheSameReceipt() throws {
         for delegated in [false, true] {
             let host = try TaskHarness()
             let planner = TaskPlannerStub()
@@ -54,7 +54,7 @@ final class TaskNavigationFallbackTests: XCTestCase {
             let output = try host.continuous(controller, planner: delegated ? planner : nil)
             XCTAssertEqual(output["ok"] as? Bool, true)
             XCTAssertEqual(host.calls, ["batch-inspect", "tap"])
-            XCTAssertEqual(host.fields.last?["taskNavigationReceipt"] as? Bool, delegated ? true : nil)
+            XCTAssertEqual(host.fields.last?["taskNavigationReceipt"] as? Bool, true)
         }
     }
 
@@ -70,7 +70,7 @@ final class TaskNavigationFallbackTests: XCTestCase {
         XCTAssertFalse(allowed(.tap, .receipt, 2, "preview_pixel_mismatch"))
     }
 
-    func testOnlyAnExpiredDelegatedReadingPreviewCanSkipAnotherNativeStabilityWindow() {
+    func testOnlyAnExpiredTaskReadingPreviewCanSkipAnotherNativeStabilityWindow() {
         let expired = TaskNavigationFallback.reading
         XCTAssertTrue(expired(true, .reading, 1.5, "preview_unavailable"))
         XCTAssertFalse(expired(false, .reading, 1.5, "preview_unavailable"))

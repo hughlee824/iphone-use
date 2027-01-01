@@ -102,7 +102,7 @@ final class TaskControlRecoveryTests: XCTestCase {
                                 "restorePending": true, "sourceObservationID": "o1"]
         let facts: TaskReply = ["pasteboard": board, "pasteShortcutQueued": true, "keyboardReleaseQueued": true]
         let host = try TaskHarness(), task = try controller(live: true)
-        var finish = try host.reply(host.frame(4, [editor("leaf")]), source: "o3",
+        var finish = try host.reply(host.frame(4, [editor("leaf")]), source: "o2",
                                     facts: ["pasteboardRestoreAcknowledged": true])
         finish["ok"] = true
         finish["error"] = nil
@@ -112,13 +112,12 @@ final class TaskControlRecoveryTests: XCTestCase {
         host.replies = try [
             host.reply(host.frame(1, [editor("")])),
             interruption(host.reply(early, source: "o1", facts: facts), "finishPaste"),
-            host.reply(host.frame(3, [editor("leaf")])),
             interruption(finish, "restored"),
             recovery(host.reply(host.frame(5, [editor("leaf")])))
         ]
         let outcome = try host.continuous(task, planner: planner, start: nil)
         XCTAssertEqual(outcome["ok"] as? Bool, true)
-        XCTAssertEqual(host.calls, ["observe", "type", "observe", "text-finish", "observe"])
+        XCTAssertEqual(host.calls, ["observe", "type", "text-finish", "observe"])
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o4")
         XCTAssertEqual(host.fields.last?["restoreTaskControl"] as? String, "lost")
         XCTAssertEqual(host.fields.compactMap { $0["transaction"] as? String }, [token])

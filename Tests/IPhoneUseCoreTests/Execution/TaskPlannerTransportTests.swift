@@ -35,7 +35,8 @@ final class TaskPlannerTransportTests: XCTestCase {
         XCTAssertEqual(Set(fields.keys), ["flags", "queries", "route", "scope", "selection", "scan"])
         let flags = try XCTUnwrap(fields["flags"] as? TaskReply)
         let items = try XCTUnwrap(flags["items"] as? TaskReply)
-        XCTAssertEqual(items["enum"] as? [String], ["idle", "literalInput", "live", "afterSelection"])
+        XCTAssertEqual(items["enum"] as? [String],
+                       ["idle", "literalInput", "live", "afterSelection", "lookupIfMissing"])
     }
 
     func testCompactIntentOnlyRequestsInspectionForAnExplicitFlag() throws {
@@ -56,9 +57,10 @@ final class TaskPlannerTransportTests: XCTestCase {
     func testPrivateOptionsDoNotWidenPublicOrDelegatedInput() throws {
         let invalid: [TaskReply] = [
             ["flags": ["idle", "idle"]], ["flags": ["another"]], ["literalInput": false], ["live": true],
-            ["scan": ["reading": "document"]], ["scopeType": "project"], ["queries": ["other"]], ["flags": [1]]
+            ["scan": ["reading": "document"]], ["scopeType": "project"], ["flags": [1]]
         ]
         for change in invalid { XCTAssertThrowsError(try route(change)) }
+        XCTAssertEqual(try route(["queries": ["other"]]).queries, ["other"])
         XCTAssertThrowsError(try TaskRoute(["flags": ["live"]]))
         XCTAssertThrowsError(try TaskRoute(["afterSelection": true]))
     }
@@ -71,7 +73,8 @@ final class TaskPlannerTransportTests: XCTestCase {
         let standard = try route(["route": ["Books"], "selection": named])
         XCTAssertEqual(try standard.compile().map(\.kind), [.navigate, .query, .choose])
         let visual = try route(["flags": ["afterSelection"], "route": ["Editions"]])
-        XCTAssertEqual(try visual.compile().map(\.kind), [.query])
+        XCTAssertEqual(try visual.compile().map(\.kind), [.query, .navigate])
+        XCTAssertEqual(try visual.compile().last?.text, "Editions")
     }
 
     func testOpeningIntentAndCorrectionKeepPrivateHintsOffThePublicWire() throws {

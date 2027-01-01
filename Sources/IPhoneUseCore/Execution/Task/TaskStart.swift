@@ -24,21 +24,24 @@ struct TaskStart {
         "task_initial_context", "Confirm the requested destination, scope and search state before continuing.")
 
     func verifyOrigin(_ page: TaskPage) throws {
-        let frame = page.frame
-        guard frame.bundle != nil, !frame.visual, !frame.interrupted else { throw Self.origin }
-        _ = try page.png()
         guard fromHome else { return }
+        let frame = page.frame
+        guard !frame.visual, !frame.interrupted, frame.bundle != nil || frame.hasScreen() else { throw Self.origin }
+        _ = try page.png()
         // SpringBoard also owns the lock screen, switcher and system panels.
-        // Require visible launcher geometry and matching captions on the current pixels.
-        guard frame.bundle == "com.apple.springboard", frame.homeSource == true,
-              !frame.hasKeys, !frame.partial, frame.stable else { throw Self.origin }
+        // Recognize the launcher on the pixels even when there are no matching AX icons.
+        let nativeHome = frame.bundle == "com.apple.springboard" && frame.homeSource == true
+        guard nativeHome || frame.hasScreen(for: "com.apple.springboard"), !frame.hasKeys else { throw Self.origin }
+        if frame.launcherVisible == true { return }
+        func launcher(_ view: TaskVision) -> Bool {
+            view.showsLauncher(width: frame.bounds.width) || (nativeHome && !frame.partial && frame.stable
+                && view.textAvailable && !view.possiblePrompt && Self.hasIconGrid(frame, matching: view.lines))
+        }
         if let quick = page.quickCaptions(wait: 0.45) {
             guard !quick.possiblePrompt else { throw Self.origin }
-            if quick.textAvailable, Self.hasIconGrid(frame, matching: quick.lines) { return }
+            if launcher(quick) { return }
         }
-        let full = try page.vision(wait: 4.5)
-        guard full.textAvailable, !full.possiblePrompt,
-              Self.hasIconGrid(frame, matching: full.lines) else { throw Self.origin }
+        guard try launcher(page.vision(wait: 4.5)) else { throw Self.origin }
     }
 
     private static func hasIconGrid(_ frame: TaskFrame, matching lines: [TaskLine]) -> Bool {
@@ -68,9 +71,13 @@ struct TaskStart {
     // A keyboard alone doesn't tell us that the user is searching.
     static func idle(on page: TaskPage, inspectionOnly: Bool) -> Bool {
         let frame = page.frame
-        guard !frame.partial, frame.searchHint?.value == nil, !frame.elements.contains(where: {
+        guard frame.searchHint?.value == nil, !frame.elements.contains(where: {
             $0.isSearch && ($0.focused || $0.state == "nonempty")
         }) else { return false }
+        if frame.partial {
+            guard !frame.hasKeys, let image = try? page.vision(), !image.possiblePrompt else { return false }
+            return image.lines.contains { $0.searchPrompt(in: frame.bounds, includeHint: frame.hasScreen()) }
+        }
         guard frame.hasKeys else { return true }
         guard inspectionOnly, !page.searchKey, frame.searchHint == nil,
               !frame.elements.contains(where: \.isSearch) else { return false }
@@ -88,12 +95,15 @@ struct TaskStart {
     }
 
     func verifyDestination(_ page: TaskPage, inspectionOnly: Bool = false) throws {
+        guard idleSearch || scopeTitle != nil else { return }
         let frame = page.frame
-        guard !frame.interrupted, !frame.visual, frame.bundle != nil else { throw Self.destination }
+        guard !frame.interrupted, !frame.visual, frame.bundle != nil || frame.hasScreen() else {
+            throw Self.destination
+        }
         if idleSearch && !Self.idle(on: page, inspectionOnly: inspectionOnly) { throw Self.destination }
-        // The delegate has the screenshot. Optional OCR and prompt
+        // Both continuous callers have the screenshot. Optional OCR and prompt
         // heuristics cannot establish or veto a caller's unstated condition.
-        if page.delegated, scopeTitle == nil {
+        if page.continuous || frame.hasScreen(), scopeTitle == nil {
             _ = try page.png()
             return
         }
@@ -125,6 +135,9 @@ extension TaskPage {
         }
         return lines.contains { line in
             guard line.key == key, line.confidence >= 0.5 else { return false }
+            if frame.hasScreen() || (frame.partial && labels.isEmpty) {
+                return line.box.midY > 20 && line.box.midY < height * 0.18 && line.box.height < height * 0.12
+            }
             return labels.contains { $0.box.insetBy(dx: -6, dy: -6).contains(
                 CGPoint(x: line.box.midX, y: line.box.midY)) }
         }

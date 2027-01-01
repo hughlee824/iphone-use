@@ -8,33 +8,36 @@ final class TaskQueryTests: XCTestCase {
         TaskHarness.row("Search", 60, role: "search_field", value: text, focused: focused)
     }
 
-    func testSubmitUsesLatestTextOnlyAfterExactInsertAndLatePublication() throws {
+    func testSubmitUsesReleasedInsertWithoutWaitingForLatePublication() throws {
         let host = try TaskHarness()
         host.replies = try [
             host.reply(host.frame(1, [editor(nil, focused: false)])),
             host.reply(host.frame(2, [editor("")]), source: "o1", facts: ["keyboardReleaseQueued": true]),
-            host.reply(host.frame(3, [editor("blue")])),
-            host.reply(host.frame(4, [editor("blue", focused: false)]), source: "o3")
+            host.reply(host.frame(3, [editor("blue", focused: false)]), source: "o2")
         ]
         let result = try host.run([query])
         XCTAssertEqual(result["ok"] as? Bool, true)
-        XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe", "press"])
+        XCTAssertEqual(host.calls, ["batch-inspect", "type", "press"])
         XCTAssertEqual(host.fields[1]["reference"] as? String, "o1:e1")
         XCTAssertEqual(host.fields[1]["mode"] as? String, "insert")
         XCTAssertEqual(host.fields[1]["expectedText"] as? String, "")
-        XCTAssertEqual(host.fields.last?["reference"] as? String, "o3")
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
         XCTAssertEqual(host.fields.last?["expectedText"] as? String, "blue")
         XCTAssertEqual(host.fields.last?["searchSubmission"] as? Bool, true)
     }
 
-    func testNoEditOnForeignDraftOrOrdinaryComposerEvenWithSearchText() throws {
-        for field in [editor("old"), TaskHarness.row("Search", 500, role: "text_view", value: "", focused: true)] {
-            let host = try TaskHarness()
-            host.replies = [try host.reply(host.frame(1, [field]))]
-            let result = try host.run([query])
-            XCTAssertEqual(result["ok"] as? Bool, false)
-            XCTAssertEqual(host.calls, ["batch-inspect"])
-        }
+    func testQueryEditsResolvedSearchEvenWhenAnOldValueIsPresent() throws {
+        let host = try TaskHarness()
+        host.replies = try [
+            host.reply(host.frame(1, [editor("old")])),
+            host.reply(host.frame(2, [editor("old")]), source: "o1", facts: ["keyboardReleaseQueued": true]),
+            host.reply(host.frame(3), source: "o2", facts: ["keyboardReleaseQueued": true])
+        ]
+        let result = try host.run([query])
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type", "press"])
+        XCTAssertEqual(host.fields[1]["mode"] as? String, "replace")
+        XCTAssertEqual(host.fields[1]["text"] as? String, "blue")
     }
 
     func testLiveFilterReplacesExactBeforeButNeverSubmits() throws {

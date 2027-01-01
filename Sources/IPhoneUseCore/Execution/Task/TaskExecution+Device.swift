@@ -1,12 +1,12 @@
 import Foundation
 
-enum TaskReadPurpose { case current, searchResult, decision, openingBody, reviewImage }
+enum TaskReadPurpose { case current, searchResult, decision, visualPoint, openingBody, reviewImage }
 
 extension TaskExecution {
-    func inspect(_ id: String) throws -> TaskPage {
+    func inspect(_ id: String, resumed: TaskReply? = nil) throws -> TaskPage {
         try check()
         let fields: TaskReply = ["reference": id, "includeTaskFrame": true, "includeObservation": true]
-        let reply = try request("batch-inspect", fields)
+        let reply = try resumed ?? request("batch-inspect", fields)
         guard reply["ok"] as? Bool == true, let result = reply["result"] as? TaskReply else {
             throw Self.failure(reply)
         }
@@ -17,25 +17,36 @@ extension TaskExecution {
     func initialObservation() throws -> TaskPage {
         let first = try observeAfter(nil, allowReadback: false)
         guard controller?.start?.fromHome == true,
+              first.frame.launcherVisible != true,
               first.frame.permitsReadback(in: "com.apple.springboard", afterRefusal: false) else { return first }
         return try refresh(first)
     }
 
     func start(_ initial: TaskPage) throws -> TaskPage {
-        guard !initial.frame.interrupted else { throw Self.noScope }
         guard let app = plan.app, app != initial.frame.bundle else { return initial }
         let opened = try send("task-open", ["app": app], from: initial)
         guard let bundle = lastFacts["bundleId"] as? String else { throw Self.noScope }
         let page = try destination(of: opened, from: initial, expected: bundle)
+        // This is the requested scope, not a claim that AX saw the application.
+        scope = bundle
         lastInputUnresolved = false
         return page
     }
 
     func validate(_ page: TaskPage) throws {
-        guard page === current, !page.frame.interrupted, let scope,
-              page.frame.visual ? page.frame.visualLease == lease : scope == page.frame.bundle else {
+        guard page === current else { throw Self.noScope }
+        if page.frame.hasScreen(for: scope) {
+            _ = try page.png()
+            return
+        }
+        if page.frame.visual {
+            guard page.frame.visualLease == lease else { throw Self.noScope }
+            return
+        }
+        guard let owner = page.frame.bundle, scope == owner || (scope == nil && viewingScreen) else {
             throw Self.noScope
         }
+        scope = owner
     }
 
     func full(_ page: TaskPage) throws -> TaskPage {
@@ -68,7 +79,7 @@ extension TaskExecution {
             latest = nil
             return try observeAfter(next, allowReadback: false)
         }
-        if scope != nil { try validate(next) }
+        if scope != nil || viewingScreen { try validate(next) }
         return next
     }
 
@@ -76,13 +87,14 @@ extension TaskExecution {
                   for purpose: TaskReadPurpose = .current) throws -> TaskPage {
         try check()
         var fields: TaskReply = ["includeTaskFrame": true]
-        if requestID == nil, page?.delegated == true, controller?.standalone == true {
+        if requestID == nil, controller != nil {
             if purpose == .openingBody {
                 fields["openingReadingLease"] = lease
                 fields["openingObservation"] = page?.frame.observation
             }
-            if purpose == .decision {
+            if purpose == .decision || purpose == .visualPoint {
                 fields["taskDecisionFrame"] = true
+                if purpose == .visualPoint { fields["taskPointDecision"] = true }
                 if page?.frame.visualReview == true { fields["taskChoiceControls"] = true }
             }
             if purpose == .reviewImage {
@@ -114,8 +126,11 @@ extension TaskExecution {
         var fields = args
         fields["reference"] = args["reference"] ?? page.frame.observation
         fields["includeTaskFrame"] = true
-        if operation == "tap", controller?.entry == .delegated { fields["taskNavigationReceipt"] = true }
+        if operation == "tap", controller != nil { fields["taskNavigationReceipt"] = true }
         archivePrevious()
+        // Persisting the preceding frame may take time. Stop before handing
+        // the next input to the host if cancellation arrived during that write.
+        try check()
         latest = nil
         current = nil
         lastInputUnresolved = true
@@ -124,7 +139,7 @@ extension TaskExecution {
         latest = reply["observation"] as? TaskReply
         lastFacts = reply["result"] as? TaskReply ?? [:]
         record(operation, reply)
-        if atActionLimit, reply["outcome"] as? String == "not_dispatched", operation != "task-open",
+        if reply["outcome"] as? String == "not_dispatched", operation != "task-open",
            let controller, controller.entry == .delegated, controller.standalone, !page.frame.hasKeys {
             memory.collect(page, vision: page.availableVision, terms: [])
             controller.preserve(page, anchor: true)
@@ -150,26 +165,52 @@ extension TaskExecution {
             throw Self.failure(reply)
         }
         if lastFacts["controlAvailable"] as? Bool == false, loss == nil { throw Self.failure(reply) }
-        try checkDispatch(reply, operation: operation, source: page.frame.observation)
-        releasedTap = nil
+        do {
+            try checkDispatch(reply, operation: operation, source: page.frame.observation)
+        } catch {
+            // A composition failure can still carry a fresh editor and
+            // results. Keep the original dispatch error and release facts.
+            retainEditObservation(operation, reply: reply, projection: projection, after: page)
+            throw error
+        }
         if projection == nil, canRecoverCapture(after: operation) {
             // Keep the original input receipt and uncertainty. Only the
             // existing action-specific check can establish the outcome.
             return try observeAfter(page, allowReadback: false)
         }
-        guard latest?["ok"] as? Bool == true, let result = latest?["result"] as? TaskReply,
-              let ref = lastFacts["afterObservationID"] as? String else { throw Self.noFrame }
-        let next = try accept(projection, result: result, expected: ref, previous: page)
+        let next = try actionPage(projection, after: page)
         if let loss, loss != .finishPaste { return try restoreControl(after: next, reply: reply, loss: loss) }
         if operation != "task-open" {
             // A missing application tree is a read failure, not a reason to
             // rerun the action. Allow one full read on the same display.
-            if next.frame.bundle == nil, !next.frame.visual, !next.frame.interrupted, next.frame.partial {
+            if next.frame.bundle == nil, !next.frame.visual, !next.frame.interrupted, next.frame.partial,
+               !next.frame.hasScreen(for: scope) {
                 return try refresh(next)
             }
             try validate(next)
         }
         return next
+    }
+
+    private func actionPage(_ projection: Any?, after page: TaskPage) throws -> TaskPage {
+        guard latest?["ok"] as? Bool == true, let result = latest?["result"] as? TaskReply,
+              let ref = lastFacts["afterObservationID"] as? String else { throw Self.noFrame }
+        return try accept(projection, result: result, expected: ref, previous: page)
+    }
+
+    private func retainEditObservation(_ operation: String, reply: TaskReply, projection: Any?, after page: TaskPage) {
+        guard operation == "type", controller?.entry == .delegated, reply["outcome"] as? String == "unknown",
+              lastFacts["pasteboard"] == nil, lastFacts["sourceObservationID"] as? String == page.frame.observation
+        else { return }
+        do {
+            if projection == nil, canRecoverCapture(after: "type") {
+                _ = try observeAfter(page, allowReadback: false)
+            } else {
+                try validate(actionPage(projection, after: page))
+            }
+        } catch {
+            current = nil
+        }
     }
 
     private var hasInputEvidence: Bool {
@@ -200,7 +241,7 @@ extension TaskExecution {
     }
 
     private func readRefusal(_ reply: TaskReply, after page: TaskPage) throws {
-        let canRead = controller != nil && scope != nil &&
+        let canRead = controller != nil && (scope != nil || viewingScreen) &&
             (controller?.entry == .delegated || Self.canReobserve(Self.failure(reply)))
             && lastFacts["sourceObservationID"] as? String == page.frame.observation
             && lastFacts["controlAvailable"] as? Bool == true && lastFacts["sessionClosing"] as? Bool == false
@@ -251,7 +292,7 @@ extension TaskExecution {
         for key in ["sourceObservationID", "afterObservationID", "rejectedObservationID", "observation", "recovery",
                     "pasteboard", "transactionID", "pasteboardRestoreAcknowledged", "transportStatus", "focusTapQueued",
                     "writeUncertain", "keyboardReleaseQueued", "contactReleaseQueued", "charactersQueued", "bundleId",
-                    "taskControlLoss", "taskControlRecovery"] {
+                    "taskControlLoss", "taskControlRecovery", "possibleClipping", "inputSource"] {
             item[key] = facts[key]
         }
         trace.append(item)

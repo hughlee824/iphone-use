@@ -6,7 +6,7 @@ struct StartLocal: ParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Create a Standard session, observe, open an app and run a local route without a model.",
         discussion: """
-        Use --device without --session. Supply app, goal and the run-local fields.
+        Use --device without --session. Supply app, goal and the run-local fields, including optional timeoutSeconds.
         Optional fromHome requires a visible Home screen.
         Use scopeTitle for a specific visible header and idleSearch to reject active searches.
         Keep the returned session for review or resume-local. Disconnect it when finished.
@@ -30,7 +30,7 @@ struct StartLocal: ParsableCommand {
                 let connection = try TaskConnection(device: device, prewarm: prewarmPreview)
                 do {
                     var reply = try SessionClient.startLocal(data: data, evidence: archive, history: includeHistory,
-                                                             cancelled: cancelled, connect: connection.create)
+                                                             cancelled: cancelled, startSession: connection.create)
                     reply["connection"] = connection.receipt
                     if cancelled() { connection.close(&reply) }
                     return reply
@@ -62,11 +62,11 @@ final class TaskConnection {
         admission = try UpgradeRuntime.admission()
     }
 
-    func create() throws -> String {
+    func create(idleTimeout: IdleTimeout, stop: @escaping () -> IPhoneUseError?) throws -> String {
         guard receipt == nil else { throw ValidationError("A task can only create one session") }
-        let info = try SessionClient.connectNative(device: device, idleTimeout: IdleTimeout("5m"),
+        let info = try SessionClient.connectNative(device: device, idleTimeout: idleTimeout,
                                                    modeSource: selection.source, prewarmPreview: policy.prewarm,
-                                                   showPreviewViewer: policy.showViewer)
+                                                   showPreviewViewer: policy.showViewer, stop: stop)
         receipt = info
         guard info["reused"] as? Bool == false, let session = info["session"] as? String, !session.isEmpty,
               let lifecycle = info["lifecycle"] as? Reply,

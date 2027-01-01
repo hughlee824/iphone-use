@@ -37,12 +37,12 @@ extension TaskSearchAccessory {
 }
 
 extension TaskFrame {
-    /// A hardware keyboard can push the software Search key off screen.
-    /// Its action still belongs to this responder. Never tap the hidden key.
-    var toolbarReturn: TaskElement? {
-        guard inputKeyboard?.searchAction == true, let hint = searchHint ?? searchEcho,
-              hint.toolbar != nil || hint.suggestions == nil, hint.submit != nil else { return nil }
-        return hint.responder
+    /// The system keyboard already identifies the focused responder's Return action.
+    /// A separate in-app Search button is optional, even with the soft keys hidden.
+    var searchReturnEditor: TaskElement? {
+        guard inputKeyboard?.searchAction == true else { return nil }
+        return (searchHint ?? searchEcho)?.responder
+            ?? elements.first { $0.focused && $0.isEditor && $0.role != "search_field" }
     }
 
 }
@@ -53,33 +53,8 @@ extension TaskPage {
     func searchButton(_ field: TaskElement) -> TaskTarget? {
         guard field.focused, let hint = editingHint ?? confirmedEcho,
               let editor = hint.responder, editor.ref == field.ref,
-              hint.toolbar != nil || (hint.suggestions == nil && searchKey),
               let box = hint.submit?.cgRect else { return nil }
         let point = CGPoint(x: box.midX, y: box.midY)
         return TaskTarget(point: point, source: "ax_inline", label: "Search")
-    }
-
-    func toolbarSubmission(_ field: TaskElement) throws -> TaskTarget {
-        guard let target = searchButton(field), clear(target.point) else { throw TaskPage.noSearch }
-        // A custom text view can share its action slot with Send. Look for
-        // a conflicting action only on the frame we are about to touch.
-        if !frame.elements.contains(where: {
-            $0.role == "button" && TaskTarget.isSearch($0.label) && $0.box.contains(target.point)
-        }), let box = (editingHint ?? confirmedEcho)?.submit?.cgRect,
-           let image = try? vision(wait: 0.55), image.lines.contains(where: {
-               box.contains(CGPoint(x: $0.box.midX, y: $0.box.midY)) && TaskTarget.sensitive($0.text)
-           }) { throw TaskTarget.unsafe }
-        return target
-    }
-
-    func visualSearchButton(_ field: TaskElement, hint: TaskSearchAccessory) throws -> TaskTarget? {
-        guard !frame.partial, !frame.interrupted, let kind = hint.toolbar,
-              kind == .visual || (kind == .readback && (confirmedEcho != nil || refinement != nil)),
-              let live = hint.responder, live.ref == field.ref, live.identity != nil, live.identity == field.identity,
-              hint.field.matches(field.rect), let box = hint.submit?.cgRect, try showsSearchBar(hint)
-        else { return nil }
-        let point = CGPoint(x: box.midX, y: box.midY)
-        guard clear(point), !sponsored(box) else { return nil }
-        return TaskTarget(point: point, source: "ocr_inline", label: "Search")
     }
 }
