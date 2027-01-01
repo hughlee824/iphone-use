@@ -33,19 +33,6 @@ final class TaskControlSession {
         }
     }
 
-    /// Only the controller that opened this standalone session can opt
-    /// a default navigation tap into the same live display path as a swipe.
-    /// A receipt request on a borrowed session has no such authority.
-    func ownsNavigation(_ command: HostRequestExecution, action: DeviceAction) -> Bool {
-        guard !consumed, let owner, command.operation == "tap", action.kind == "tap",
-              command.request["taskControlOwner"] as? String == owner,
-              command.request["taskNavigationReceipt"] as? Bool == true,
-              command.request["includeTaskFrame"] as? Bool == true, !command.touchPaste.pending,
-              !action.explicitGlobalGuard, !action.explicitRegionGuard, action.protectedReferences.isEmpty,
-              action.ignoredScreenRect == nil, action.dynamicRects == nil else { return false }
-        return true
-    }
-
     func noteLoss(_ command: HostRequestExecution) {
         guard !consumed, let owner, owner == command.request["taskControlOwner"] as? String,
               command.request["restoreTaskControl"] == nil, !command.touchPaste.pending,

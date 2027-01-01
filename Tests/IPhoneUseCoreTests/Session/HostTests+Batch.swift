@@ -41,7 +41,7 @@ extension HostTests {
         backend.captureOverride = try snapshot([field()], status: "partial")
         let partial = try call(running.paths, session: running.session, op: "observe", fields: request)
         XCTAssertEqual(partial["ok"] as? Bool, true)
-        XCTAssertNil(partial["batchFrame"])
+        XCTAssertNotNil(partial["batchFrame"])
         XCTAssertEqual(backend.observeCount, 3)
         XCTAssertEqual(backend.inputCount, 0)
     }
@@ -54,7 +54,7 @@ extension HostTests {
         let request = BatchExecution(session: running.session) { opName, fields in
             try self.call(running.paths, session: running.session, op: opName, fields: fields)
         }
-        let result = request.run(.watch(tap: nil, labels: ["Name"]), reference: "o1")
+        let result = request.run(try BatchPlan(Data(#"[{"op":"wait","label":"Name"}]"#.utf8)), reference: "o1")
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(request.initial?.elements.first?.value, "")
         XCTAssertNotNil(request.initial?.elements.first?.identity)
@@ -70,11 +70,13 @@ extension HostTests {
         wait(for: [running.finished], timeout: 3)
     }
 
-    func testBatchRequiresTrustedCompleteSnapshotAndUnambiguousIdentity() throws {
+    func testBatchKeepsPartialFieldsAndIdentifiesAliasesOfOneObject() throws {
         let repeated = try snapshot([field(), field(index: 1)])
         let projected = try BatchFrame.project(repeated, observation: "o1")
-        XCTAssertTrue(projected.elements.allSatisfy { $0.identity == nil && !$0.focused })
-        XCTAssertThrowsError(try BatchFrame.project(snapshot([field()], status: "partial"), observation: "o1"))
+        let identity = try XCTUnwrap(projected.elements.first?.identity)
+        XCTAssertTrue(projected.elements.allSatisfy { $0.identity == identity && $0.focused })
+        let partial = try BatchFrame.project(snapshot([field()], status: "partial"), observation: "o1")
+        XCTAssertEqual(partial.elements.first?.value, "")
         let unknown = try BatchFrame.project(snapshot([field(state: "unknown")]), observation: "o2")
         XCTAssertNil(unknown.elements.first?.value)
     }

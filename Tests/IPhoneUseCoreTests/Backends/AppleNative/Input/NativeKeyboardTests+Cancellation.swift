@@ -26,10 +26,10 @@ extension NativeKeyboardTests {
         XCTAssertEqual(normal.0.count, keys.count * 2)
         let end = keys.count * 2
         XCTAssertEqual(marked.1[2] - marked.1[1], 0.090, accuracy: 0.001)
-        XCTAssertEqual(marked.1[end] - marked.1[end - 1], 0.045, accuracy: 0.001)
+        XCTAssertEqual(marked.1[end] - marked.1[end - 1], 0.090, accuracy: 0.001)
         for (index, pair) in zip(normal.1, marked.1).enumerated().dropFirst() {
             let ordinary = pair.0 - normal.1[index - 1], composing = pair.1 - marked.1[index - 1]
-            if index == 2 || index == end {
+            if index.isMultiple(of: 2) {
                 XCTAssertGreaterThan(composing, ordinary)
             } else {
                 XCTAssertEqual(composing, ordinary, accuracy: 0.001)
@@ -105,7 +105,7 @@ extension NativeKeyboardTests {
         for byte in UInt8(32)...126 {
             XCTAssertFalse(try NativeKeyboard.keys(for: String(UnicodeScalar(byte)), mode: "insert").isEmpty)
         }
-        for text in ["", "a北京", "abc\n", String(repeating: "a", count: 65)] {
+        for text in ["", "a北京", "abc\n", String(repeating: "a", count: TextInput.maximumBytes + 1)] {
             XCTAssertThrowsError(try NativeKeyboard.keys(for: text, mode: "insert"))
         }
         XCTAssertThrowsError(try NativeKeyboard.keys(for: "a", mode: "replace"))
@@ -138,6 +138,23 @@ extension NativeKeyboardTests {
         XCTAssertEqual(transport.services.count, 3)
         XCTAssertTrue(transport.services.contains { ($0["_ServiceID"] as? NSNumber)?.intValue == 555 })
     }
+    func testLongKeyboardCommandOnlyIssuesOneEditingShortcutAndReleasesEveryCharacter() throws {
+        let transport = KeyboardTransport()
+        var now = 0.0
+        let hid = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation(),
+                                   wait: { now += $0 }, uptime: { now })
+        try hid.prepare()
+        try hid.prepareKeyboard()
+        let text = String(repeating: "ab", count: 110) + "c"
+        let facts = try hid.type(NativeKeyboard.keys(for: text, mode: "insert"), mode: "replace")
+        XCTAssertGreaterThan(now, 10)
+        XCTAssertEqual(facts["charactersQueued"] as? Int, text.count)
+        let keys = transport.reports.map { Array($0[1..<31]) }
+        let expected: [[UInt8]] = [[0xe3], [0xe3, 0x04], []] +
+            text.utf8.flatMap { [[$0 - 97 + 4], []] }
+        XCTAssertEqual(keys, expected.map { Array(NativeKeyboard.report($0, timestamp: 0)[1..<31]) })
+    }
+
     func testCancelAfterModifierKeyReleasesAndDoesNotContinueText() throws {
         let transport = KeyboardTransport(), cancellation = NativeCancellation()
         var now = 0.0

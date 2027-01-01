@@ -1,7 +1,8 @@
 import IPhoneUseRunnerSupport
 import Foundation
 
-// Native text checks fresh images against the original observation.
+// An explicit comparison uses one fresh frame per phase. A failed sample
+// is returned to the caller, never replaced by a more favorable frame.
 struct NativeInputPreflight {
     let screenGuard: ScreenGuard
     let displayID: UInt64?
@@ -9,7 +10,6 @@ struct NativeInputPreflight {
     let displayRotation: String?
     let captureSource: String?
     let deadline: TimeInterval
-    let maximumCaptures: Int
     let fieldGuard: NativeTextFieldGuard?
     let caretGuard: NativeBoundCaretGuard?
     let budget: NativeCaptureBudget?
@@ -17,17 +17,17 @@ struct NativeInputPreflight {
     static func check(
         guard screenGuard: ScreenGuard, displayID: UInt64?, displayRotation: String? = nil,
         displayUniqueID: String? = nil,
-        captureSource: String? = nil, deadline: TimeInterval, maximumCaptures: Int,
+        captureSource: String? = nil, deadline: TimeInterval,
         fieldGuard: NativeTextFieldGuard? = nil, caretGuard: NativeBoundCaretGuard? = nil,
         budget: NativeCaptureBudget? = nil, gestureValidation: NativeGestureValidation? = nil,
         now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         startedAt: TimeInterval? = nil, record: ([String: Any]) -> Void = { _ in },
         capture: () throws -> CapturedObservation
-    ) throws -> (ScreenGuard.Check, Int) {
+    ) throws -> ScreenGuard.Check {
         try Self(
             screenGuard: screenGuard, displayID: displayID, displayUniqueID: displayUniqueID,
             displayRotation: displayRotation,
-            captureSource: captureSource, deadline: deadline, maximumCaptures: maximumCaptures, fieldGuard: fieldGuard,
+            captureSource: captureSource, deadline: deadline, fieldGuard: fieldGuard,
             caretGuard: caretGuard, budget: budget, gestureValidation: gestureValidation
         ).run(started: startedAt ?? now(), now: now, record: record, capture: capture)
     }
@@ -35,61 +35,51 @@ struct NativeInputPreflight {
     private func run(
         started: TimeInterval, now: () -> TimeInterval, record: ([String: Any]) -> Void,
         capture: () throws -> CapturedObservation
-    ) throws -> (ScreenGuard.Check, Int) {
-        guard (1...6).contains(maximumCaptures), deadline.isFinite else { throw ScreenGuard.Failure.invalidGuard }
+    ) throws -> ScreenGuard.Check {
+        guard deadline.isFinite else { throw ScreenGuard.Failure.invalidGuard }
         if gestureValidation != nil, fieldGuard != nil || caretGuard != nil {
             throw ScreenGuard.Failure.invalidGuard
         }
-        let capturesLimit = fieldGuard == nil ? maximumCaptures : 1
-        var actualCaptures = 0
-        for attempt in 1...capturesLimit {
-            guard now() < deadline else {
-                throw IPhoneUseError("stale_observation", "Input observation deadline expired")
-            }
-            let captureStarted = now()
-            let frame = try captureFrame(attempt: attempt, started: started, now: now, record: record, capture: capture)
-            actualCaptures += 1
-            try validateSource(
-                frame, actualCaptures: actualCaptures, attempt: attempt, elapsed: { (now() - started) * 1000 },
-                record: record)
-            let check: ScreenGuard.Check
-            let fieldRejection: String?
-            do { (check, fieldRejection) = try compare(frame) } catch ScreenGuard.Failure.contextChanged {
-                // An orientation change is never a retryable pixel mismatch. Preserve
-                // this new frame and invalidate the old observation before any input.
-                record([
-                    "attempt": attempt, "contextChanged": true,
-                    "captureSource": frame.metadata["captureSource"] ?? "unknown",
-                    "captureTimingsMs": frame.metadata["captureTimingsMs"] ?? [:], "elapsedMs": (now() - started) * 1000
-                ])
-                throw ActionFailure(
-                    code: "stale_observation",
-                    description:
-                        """
-                        Display geometry or orientation changed; inspect the new\
-                         screenshot before choosing coordinates
-                        """,
-                    possiblyExecuted: false, requiresObservation: true,
-                    result: ["preInputCaptures": actualCaptures, "screenContextChanged": true], rejectedCapture: frame)
-            }
-            let checkedAt = now()
-            let effectiveDeadline = min(deadline, budget?.deadline ?? deadline)
-            let inTime = checkedAt < effectiveDeadline && (budget == nil || budget?.validationStartedAt != nil)
-            record(
-                comparisonFacts(
-                    frame, check: check, fieldRejection: fieldRejection, timing: (started, captureStarted),
-                    sample: Sample(attempt: attempt, checkedAt: checkedAt, inTime: inTime)))
-            if check.accepted && inTime { return (check, actualCaptures) }
-            if attempt == capturesLimit || !inTime || !check.globalAccepted {
-                throw rejection(
-                    check, inTime: inTime, fieldRejection: fieldRejection, actualCaptures: actualCaptures, frame: frame)
-            }
+        guard now() < deadline else {
+            throw IPhoneUseError("stale_observation", "Input observation deadline expired")
         }
-        throw ScreenGuard.Failure.invalidGuard
+        let captureStarted = now()
+        let frame = try captureFrame(started: started, now: now, record: record, capture: capture)
+        try validateSource(
+            frame, elapsed: { (now() - started) * 1000 },
+            record: record)
+        let check: ScreenGuard.Check
+        let fieldRejection: String?
+        do { (check, fieldRejection) = try compare(frame) } catch ScreenGuard.Failure.contextChanged {
+            // An orientation change is never a retryable pixel mismatch. Preserve
+            // this new frame and invalidate the old observation before any input.
+            record([
+                "attempt": 1, "contextChanged": true,
+                "captureSource": frame.metadata["captureSource"] ?? "unknown",
+                "captureTimingsMs": frame.metadata["captureTimingsMs"] ?? [:], "elapsedMs": (now() - started) * 1000
+            ])
+            throw ActionFailure(
+                code: "stale_observation",
+                description:
+                    """
+                    Display geometry or orientation changed; inspect the new\
+                     screenshot before choosing coordinates
+                    """,
+                possiblyExecuted: false, requiresObservation: true,
+                result: ["preInputCaptures": 1, "screenContextChanged": true], rejectedCapture: frame)
+        }
+        let checkedAt = now()
+        let effectiveDeadline = min(deadline, budget?.deadline ?? deadline)
+        let inTime = checkedAt < effectiveDeadline && (budget == nil || budget?.validationStartedAt != nil)
+        record(
+            comparisonFacts(
+                frame, check: check, fieldRejection: fieldRejection, timing: (started, captureStarted),
+                sample: Sample(checkedAt: checkedAt, inTime: inTime)))
+        if check.accepted && inTime { return check }
+        throw rejection(check, inTime: inTime, fieldRejection: fieldRejection, frame: frame)
     }
 
     private struct Sample {
-        let attempt: Int
         let checkedAt: TimeInterval
         let inTime: Bool
     }
@@ -100,7 +90,7 @@ struct NativeInputPreflight {
     ) -> [String: Any] {
         let started = timing.0, captureStarted = timing.1
         return [
-            "attempt": sample.attempt, "elapsedMs": (sample.checkedAt - started) * 1000,
+            "attempt": 1, "elapsedMs": (sample.checkedAt - started) * 1000,
             "captureAndCheckMs": (sample.checkedAt - captureStarted) * 1000,
             "preparationMs": budget?.validationStartedAt.map { ($0 - started) * 1000 } as Any? ?? NSNull(),
             "validationAndCheckMs": budget?.validationStartedAt.map { (sample.checkedAt - $0) * 1000 } as Any?
@@ -114,13 +104,13 @@ struct NativeInputPreflight {
     }
 
     private func captureFrame(
-        attempt: Int, started: TimeInterval, now: () -> TimeInterval, record: ([String: Any]) -> Void,
+        started: TimeInterval, now: () -> TimeInterval, record: ([String: Any]) -> Void,
         capture: () throws -> CapturedObservation
     ) throws -> CapturedObservation {
         let frame: CapturedObservation
         do { frame = try capture() } catch {
             record([
-                "attempt": attempt, "captureError": (error as? IPhoneUseError)?.code ?? "capture_failed",
+                "attempt": 1, "captureError": (error as? IPhoneUseError)?.code ?? "capture_failed",
                 "captureDiagnostics": (error as? IPhoneUseError)?.diagnostics ?? [:],
                 "phase": budget?.validationStartedAt == nil ? "preparation" :
                     (budget?.validationSource == "preview_frame_request"
@@ -133,7 +123,7 @@ struct NativeInputPreflight {
     }
 
     private func validateSource(
-        _ frame: CapturedObservation, actualCaptures: Int, attempt: Int, elapsed: () -> Double,
+        _ frame: CapturedObservation, elapsed: () -> Double,
         record: ([String: Any]) -> Void
     ) throws {
         if frame.metadata["orientationResynchronized"] as? Bool == true {
@@ -142,11 +132,11 @@ struct NativeInputPreflight {
                 description:
                     "Media orientation was resynchronized; inspect the new observation before choosing coordinates",
                 possiblyExecuted: false, requiresObservation: true,
-                result: ["preInputCaptures": actualCaptures, "orientationResynchronized": true], rejectedCapture: frame)
+                result: ["preInputCaptures": 1, "orientationResynchronized": true], rejectedCapture: frame)
         }
         if let captureSource, frame.metadata["captureSource"] as? String != captureSource {
             record([
-                "attempt": attempt, "captureSourceChanged": true,
+                "attempt": 1, "captureSourceChanged": true,
                 "captureSource": frame.metadata["captureSource"] ?? "unknown",
                 "captureTimingsMs": frame.metadata["captureTimingsMs"] ?? [:], "elapsedMs": elapsed()
             ])
@@ -154,7 +144,7 @@ struct NativeInputPreflight {
                 code: "stale_observation",
                 description: "Screenshot source changed; inspect the new observation before choosing an action",
                 possiblyExecuted: false, requiresObservation: true,
-                result: ["preInputCaptures": actualCaptures, "captureSourceChanged": true], rejectedCapture: frame)
+                result: ["preInputCaptures": 1, "captureSourceChanged": true], rejectedCapture: frame)
         }
     }
 
@@ -180,7 +170,7 @@ struct NativeInputPreflight {
             comparisonImage = image
         }
         check = try screenGuard.check(image: comparisonImage, context: context)
-        gestureValidation?.apply(to: &check, baseline: screenGuard, image: comparisonImage)
+        gestureValidation?.apply(to: &check)
         if let fieldGuard {
             let current = try fieldGuard.pixels(png: frame.screenshot, context: context, decodedImage: image)
             let match = fieldGuard.compare(current, caret: caretGuard)
@@ -191,8 +181,7 @@ struct NativeInputPreflight {
     }
 
     private func rejection(
-        _ check: ScreenGuard.Check, inTime: Bool, fieldRejection: String?, actualCaptures: Int,
-        frame: CapturedObservation
+        _ check: ScreenGuard.Check, inTime: Bool, fieldRejection: String?, frame: CapturedObservation
     ) -> ActionFailure {
         let reason =
             !inTime
@@ -210,7 +199,7 @@ struct NativeInputPreflight {
         return ActionFailure(
             code: reason, description: message, possiblyExecuted: false, requiresObservation: true,
             result: [
-                "screenGuard": check.result, "preInputCaptures": actualCaptures, "preInputDeadlineExceeded": !inTime
+                "screenGuard": check.result, "preInputCaptures": 1, "preInputDeadlineExceeded": !inTime
             ], rejectedCapture: frame)
     }
 }

@@ -78,7 +78,7 @@ extension NativeTextInputTests {
             XCTAssertThrowsError(
                 try NativeInputPreflight.check(
                     guard: guardValue, displayID: 1, displayRotation: "rot90",
-                    deadline: 8, maximumCaptures: 3, now: { 0 },
+                    deadline: 8, now: { 0 },
                     capture: {
                         calls += 1
                         let changed = ScreenContext(
@@ -102,7 +102,7 @@ extension NativeTextInputTests {
         }
     }
 
-    func testReadOnlyPreflightAlwaysUsesOriginalGuardAndHasBoundedAttempts() throws {
+    func testComparisonReturnsTheFirstMismatchEvenIfTheNextImageWouldMatch() throws {
         let context = screenTestContext(), baseline = try screenPNG()
         let changed = try screenPNG(patches: [(CGRect(x: 50, y: 160, width: 4, height: 10), [0, 0, 0])])
         let guardValue = try ScreenGuard(
@@ -112,32 +112,23 @@ extension NativeTextInputTests {
             "displayID": UInt64(1), "screenContext": try jsonObject(JSONEncoder().encode(context))
         ]
         var count = 0
-        let result = try NativeInputPreflight.check(
-            guard: guardValue, displayID: 1, deadline: 8, maximumCaptures: 3, now: { Double(count) },
-            capture: {
-                count += 1
-                return CapturedObservation(
-                    nodes: [], metadata: metadata, screenshot: count == 3 ? baseline : changed)
-            })
-        XCTAssertEqual(result.1, 3)
-        XCTAssertEqual(result.0.regionChanges, [0])
-        count = 0
         XCTAssertThrowsError(
             try NativeInputPreflight.check(
-                guard: guardValue, displayID: 1, deadline: 8, maximumCaptures: 3, now: { Double(count) },
+                guard: guardValue, displayID: 1, deadline: 8, now: { Double(count) },
                 capture: {
                     count += 1
-                    return CapturedObservation(nodes: [], metadata: metadata, screenshot: changed)
+                    return CapturedObservation(
+                        nodes: [], metadata: metadata, screenshot: count == 1 ? changed : baseline)
                 })
         ) {
+            XCTAssertEqual(($0 as? ActionFailure)?.result?["preInputCaptures"] as? Int, 1)
             XCTAssertEqual(($0 as? ActionFailure)?.possiblyExecuted, false)
             XCTAssertEqual(($0 as? ActionFailure)?.rejectedCapture?.screenshot, changed)
         }
-        XCTAssertEqual(count, 3)
-        // Identical changed frames never establish a new baseline.
+        XCTAssertEqual(count, 1)
     }
 
-    func testPreflightTracePreservesEachComparisonWithoutChangingBaseline() throws {
+    func testPreflightTraceRecordsTheSingleRequestedComparison() throws {
         let context = screenTestContext(), baseline = try screenPNG()
         let changed = try screenPNG(patches: [(CGRect(x: 50, y: 160, width: 4, height: 10), [0, 0, 0])])
         let guardValue = try ScreenGuard(
@@ -146,34 +137,34 @@ extension NativeTextInputTests {
         let metadata: [String: Any] = [
             "displayID": UInt64(1), "screenContext": try jsonObject(JSONEncoder().encode(context))
         ]
-        for restoresBaseline in [false, true] {
+        for matches in [false, true] {
             var time = 0.0, captures = 0, records: [[String: Any]] = []
-            func run() throws -> (ScreenGuard.Check, Int) {
+            func run() throws -> ScreenGuard.Check {
                 try NativeInputPreflight.check(
-                    guard: guardValue, displayID: 1, deadline: 8, maximumCaptures: 3,
+                    guard: guardValue, displayID: 1, deadline: 8,
                     now: { time }, record: { records.append($0) },
                     capture: {
                         captures += 1; time += 1
                         return CapturedObservation(
                             nodes: [], metadata: metadata,
-                            screenshot: restoresBaseline && captures == 3 ? baseline : changed)
+                            screenshot: matches ? baseline : changed)
                     })
             }
-            if restoresBaseline {
-                XCTAssertTrue(try run().0.accepted)
+            if matches {
+                XCTAssertTrue(try run().accepted)
             } else {
                 XCTAssertThrowsError(try run()) {
                     guard let failure = $0 as? ActionFailure else { return XCTFail("Expected ActionFailure") }
                     XCTAssertFalse(failure.possiblyExecuted)
                 }
             }
-            XCTAssertEqual(captures, 3)
-            XCTAssertEqual(records.compactMap { $0["attempt"] as? Int }, [1, 2, 3])
-            XCTAssertEqual(records.compactMap { $0["elapsedMs"] as? Double }, [1000, 2000, 3000])
-            XCTAssertEqual(records.compactMap { $0["captureAndCheckMs"] as? Double }, [1000, 1000, 1000])
+            XCTAssertEqual(captures, 1)
+            XCTAssertEqual(records.compactMap { $0["attempt"] as? Int }, [1])
+            XCTAssertEqual(records.compactMap { $0["elapsedMs"] as? Double }, [1000])
+            XCTAssertEqual(records.compactMap { $0["captureAndCheckMs"] as? Double }, [1000])
             XCTAssertEqual(
                 records.compactMap { ($0["screenGuard"] as? [String: Any])?["accepted"] as? Bool },
-                [false, false, restoresBaseline])
+                [matches])
             XCTAssertTrue(records.allSatisfy { $0["inTime"] as? Bool == true })
         }
     }
@@ -186,7 +177,7 @@ extension NativeTextInputTests {
         XCTAssertThrowsError(
             try NativeInputPreflight.check(
                 guard: guardValue, displayID: 1,
-                deadline: 8, maximumCaptures: 3, now: { time }, record: { records.append($0) },
+                deadline: 8, now: { time }, record: { records.append($0) },
                 capture: {
                     time = 9
                     return CapturedObservation(

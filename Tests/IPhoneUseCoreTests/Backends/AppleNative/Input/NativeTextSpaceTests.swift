@@ -54,3 +54,29 @@ final class NativeTextSpaceTests: XCTestCase {
         }
     }
 }
+
+extension NativeEditorClipboardTests {
+    func testAutomaticReplaceUsesWholeValueBeforeSpellingWhenCounterIsNarrow() throws {
+        let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
+        let reader = try editorWorker(search: true, keyboard: """
+            children[2]['attributes'].update({'2001':'0 / 4', '5003':'UILabel'})
+            key = node('5', 'UIAccessibilityElementKBKey', '拼音', 600)
+            key['attributes']['5003'] = 'UIAccessibilityElementKBKey'
+            children.append(key)
+            tree['childCount'] += 1
+            value['candidateCount'] += 1
+            """)
+        let host = try makeHost(reader, clipboard: clipboard, transport: transport)
+        let capture = try host.backend.observe()
+        let editor = try XCTUnwrap(NativeTextResponder(capture))
+        XCTAssertEqual(editor.space(in: capture.nodes, selection: nil)?.remaining(mode: "insert"), 4)
+        let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
+        let reply = try issue(host, "type", ["reference": ref, "mode": "replace", "text": "中文"])
+        let facts = try XCTUnwrap(reply["result"] as? TaskReply)
+        XCTAssertEqual(facts["textInputMethod"] as? String, "apple-pasteboard-hid-paste")
+        XCTAssertEqual(facts["pasteShortcutQueued"] as? Bool, true)
+        XCTAssertEqual(facts["editingShortcutQueued"] as? Bool, true)
+        XCTAssertNil(facts["composition"])
+        XCTAssertEqual(clipboard.writes, 1)
+    }
+}

@@ -13,3 +13,6 @@ id ASDTXReadOnlyRequest(id channel, NSString *selector, NSTimeInterval timeout,
 // AX requests carry archived arguments; classification and deadlines are shared with screenshots.
 id ASDTXReadOnlyRequestWithObjects(id channel, NSString *selector, NSArray *objects, NSTimeInterval timeout,
                                   ASDTXReadConnectionState *state, NSString *context);
+
+id ASDTXRequestOnce(id channel, NSString *selector, NSArray *objects, NSTimeInterval timeout,
+                    ASDTXReadConnectionState *state, NSString *context);

@@ -48,7 +48,7 @@ final class TaskSearchValueTests: XCTestCase {
         XCTAssertNil(TaskSearchValue.current(invalid, in: [invalid]))
     }
 
-    func testToolbarBeforeValueCannotBeUsedAsATypingBypass() throws {
+    func testToolbarHintsAreNotPreconditionsForText() throws {
         let valid: TaskReply = ["reference": "o1", "includeTaskFrame": true, "text": "Hill",
                                 "toolbarSearchText": "", "mode": "insert"]
         XCTAssertNoThrow(try DeviceAction(operation: "type", request: valid, allowScreenText: true))
@@ -58,7 +58,9 @@ final class TaskSearchValueTests: XCTestCase {
         ]
         for change in changes {
             let request = valid.merging(change) { _, newer in newer }
-            XCTAssertThrowsError(try DeviceAction(operation: "type", request: request, allowScreenText: true))
+            let action = try DeviceAction(operation: "type", request: request, allowScreenText: true)
+            XCTAssertEqual(action.fields["mode"] as? String, request["mode"] as? String)
+            XCTAssertEqual(action.fields["text"] as? String, request["text"] as? String)
         }
         XCTAssertThrowsError(try DeviceAction(operation: "type", request: valid, allowScreenText: false))
     }

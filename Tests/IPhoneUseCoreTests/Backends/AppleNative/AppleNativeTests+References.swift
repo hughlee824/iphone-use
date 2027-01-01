@@ -19,12 +19,12 @@ extension AppleNativeTests {
             ], screenshot: try screenPNG())
         _ = try cache.store(capture)
         let action = try DeviceAction(operation: "tap", request: ["reference": "o1", "x": 195, "y": 422])
-        XCTAssertNotNil(try cache.resolveTarget(for: action).gesture)
+        XCTAssertNotNil(try cache.resolveTarget(for: action).directGesture)
         let home = try DeviceAction(operation: "home", request: ["reference": "o1"], allowScreenText: true)
         let press = try DeviceAction(
             operation: "long-press", request: ["reference": "o1", "x": 195, "y": 422], allowScreenText: true)
         XCTAssertNil(try cache.resolveTarget(for: home).textGuard)
-        XCTAssertNoThrow(try cache.resolveTarget(for: press).gesture?.validate(kind: "long-press"))
+        XCTAssertEqual(try cache.resolveTarget(for: press).geometry?.start, CGPoint(x: 195, y: 422))
         _ = try cache.store(capture)
         XCTAssertThrowsError(try cache.resolveTarget(for: home))
         XCTAssertThrowsError(try cache.resolveTarget(for: press))
@@ -34,8 +34,8 @@ extension AppleNativeTests {
         let swipe = try DeviceAction(
             operation: "swipe", request: ["reference": "o2", "fromX": 100, "fromY": 400, "toX": 100, "toY": 200])
         let target = try cache.resolveTarget(for: swipe)
-        XCTAssertEqual(target.gesture?.end, CGPoint(x: 100, y: 200))
-        XCTAssertEqual(target.gesture?.screenGuard.regions.count, 2)
+        XCTAssertEqual(target.directGesture?.end, CGPoint(x: 100, y: 200))
+        XCTAssertEqual(target.directGesture?.regions.count, 2)
         _ = try cache.store(capture)
         XCTAssertThrowsError(try cache.resolveTarget(for: swipe)) {
             XCTAssertEqual(($0 as? IPhoneUseError)?.code, "stale_reference")

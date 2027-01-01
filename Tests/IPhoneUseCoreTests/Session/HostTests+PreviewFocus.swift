@@ -4,7 +4,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension HostTests {
-    func testFailedPreviewFocusReadInvalidatesUnfocusedEditorBeforeDispatch() throws {
+    func testBackendCancellationOnTargetedTypingInvalidatesThePreviewWithoutReplaying() throws {
         let backend = ControlledBackend()
         let editor = AXNode(index: 0, parent: nil, role: "text_field", attributes: [
             "attributeSource": "axp-native-snapshot", "visible": true, "keyboardFocus": false,
@@ -17,17 +17,9 @@ extension HostTests {
             "screenContext": try jsonObject(JSONEncoder().encode(screenTestContext())),
             "axCleanup": ["connectionLease": ["generation": UUID().uuidString]]
         ], screenshot: try screenPNG())
-        XCTAssertThrowsError(try NativeInputFrames.focusPayload({
-            throw IPhoneUseError("observation_service_failed", "AX worker retired")
-        }, checkCancellation: {})) { error in
-            backend.actionFailure = error as? ActionFailure
-        }
-        let failure = try XCTUnwrap(backend.actionFailure)
-        XCTAssertEqual(failure.code, "native_keyboard_focus_unverified")
-        XCTAssertFalse(failure.possiblyExecuted)
-        XCTAssertTrue(failure.requiresObservation)
-        XCTAssertNil(failure.rejectedCapture)
-
+        let failure = ActionFailure(code: "native_cancelled", description: "Session closed",
+                                    possiblyExecuted: false, requiresObservation: true)
+        backend.actionFailure = failure
         let running = try host(timeout: 5, backend: backend, native: true)
         defer {
             _ = try? call(running.paths, session: running.session, op: "disconnect")
@@ -43,25 +35,5 @@ extension HostTests {
         XCTAssertEqual((stale["error"] as? [String: Any])?["code"] as? String, "stale_reference")
         XCTAssertEqual(backend.actionCount, 1)
         XCTAssertEqual(backend.inputCount, 0)
-    }
-
-    func testPreviewFocusReadPreservesCancellationAndUncertainFailures() throws {
-        let cancelled = IPhoneUseError("native_cancelled", "Session closed")
-        XCTAssertThrowsError(try NativeInputFrames.focusPayload({ throw cancelled }, checkCancellation: {})) {
-            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_cancelled")
-        }
-        var closing = false
-        XCTAssertThrowsError(try NativeInputFrames.focusPayload({
-            closing = true
-            throw IPhoneUseError("observation_connection_failed", "Worker closed")
-        }, checkCancellation: { if closing { throw cancelled } })) {
-            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_cancelled")
-        }
-        let failure = ActionFailure(code: "native_input_uncertain", description: "Unknown",
-                                    possiblyExecuted: true, requiresObservation: false)
-        XCTAssertThrowsError(try NativeInputFrames.focusPayload({ throw failure }, checkCancellation: {})) {
-            XCTAssertEqual(($0 as? ActionFailure)?.possiblyExecuted, true)
-            XCTAssertEqual(($0 as? ActionFailure)?.requiresObservation, true)
-        }
     }
 }

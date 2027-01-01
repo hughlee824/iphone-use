@@ -23,11 +23,11 @@ extension NativeCaptureTests {
         func preflight(_ source: String) throws -> ScreenGuard.Check {
             try NativeInputPreflight.check(
                 guard: guardValue, displayID: display.id, captureSource: source,
-                deadline: 8, maximumCaptures: 1, now: { 0 },
+                deadline: 8, now: { 0 },
                 capture: {
                     try cli.capture(generation: "fixture", validateDisplay: { _, _ in [:] })
                 }
-            ).0
+            )
         }
         XCTAssertTrue(try preflight("coredevice_screenshot").accepted)
         XCTAssertThrowsError(try preflight("native_media")) {

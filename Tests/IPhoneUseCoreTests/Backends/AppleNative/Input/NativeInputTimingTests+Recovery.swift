@@ -17,7 +17,7 @@ extension NativeInputTimingTests {
             do {
                 _ = try NativeInputPreflight.check(
                     guard: guardValue, displayID: 1,
-                    deadline: budget.requestDeadline, maximumCaptures: 1, budget: budget, now: { clock },
+                    deadline: budget.requestDeadline, budget: budget, now: { clock },
                     capture: {
                         try NativeCaptureChecks.withOrientationRecovery(
                             capture: { refreshed in

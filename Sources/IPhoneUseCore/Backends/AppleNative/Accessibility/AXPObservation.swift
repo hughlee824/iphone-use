@@ -106,6 +106,19 @@ enum AXPObservation {
         ]) { _, new in new }
         let nodes = associate(reply, image: image, device: identity.device, metadata: &metadata)
         try updateReadiness(previous, image: image, metadata: &metadata)
+        // An independent Home observation may have no tree. Preserve only
+        // positive layout evidence. The screenshot remains usable on any miss.
+        let partialHome = metadata["axApplicationBundleId"] as? String == "com.apple.springboard"
+            && metadata["sourceTruncated"] as? Bool == true
+        if previous == nil, nodes.isEmpty || partialHome, let raw = metadata["screenFrame"] as? TaskReply,
+           let rect = AXPSnapshot.rect(raw), !rect.isEmpty, metadata["displayRotation"] as? String == "rot0" {
+            let captions = TaskRecognition(data: image.screenshot, screen: ScreenRect(rect), quick: true) {
+                try TaskVision.read($0, screen: $1, quick: true)
+            }
+            if let layout = try? captions.value(until: .now() + 0.45), layout.showsLauncher(width: rect.width) {
+                metadata["visualHomeScreen"] = true
+            }
+        }
         try checkCancellation()
         return CapturedObservation(nodes: nodes, metadata: metadata, screenshot: image.screenshot,
             validatedPixels: image.validatedPixels, decodedInputImage: image.decodedInputImage)

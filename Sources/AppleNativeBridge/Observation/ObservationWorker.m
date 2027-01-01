@@ -5,7 +5,7 @@
     NSString *_generation, *_request;
     NSTimeInterval _lastActivity;
     NSNumber *_screenshotStartDeadline;
-    BOOL _inputStateAvailable, _focusFrame;
+    BOOL _inputStateAvailable;
 }
 - (instancetype)initWithGeneration:(NSString *)generation deferAXSubscription:(BOOL)deferAXSubscription {
     if ((self = [super init])) {
@@ -51,37 +51,16 @@
                 ASAXFail(@"Observation command generation invalid");
             if ([command[@"op"] isEqual:@"close"]) return NO;
             _inputState = _inputStateAvailable && [command[@"op"] isEqual:@"inputState"];
-            BOOL tap = [command[@"op"] isEqual:@"tapPoint"];
-            if ((!_inputState && !tap && ![command[@"op"] isEqual:@"capture"]) || ![command[@"id"] isKindOfClass:NSString.class]
+            if ((!_inputState && ![command[@"op"] isEqual:@"capture"]) || ![command[@"id"] isKindOfClass:NSString.class]
                 || ![[NSUUID alloc] initWithUUIDString:command[@"id"]]) ASAXFail(@"Observation command invalid");
-            if (tap && (!command[@"point"] || command[@"focusPoint"] || command[@"focusFrame"] || command[@"screenshotStartDeadline"]))
-                ASAXFail(@"Invalid tap point command");
-            if (_inputState && (command[@"focusPoint"] || command[@"screenshotStartDeadline"]))
+            if (_inputState && command[@"screenshotStartDeadline"])
                 ASAXFail(@"Invalid input state command");
             NSNumber *cutoff = command[@"screenshotStartDeadline"];
             if (cutoff && (![cutoff isKindOfClass:NSNumber.class] || !isfinite(cutoff.doubleValue) || cutoff.doubleValue <= 0))
                 ASAXFail(@"Invalid screenshot start deadline");
-            NSDictionary *point = command[tap ? @"point" : @"focusPoint"];
-            _focusPoint = nil;
-            _tapPoint = nil;
-            if (point) {
-                if (![point isKindOfClass:NSDictionary.class]) ASAXFail(@"Invalid AX point");
-                NSNumber *x = point[@"x"], *y = point[@"y"];
-                if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class]
-                    || CFGetTypeID((__bridge CFTypeRef)x) == CFBooleanGetTypeID()
-                    || CFGetTypeID((__bridge CFTypeRef)y) == CFBooleanGetTypeID()
-                    || !isfinite(x.doubleValue) || !isfinite(y.doubleValue)) ASAXFail(@"Invalid AX point");
-                NSValue *location = [NSValue valueWithPoint:NSMakePoint(x.doubleValue, y.doubleValue)];
-                if (tap) _tapPoint = location; else _focusPoint = location;
-            }
-            _focusFrame = [command[@"focusFrame"] isEqual:@YES];
-            _confirmEditor = _focusFrame && [command[@"confirmEditor"] isEqual:@YES];
             _axDemand = command[@"axDemand"];
-            // A focus frame may combine selective editor visibility and a live
-            // confirmation. Neither policy is valid for hit testing or input state.
-            if (_axDemand && (_inputState || tap || point || cutoff ||
-                !(_focusFrame ? [_axDemand isEqual:@"editor"] :
-                    [@[@"receipt", @"reading", @"navigation", @"visual_review", @"keyboard"] containsObject:_axDemand])))
+            if (_axDemand && (_inputState || cutoff ||
+                ![@[@"receipt", @"reading", @"navigation", @"visual_review", @"visual_point", @"keyboard"] containsObject:_axDemand]))
                 ASAXFail(@"Invalid AX collection policy");
             _screenshotStartDeadline = cutoff;
             _request = command[@"id"]; return YES;
@@ -89,19 +68,6 @@
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
     }}
     return NO;
-}
-- (void)awaitFocusFrame {
-    if (!_focusFrame) return;
-    [self write:@{@"event":@"focusFrame", @"generation":_generation, @"id":_request}];
-    struct pollfd fd = {STDIN_FILENO, POLLIN, 0};
-    char line[4096];
-    if (poll(&fd, 1, 8000) <= 0 || !fgets(line, sizeof(line), stdin)) ASAXFail(@"Focus frame unavailable");
-    size_t length = strlen(line);
-    if (!length || line[length - 1] != '\n') ASAXFail(@"Invalid focus frame reply");
-    id reply = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:line length:length] options:0 error:nil];
-    if (![reply isKindOfClass:NSDictionary.class] || ![reply[@"op"] isEqual:@"focusReady"]
-        || ![reply[@"generation"] isEqual:_generation] || ![reply[@"id"] isEqual:_request])
-        ASAXFail(@"Mismatched focus frame reply");
 }
 - (NSDictionary *)result:(NSDictionary *)value {
     return @{@"event":@"result", @"generation":_generation, @"id":_request, @"value":value};

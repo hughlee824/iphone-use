@@ -1,6 +1,6 @@
 import Foundation
 
-/// A delegated tap, search or reading swipe observes its destination. Once preview selection has
+/// A task tap, search or reading swipe observes its destination. Once preview selection has
 /// already spent the transition window, take a new native observation with
 /// AX in parallel. This supplies evidence, never a stability or action proof.
 enum TaskNavigationFallback {
@@ -11,8 +11,8 @@ enum TaskNavigationFallback {
         kind == .tap && demand == .receipt && expired(elapsed, error)
     }
 
-    static func reading(_ delegated: Bool, demand: AXDemand, elapsed: TimeInterval, error: String) -> Bool {
-        delegated && demand == .reading && expired(elapsed, error)
+    static func reading(_ task: Bool, demand: AXDemand, elapsed: TimeInterval, error: String) -> Bool {
+        task && demand == .reading && expired(elapsed, error)
     }
 
     private static func expired(_ elapsed: TimeInterval, _ error: String) -> Bool {
@@ -47,8 +47,8 @@ extension PreparedActionPreview {
            TaskNavigationFallback.eligible(kind, demand: demand, elapsed: elapsed, error: failure) {
             return .navigation
         }
-        if kind == .swipe, readingLease != nil,
-           TaskNavigationFallback.reading(delegatedReading, demand: demand, elapsed: elapsed, error: failure) {
+        if kind == .swipe,
+           TaskNavigationFallback.reading(taskReading, demand: demand, elapsed: elapsed, error: failure) {
             return .reading
         }
         return nil

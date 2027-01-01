@@ -24,6 +24,7 @@ struct AXNode {
 // Only known reasons may appear in compact output or session diagnostics.
 enum PartialAXReason: String {
     case visualReview = "visual_review"
+    case visualPoint = "visual_point"
     case applicationOnly = "application_only"
     case missing = "candidate_result_missing"
     case duplicate = "candidate_identity_duplicate"

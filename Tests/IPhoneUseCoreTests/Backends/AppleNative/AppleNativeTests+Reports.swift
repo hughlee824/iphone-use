@@ -60,8 +60,8 @@ extension AppleNativeTests {
             policy: .init())
         let gesture = CoordinateGesture(
             start: start, end: end, screenGuard: guardValue, motion: SwipeMotion(velocity: 600))
-        let left = try NativeSwipePlan(gesture: gesture, rotation: "rot90")
-        let right = try NativeSwipePlan(gesture: gesture, rotation: "rot270")
+        let left = try NativeSwipePlan(resolved: GestureGeometry(gesture), rotation: "rot90", reading: false)
+        let right = try NativeSwipePlan(resolved: GestureGeometry(gesture), rotation: "rot270", reading: false)
         XCTAssertEqual([left.start.0, left.start.1], [16384, 49151])
         XCTAssertEqual([left.end.0, left.end.1], [49151, 16384])
         XCTAssertEqual([right.start.0, right.start.1], [49151, 16384])
@@ -195,7 +195,7 @@ extension AppleNativeTests {
                 screenshot: png)
             _ = try cache.store(capture)
             let action = try DeviceAction(
-                operation: "double-tap", request: ["reference": "o1", "x": 100, "y": 150],
+                operation: "double-tap", request: ["reference": "o1", "x": 100, "y": 150, "maxRegionChange": 0],
                 allowScreenText: true)
             let gesture = try XCTUnwrap(cache.resolveTarget(for: action).gesture)
             try gesture.validate(kind: "double-tap")

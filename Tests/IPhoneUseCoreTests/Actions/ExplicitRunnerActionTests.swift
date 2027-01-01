@@ -3,10 +3,16 @@ import XCTest
 
 final class ExplicitRunnerActionTests: XCTestCase {
     func testExplicitOperationsRejectImplicitEditsAndStandardTargets() throws {
-        for operation in ["focus", "clear", "double-tap", "long-press"] {
+        for operation in ["focus", "clear"] {
             XCTAssertNoThrow(try DeviceAction(operation: operation, request: ["reference": "o1:e1"]))
             XCTAssertThrowsError(try DeviceAction(operation: operation, request: ["reference": "o1:e1"],
                                                  allowScreenText: true))
+        }
+        for operation in ["double-tap", "long-press"] {
+            for standard in [false, true] {
+                XCTAssertNoThrow(try DeviceAction(operation: operation, request: ["reference": "o1:e1"],
+                                                  allowScreenText: standard))
+            }
         }
         for mode in ["replace", "append"] {
             XCTAssertThrowsError(try DeviceAction(operation: "type", request: [

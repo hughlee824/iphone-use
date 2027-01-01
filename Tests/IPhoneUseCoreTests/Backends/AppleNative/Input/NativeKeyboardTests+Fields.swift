@@ -38,7 +38,7 @@ extension NativeKeyboardTests {
                 for: DeviceAction(operation: "type", request: outside, allowScreenText: true)))
     }
 
-    func testNativeScreenTypingRequiresCurrentObservationAndProtectsWholeScreen() throws {
+    func testNativeScreenTypingBindsTheCurrentDisplayWithoutPixels() throws {
         let request: [String: Any] = ["reference": "o1", "mode": "insert", "text": "hello"]
         XCTAssertThrowsError(try DeviceAction(operation: "type", request: request))
         let action = try DeviceAction(operation: "type", request: request, allowScreenText: true)
@@ -53,7 +53,8 @@ extension NativeKeyboardTests {
             ], screenshot: try screenPNG())
         _ = try cache.store(capture)
         let target = try cache.resolveTarget(for: action)
-        XCTAssertEqual(target.textGuard?.regions.map(\.rect), [context.screen])
+        XCTAssertEqual(target.keyboardContext?.screen, context.screen)
+        XCTAssertNil(target.textGuard)
         _ = try cache.store(capture)
         XCTAssertThrowsError(try cache.resolveTarget(for: action))
     }

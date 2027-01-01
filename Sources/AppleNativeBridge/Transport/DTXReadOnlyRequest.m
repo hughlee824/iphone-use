@@ -18,6 +18,13 @@ id ASDTXReadOnlyRequest(id channel, NSString *selector, NSTimeInterval timeout,
 
 id ASDTXReadOnlyRequestWithObjects(id channel, NSString *selector, NSArray *objects, NSTimeInterval timeout,
                                   ASDTXReadConnectionState *state, NSString *context) {
+    return ASDTXRequestOnce(channel, selector, objects, timeout, state, context);
+}
+
+// This layer sends exactly once. Observation retry lives above it and is
+// never entered by the isolated text writer.
+id ASDTXRequestOnce(id channel, NSString *selector, NSArray *objects, NSTimeInterval timeout,
+                    ASDTXReadConnectionState *state, NSString *context) {
     id message = ((id(*)(id, SEL, SEL, id))objc_msgSend)([NSClassFromString(@"DTXMessage") alloc],
         NSSelectorFromString(@"initWithSelector:objects:"), NSSelectorFromString(selector), objects);
     NSLock *lock = [NSLock new];

@@ -18,7 +18,7 @@ final class NativeAppleTextPhaseTests: XCTestCase {
         source: Data, frames: [Data], state: CaptureState,
         changed: String? = nil, preferred: String = "coredevice_screenshot",
         deadline: TimeInterval? = nil, confirmCaret: Bool = false, ignored: ScreenRect? = nil
-    ) throws -> (ScreenGuard.Check, Int) {
+    ) throws -> ScreenGuard.Check {
         let cancellation = NativeCancellation()
         let cli = AppleDeviceCLI(
             device: "fixture", cancellation: cancellation,
@@ -60,7 +60,7 @@ final class NativeAppleTextPhaseTests: XCTestCase {
         let end = deadline ?? ProcessInfo.processInfo.systemUptime + 8
         return try NativeInputPreflight.check(
             guard: guardValue, displayID: 1, captureSource: preferred,
-            deadline: end, maximumCaptures: 6, fieldGuard: fieldGuard, caretGuard: caret,
+            deadline: end, fieldGuard: fieldGuard, caretGuard: caret,
             capture: {
                 try cli.capture(
                     generation: "fixture", validateDisplay: { _, _ in ["geometryValidated": true] })
@@ -70,10 +70,9 @@ final class NativeAppleTextPhaseTests: XCTestCase {
     func testConfirmedCaretUsesOneFrameAndRetainsContextChecks() throws {
         let source = try screenPNG(patches: [(stroke, [7, 193, 96])]), state = CaptureState()
         let result = try capture(source: source, frames: [screenPNG()], state: state, confirmCaret: true)
-        XCTAssertTrue(result.0.accepted)
-        XCTAssertTrue(result.0.fieldCaretMatch)
-        XCTAssertEqual(result.0.caretObservationID, "o1")
-        XCTAssertEqual(result.1, 1)
+        XCTAssertTrue(result.accepted)
+        XCTAssertTrue(result.fieldCaretMatch)
+        XCTAssertEqual(result.caretObservationID, "o1")
         XCTAssertEqual(state.screenshots, 1)
         XCTAssertEqual(state.lockChecks, 0)
         XCTAssertEqual(state.displayChecks, 2)
@@ -83,8 +82,8 @@ final class NativeAppleTextPhaseTests: XCTestCase {
         let source = try screenPNG(patches: [(stroke, [7, 193, 96])])
         let hidden = try screenPNG()
         let result = try capture(source: source, frames: [hidden], state: CaptureState(), confirmCaret: true)
-        XCTAssertEqual(result.0.screenChange, 0)
-        XCTAssertEqual(result.0.result["fieldAlgorithm"] as? String, "field-bound-caret-exclusion-v3")
+        XCTAssertEqual(result.screenChange, 0)
+        XCTAssertEqual(result.result["fieldAlgorithm"] as? String, "field-bound-caret-exclusion-v3")
         let pageChange = try screenPNG(patches: [(CGRect(x: 0, y: 400, width: 390, height: 200), [0, 0, 0])])
         XCTAssertThrowsError(
             try capture(source: source, frames: [pageChange], state: CaptureState(), confirmCaret: true)
@@ -105,9 +104,9 @@ final class NativeAppleTextPhaseTests: XCTestCase {
         let frame = try screenPNG(patches: [(video.cgRect, [0, 0, 0])])
         let result = try capture(
             source: source, frames: [frame], state: CaptureState(), confirmCaret: true, ignored: video)
-        XCTAssertTrue(result.0.accepted)
-        XCTAssertEqual(result.0.screenChange, 0)
-        XCTAssertEqual(result.0.ignoredRect, video)
+        XCTAssertTrue(result.accepted)
+        XCTAssertEqual(result.screenChange, 0)
+        XCTAssertEqual(result.ignoredRect, video)
         let changed = try screenPNG(patches: [
             (video.cgRect, [0, 0, 0]),
             (CGRect(x: 0, y: 650, width: 390, height: 150), [0, 0, 0])

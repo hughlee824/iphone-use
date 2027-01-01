@@ -45,21 +45,6 @@ extension TaskFrame {
         return hint.responder
     }
 
-    /// Resolve a private keyboard command from the host's own projection.
-    /// Neither a second crop of the button nor a new scan of the candidate
-    /// strip can improve the identification of this frozen observation.
-    func bindSearchInput(_ action: DeviceAction, editor: NativeTextResponder) throws {
-        if let candidate = action.taskSearchCandidate {
-            guard let choices = inputKeyboard?.choices, choices.contains(candidate),
-                  choices.allSatisfy({ $0.key != candidate.key || $0 == candidate })
-            else { throw TaskPlan.invalid }
-        }
-        guard let expected = action.toolbarSearchText else { return }
-        let prior = action.taskSearchRefinement ? searchEcho : nil
-        guard let hint = searchHint ?? prior, hint.field.matches(editor.field),
-              hint.suggestions == nil || (action.taskSearchEdit && hint.toolbar != nil),
-              hint.responder?.value?.utf8.elementsEqual(expected.utf8) == true else { throw TaskPlan.invalid }
-    }
 }
 
 extension TaskPage {

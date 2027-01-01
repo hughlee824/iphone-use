@@ -57,7 +57,6 @@ extension NativeInputTimingTests {
                     guard: guardValue, displayID: 1,
                     displayRotation: "rot0", captureSource: "native_media",
                     deadline: try timing.captureBudget(now: clock).beginValidation(now: clock),
-                    maximumCaptures: 1,
                     now: { clock },
                     capture: {
                         captures += 1; clock += 1
@@ -82,7 +81,7 @@ extension NativeInputTimingTests {
                     XCTAssertNotNil(($0 as? ActionFailure)?.rejectedCapture)
                 }
             } else {
-                XCTAssertTrue(try compare().0.accepted)
+                XCTAssertTrue(try compare().accepted)
                 XCTAssertNoThrow(try timing.checkBeforeDispatch(now: clock))
             }
             XCTAssertEqual(captures, 1)
@@ -110,7 +109,6 @@ extension NativeInputTimingTests {
             try NativeInputPreflight.check(
                 guard: baseline, displayID: 1,
                 deadline: try timing.captureBudget(now: clock).beginValidation(now: clock),
-                maximumCaptures: 1,
                 now: { clock },
                 capture: {
                     clock = 98
@@ -157,7 +155,7 @@ extension NativeInputTimingTests {
                 _ = try NativeInputPreflight.check(
                     guard: baseline, displayID: 1,
                     displayRotation: "rot0", captureSource: "native_media", deadline: deadline,
-                    maximumCaptures: 3, now: { clock },
+                    now: { clock },
                     capture: {
                         clock += 0.5
                         return CapturedObservation(

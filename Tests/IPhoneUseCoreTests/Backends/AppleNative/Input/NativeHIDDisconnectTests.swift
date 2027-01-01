@@ -163,7 +163,7 @@ final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
                 channel.diagnostics = ["errorCode": "native_connection_lost"]
             }
         }
-        let reply = try run(host, "tap")
+        let reply = try run(host, "tap", fields: ["maxRegionChange": 0])
         try checkRecovery(reply)
         XCTAssertEqual(reply["outcome"] as? String, "not_dispatched")
         XCTAssertEqual(channel.requests, 2)
@@ -184,27 +184,23 @@ final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
         XCTAssertEqual(channel.reports.count, 2)
     }
 
-    func testLostReleaseAfterButtonRecheckKeepsPixelAndAXEvidence() throws {
+    func testLostReleaseAfterDirectTapKeepsUncertaintyWithoutAnImplicitGuard() throws {
         let reader = try worker(behavior: """
             attrs = {'2001':'Next', '2003':dict(x=0,y=0,width=48,height=48), '2004':1,
                      '2025':True, '3003':'test.app', '5003':'UIButton', '5004':'UIControl'}
             button = dict(pid=4, objectID='1', application=False)
             value = dict(version=1, deviceID=device, display=dict(x=0,y=0,width=390,height=844,displayID=1))
-            if command['op'] == 'tapPoint':
-                assert count == 2
-                value['tapHit'] = dict(button, attributes=attrs, **command['point'])
-            else:
-                child = dict(element=button, attributes=attrs, children=[], childCount=0)
-                tree = dict(element=dict(pid=4, objectID='2', application=True), attributes={'3003':'test.app'},
-                            children=[child], childCount=1)
-                value.update(tree=tree, rootStable=True, selectionStable=True, startedAt=time.time(),
-                             finishedAt=time.time(), supplementalElements=[], visibilityCoverage='semantic_candidates',
-                             collectionStrategy='full_tree_candidate_visibility_keyboard_batch_v1',
-                             candidateCount=1, keyboardBatchedCandidateCount=0)
+            assert command['op'] == 'capture'
+            child = dict(element=button, attributes=attrs, children=[], childCount=0)
+            tree = dict(element=dict(pid=4, objectID='2', application=True), attributes={'3003':'test.app'},
+                        children=[child], childCount=1)
+            value.update(tree=tree, rootStable=True, selectionStable=True, startedAt=time.time(),
+                         finishedAt=time.time(), supplementalElements=[], visibilityCoverage='semantic_candidates',
+                         collectionStrategy='full_tree_candidate_visibility_keyboard_batch_v1',
+                         candidateCount=1, keyboardBatchedCandidateCount=0)
             emit({'event':'result','id':command['id'],'value':value})
             continue
             """.replacingOccurrences(of: "\n", with: "\n    "))
-        // Clipping at (16, 16) makes the guard crop exactly 48 x 48, with no resampling.
         let stripe: [(CGRect, [UInt8])] = [(CGRect(x: 8, y: 0, width: 16, height: 48), [0, 0, 0])]
         let source = try screenPNG(patches: stripe)
         let checked = try screenPNG(patches: stripe + [
@@ -221,14 +217,8 @@ final class NativeHIDDisconnectTests: XCTestCase, ObservationWorkerFixture {
         XCTAssertEqual(channel.reports.map { $0[3] }, [0xc2, 2])
         let result = try XCTUnwrap(reply["result"] as? [String: Any])
         XCTAssertEqual((result["cleanup"] as? [String: Any])?["releaseUncertain"] as? Bool, true)
-        XCTAssertEqual(result["preInputCaptures"] as? Int, 1)
-        let comparison = try XCTUnwrap(result["screenGuard"] as? [String: Any])
-        XCTAssertEqual(comparison["regionChanges"] as? [Double], [24.0 / 2304])
-        XCTAssertEqual(comparison["diagnosticOnlyRegions"] as? [Int], [0])
-        XCTAssertEqual((comparison["tapRecheck"] as? [String: Any])?["matched"] as? Bool, true)
-        let checks = try XCTUnwrap(result["preInputChecks"] as? [[String: Any]])
-        XCTAssertEqual(checks.compactMap { $0["stage"] as? String }, ["before_input"])
-        XCTAssertEqual((checks.first?["tapRecheck"] as? [String: Any])?["reason"] as? String, "same_button")
+        XCTAssertNil(result["screenGuard"])
+        XCTAssertTrue((result["preInputChecks"] as? [TaskReply] ?? []).isEmpty)
     }
 
     func testLostReleaseReplyPreservesUncertaintyAndAttachedObservation() throws {

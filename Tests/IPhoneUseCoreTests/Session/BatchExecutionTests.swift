@@ -44,7 +44,7 @@ final class BatchExecutionTests: XCTestCase {
         return try inspect(id, editors, context: context)
     }
 
-    func testValidatedDistinctEditsRebindToLatestOnlyAndKeepUnknownReceipts() throws {
+    func testEditsRebindToLatestOnlyAndKeepUnknownReceipts() throws {
         var references = [String]()
         let run = BatchExecution(session: "test") { operation, fields in
             let ref = try XCTUnwrap(fields["reference"] as? String)
@@ -52,7 +52,7 @@ final class BatchExecutionTests: XCTestCase {
             XCTAssertEqual(operation, "type")
             references.append(ref)
             let action = try DeviceAction(operation: operation, request: fields, allowScreenText: true)
-            XCTAssertEqual(action.expectedText, references.count == 1 ? "" : "Lee")
+            XCTAssertNil(action.expectedText)
             XCTAssertEqual(action.fields["mode"] as? String, references.count == 1 ? "insert" : "replace")
             return self.sent("o\(references.count + 1)")
         }
@@ -88,13 +88,13 @@ final class BatchExecutionTests: XCTestCase {
     }
 
     func testFailedOrUnprovenFirstStepStopsWithoutRepeatingOrIgnoringCancellation() throws {
-        for failure in ["lost", "value", "lease", "observation", "cancel", "deadline", "other_error"] {
+        for failure in ["lost", "lease", "observation", "cancel", "deadline", "other_error"] {
             var calls = 0
             let run = BatchExecution(session: "test", now: { failure == "deadline" && calls > 0 ? 60 : 0 },
                                      cancelled: { failure == "cancel" && calls > 0 }, request: { operation, fields in
                 if operation == "batch-inspect" {
                     return try self.fields(try XCTUnwrap(fields["reference"] as? String),
-                                           value: failure == "value" ? "A" : "Ada",
+                                           value: "A",
                                            context: failure == "lease" && calls > 0 ? "changed" : "test")
                 }
                 calls += 1
@@ -112,7 +112,7 @@ final class BatchExecutionTests: XCTestCase {
         }
     }
 
-    func testClipboardFinishOnlyAfterValueConfirmationAndRestorationRequired() throws {
+    func testClipboardFinishUsesTheTransactionEvenWithoutValueEcho() throws {
         for scenario in ["wrong_value", "uncertain_restore", "ok"] {
             var operations = [String]()
             let run = BatchExecution(session: "test") { operation, fields in
@@ -126,20 +126,20 @@ final class BatchExecutionTests: XCTestCase {
                 XCTAssertEqual(fields["reference"] as? String, "o2")
                 XCTAssertEqual(fields["transaction"] as? String, self.token)
                 return ["ok": true, "outcome": "completed",
-                        "result": ["pasteboardRestoreAcknowledged": scenario == "ok",
+                        "result": ["pasteboardRestoreAcknowledged": scenario != "uncertain_restore",
                                    "afterObservationID": "o3"] as Reply,
                         "observation": ["ok": true, "result": ["observation": "o3"]] as Reply]
             }
             let plan = try BatchPlan(Data(#"[{"op":"type","field":"e1","before":"","text":"何"}]"#.utf8))
             let reply = run.run(plan, reference: "o1")
-            XCTAssertEqual(operations, scenario == "wrong_value" ? ["type"] : ["type", "text-finish"])
-            XCTAssertEqual(reply["ok"] as? Bool, scenario == "ok")
+            XCTAssertEqual(operations, ["type", "text-finish"])
+            XCTAssertEqual(reply["ok"] as? Bool, scenario != "uncertain_restore")
             let steps = try XCTUnwrap(reply["steps"] as? [Reply])
             XCTAssertEqual((steps.first?["pasteboard"] as? Reply)?["transactionID"] as? String, token)
         }
     }
 
-    func testWaitAfterTapOnlyReadsAndNeverTapsAnExistingLabel() throws {
+    func testTapIsSentExactlyOnceEvenWhenTheWaitLabelIsAlreadyPresent() throws {
         let plan = try BatchPlan(Data(#"[{"op":"tap","x":20,"y":200,"until":"Done"}]"#.utf8))
         for visible in ["o1", "o3", "never"] {
             var operations = [String]()
@@ -154,8 +154,8 @@ final class BatchExecutionTests: XCTestCase {
             }
             let reply = run.run(plan, reference: "o1")
             XCTAssertEqual(reply["ok"] as? Bool, visible == "o3")
-            XCTAssertEqual(operations.filter { $0 == "tap" }.count, visible == "o1" ? 0 : 1)
-            XCTAssertEqual(operations.count, ["o1": 0, "o3": 2, "never": 5][visible])
+            XCTAssertEqual(operations.filter { $0 == "tap" }.count, 1)
+            XCTAssertEqual(operations.count, ["o1": 5, "o3": 2, "never": 5][visible])
         }
     }
 
@@ -172,7 +172,7 @@ final class BatchExecutionTests: XCTestCase {
                 }
                 return try self.inspect(finished ? "o2" : "o1", finished ? [self.editor("e1", "Name", "")] : [])
             })
-            let result = run.run(.watch(tap: nil, labels: ["Name"]), reference: "o1")
+            let result = run.run(try BatchPlan(Data(#"[{"op":"wait","label":"Name"}]"#.utf8)), reference: "o1")
             XCTAssertEqual(reads, 2)
             XCTAssertEqual(result["ok"] as? Bool, false)
             XCTAssertNotNil(result["observation"])
@@ -183,53 +183,89 @@ final class BatchExecutionTests: XCTestCase {
         let invalid = [
             "[]", "{}", #"[{"op":"wait","label":"x","submit":true}]"#,
             #"[{"op":"tap","x":true,"y":1,"until":"Y"}]"#,
-            #"[{"op":"type","field":"e1","before":"a","text":"b\n"}]"#,
-            form.replacingOccurrences(of: "e2", with: "e1"),
-            form.replacingOccurrences(of: "Wang", with: ""),
-            form.replacingOccurrences(of: "Wang", with: "Lee"),
             form.replacingOccurrences(of: "Wang", with: String(repeating: "x", count: 4097)),
-            "[" + Array(repeating: #"{"op":"wait","label":"x"}"#, count: 9).joined(separator: ",") + "]",
-            #"[{"op":"wait","label":"x"},{"op":"tap","x":1,"y":1,"until":"Y"}]"#
+            #"[{"op":"wait","label":"x"},{"op":"tap","x":1,"y":1,"unknown":2}]"#
         ]
         for input in invalid { XCTAssertThrowsError(try BatchPlan(Data(input.utf8))) }
         XCTAssertThrowsError(try BatchPlan(Data(repeating: 32, count: 65537)))
     }
+}
 
-    func testOneLateReadUsesAttachedProjectionAndNeverReplays() throws {
-        let plan = try BatchPlan(Data(#"[{"op":"type","field":"e1","before":"","text":"Ada"}]"#.utf8))
-        for scenario in ["late", "wrong", "still_empty", "retired", "stale"] {
-            var operations: [String] = []
-            let run = BatchExecution(session: "test") { operation, fields in
-                operations.append(operation)
-                if operation == "batch-inspect" {
-                    XCTAssertEqual(fields["reference"] as? String, "o1")
-                    return try self.inspect("o1", [self.editor("e1", "first", "", focus: true)])
-                }
-                if operation == "type" {
-                    var reply = self.sent("o2")
-                    var facts = try XCTUnwrap(reply["result"] as? Reply)
-                    facts["keyboardReleaseQueued"] = true
-                    reply["result"] = facts
-                    let value = scenario == "wrong" ? "unrelated" : ""
-                    let field = self.editor("e8", "first", value, focus: true)
-                    reply["batchFrame"] = try self.inspect("o2", [field])["frame"]
-                    return reply
-                }
-                XCTAssertEqual(operation, "observe")
-                let field = self.editor("e9", "first", scenario == "still_empty" ? "" : "Ada", focus: true)
-                let projected = try self.inspect(scenario == "stale" ? "o2" : "o3", [field],
-                                                 context: scenario == "retired" ? "changed" : "test")
-                return ["ok": true, "result": ["observation": "o3"], "batchFrame": projected["frame"] as Any]
+extension BatchExecutionTests {
+    func testRepeatedEditsWithNoEchoUseTheSameCommandOrderAndTheNewFieldAddress() throws {
+        let inputs = ["A", "A", "B\nC", "", "E", "F", "G", "H", "I", "J"]
+        let steps = inputs.map { ["op": "type", "field": "e1", "before": "A", "text": $0] }
+        var dispatched: [String] = []
+        let batch = BatchExecution(session: "test") { operation, fields in
+            if operation == "batch-inspect" {
+                return try self.inspect("o1", [self.editor("e1", "first", "stale")], stable: false)
             }
-            let result = run.run(plan, reference: "o1")
-            XCTAssertEqual(operations, ["batch-inspect", "type"] + (scenario == "wrong" ? [] : ["observe"]))
-            XCTAssertEqual(result["ok"] as? Bool, scenario == "late")
-            XCTAssertNil((result["actionReceipts"] as? [Reply])?.first?["batchFrame"])
-            XCTAssertNil((result["observation"] as? Reply)?["batchFrame"])
+            XCTAssertEqual(operation, "type")
+            let index = dispatched.count + 1
+            XCTAssertEqual(fields["reference"] as? String, "o\(index):e\(index)")
+            XCTAssertNil(fields["expectedText"])
+            XCTAssertEqual(fields["mode"] as? String, "replace")
+            dispatched.append(try XCTUnwrap(fields["text"] as? String))
+            let next = "o\(index + 1)"
+            var reply = self.sent(next)
+            var result = try XCTUnwrap(reply["result"] as? Reply)
+            result["sourceObservationID"] = "o\(index)"
+            reply["result"] = result
+            let field = self.editor("e\(index + 1)", "first", "")
+            reply["batchFrame"] = try self.inspect(next, [field], stable: false)["frame"]
+            return reply
         }
+        let reply = batch.run(try BatchPlan(JSONEncoder().encode(steps)), reference: "o1")
+        XCTAssertEqual(dispatched, inputs)
+        XCTAssertEqual(reply["completed"] as? Int, inputs.count)
+        XCTAssertEqual(reply["ok"] as? Bool, true)
     }
 
-    func testReadOnlyWaitCanShareEquivalentPathsButNotDifferentLocations() {
+    func testRetiredObjectNumberIsNotReusedForALaterEdit() throws {
+        var calls: [String] = []
+        let run = BatchExecution(session: "test") { operation, fields in
+            if operation == "batch-inspect" { return try self.fields("o1") }
+            calls.append(try XCTUnwrap(fields["reference"] as? String))
+            var reply = self.sent("o2")
+            let replacement = self.editor("e2", "new-lease/last", "")
+            reply["batchFrame"] = try self.inspect("o2", [replacement])["frame"]
+            return reply
+        }
+        let reply = run.run(try BatchPlan(Data(form.utf8)), reference: "o1")
+        XCTAssertEqual(calls, ["o1:e1"])
+        XCTAssertEqual(reply["completed"] as? Int, 1)
+        XCTAssertEqual(reply["stopReason"] as? String, "batch_field_changed")
+    }
+
+    func testMixedPlanDoesNotFoldEqualTapsOrIgnoreFollowingEdits() throws {
+        let plan = try BatchPlan(Data("""
+        [{"op":"wait","label":"last"},{"op":"tap","x":30,"y":42},
+         {"op":"tap","x":30,"y":42,"until":"last"},{"op":"type","field":"e1","before":"","text":"new"}]
+        """.utf8))
+        var actions = [String]()
+        let run = BatchExecution(session: "test") { operation, fields in
+            let ref = try XCTUnwrap(fields["reference"] as? String)
+            if operation == "batch-inspect" { return try self.fields(ref) }
+            actions.append("\(operation) \(ref)")
+            if operation == "tap" {
+                XCTAssertEqual(fields["x"] as? CGFloat, 30)
+                XCTAssertEqual(fields["y"] as? CGFloat, 42)
+            } else {
+                XCTAssertEqual(fields["text"] as? String, "new")
+            }
+            var reply = self.sent("o\(actions.count + 1)")
+            var result = try XCTUnwrap(reply["result"] as? Reply)
+            result["sourceObservationID"] = "o\(actions.count)"
+            reply["result"] = result
+            return reply
+        }
+        let result = run.run(plan, reference: "o1")
+        XCTAssertEqual(actions, ["tap o1", "tap o2", "type o3:e4"])
+        XCTAssertEqual(result["completed"] as? Int, 4)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+    }
+
+    func testReadOnlyWaitNeedsAnyMatchingLabel() throws {
         for same in [true, false] {
             let other = BatchElement(ref: "e2", parent: nil, role: "text_field", label: "Done", value: "",
                 rect: same ? bounds : ScreenRect(CGRect(x: 20, y: 100, width: 50, height: 50)),
@@ -238,8 +274,8 @@ final class BatchExecutionTests: XCTestCase {
                 XCTAssertEqual(operation, "batch-inspect")
                 return try self.inspect("o1", [self.editor("e1", "Done", ""), other])
             }
-            let result = run.run(.watch(tap: nil, labels: ["Done"]), reference: "o1")
-            XCTAssertEqual(result["ok"] as? Bool, same)
+            let result = run.run(try BatchPlan(Data(#"[{"op":"wait","label":"Done"}]"#.utf8)), reference: "o1")
+            XCTAssertEqual(result["ok"] as? Bool, true)
             XCTAssertEqual((result["steps"] as? [Reply])?.count, 0)
         }
     }

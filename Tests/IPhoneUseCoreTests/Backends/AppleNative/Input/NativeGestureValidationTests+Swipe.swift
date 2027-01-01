@@ -16,7 +16,8 @@ extension NativeGestureValidationTests {
             var request: [String: Any] = ["reference": "o1", "fromX": 100, "fromY": 700, "toX": 100, "toY": row]
             request.merge(options) { _, value in value }
             let action = try DeviceAction(operation: "swipe", request: request, allowScreenText: true)
-            return try NativeSwipePlan(gesture: XCTUnwrap(cache.resolveTarget(for: action).gesture))
+            return try NativeSwipePlan(resolved: XCTUnwrap(cache.resolveTarget(for: action).geometry),
+                                       rotation: "rot0", reading: false)
         }
         let automatic = try plan()
         XCTAssertEqual(automatic.motion.velocity, 2500)

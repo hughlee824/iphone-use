@@ -24,7 +24,7 @@ enum StandardCompactAX {
     static func partialDetails(_ capture: CapturedObservation) -> String {
         let reason = capture.partialAXReason?.rawValue ?? "unknown"
         let visibility = capture.hasDeduplicatedCandidates ? "deduplicated_candidates" : "unknown"
-        return "reason=\(reason) visibility=\(visibility) refs=inspect_only"
+        return "reason=\(reason) visibility=\(visibility) refs=current_geometry"
     }
 
     private static func header(_ capture: CapturedObservation, id: String, hasUnknownVisibility: Bool) -> String {

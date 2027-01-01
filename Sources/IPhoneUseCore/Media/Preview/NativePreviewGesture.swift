@@ -23,9 +23,9 @@ struct NativePreviewGesture {
 
     init?(action: DeviceAction, target: ObservedTarget, previewRotation: String? = nil) {
         guard ["tap", "double-tap", "long-press", "swipe", "pinch"].contains(action.kind),
-            let gesture = target.gesture
+            let gesture = target.geometry
         else { return nil }
-        let context = gesture.screenGuard.context, screen = context.screen
+        let context = gesture.context, screen = context.screen
         // XCTest reports physical orientation (including face-up/down), not
         // interface orientation. Bind to the preview BEFORE dispatch instead.
         guard screen.valid,

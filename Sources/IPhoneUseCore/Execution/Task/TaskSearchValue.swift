@@ -1,20 +1,6 @@
 import Foundation
 import IPhoneUseRunnerSupport
 
-extension DeviceAction {
-    func matchesEditorValue(_ nodes: [AXNode], editor: NativeTextResponder, empty: Bool) -> Bool {
-        // Custom fields can expose the entire value with textState=unknown.
-        // Use the same representation for composing and submitting.
-        if taskSearchReturn && editor.role != "search_field" {
-            return TaskSearchValue.matches(expectedText, in: nodes, editor: editor)
-        }
-        if let toolbarSearchText {
-            return TaskSearchValue.matches(toolbarSearchText, in: nodes, editor: editor)
-        }
-        return BatchFrame.matchesExpectedText(empty ? "" : expectedText, in: nodes)
-    }
-}
-
 /// A custom toolbar can report its text as "unknown". Only the confirmed
 /// responder can supply the text. An absent value alone never means empty.
 enum TaskSearchValue {

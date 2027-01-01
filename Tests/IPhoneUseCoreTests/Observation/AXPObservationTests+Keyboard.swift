@@ -3,6 +3,19 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension AXPObservationTests {
+    func testRemoteCandidatesAreDiagnosticsOnly() throws {
+        var input = keyboardPayload()
+        let original = try AXPSnapshot.decode(input, device: "device")
+        input["remoteCandidateCount"] = 7
+        let snapshot = try AXPSnapshot.decode(input, device: "device")
+        XCTAssertEqual(snapshot.collection["remoteCandidateCount"] as? Int, 7)
+        XCTAssertEqual(snapshot.collection["candidateCount"] as? Int, 4)
+        XCTAssertEqual(snapshot.nodes.map(\.label), original.nodes.map(\.label))
+        input["remoteCandidateCount"] = 257
+        let oversized = try AXPSnapshot.decode(input, device: "device")
+        XCTAssertNil(oversized.collection["remoteCandidateCount"])
+    }
+
     func keyboardRecord(_ id: Int, type: String, label: String, children: [[String: Any]] = []) -> [String: Any] {
         var node = record(id, label: label, children: children)
         var native = node["attributes"] as? [String: Any] ?? [:]
@@ -69,9 +82,7 @@ extension AXPObservationTests {
         XCTAssertEqual((saved[2]["nativeElement"] as? [String: Any])?["objectID"] as? String, "3")
         XCTAssertEqual(try cache.resolveCurrent(ObservationReference("o1:e3")).parent, 1)
         let action = try DeviceAction(operation: "tap", request: ["reference": "o1:e3"])
-        XCTAssertThrowsError(try cache.resolveTarget(for: action)) {
-            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_action_unsupported")
-        }
+        XCTAssertNotNil(try cache.resolveTarget(for: action).directGesture)
     }
 
     func testUnknownCandidateStaysInspectableWithoutAVisibleTarget() throws {
@@ -100,9 +111,7 @@ extension AXPObservationTests {
         XCTAssertTrue((detail["text"] as? String)?.contains("Security, WPA2") == true)
         XCTAssertEqual(try cache.resolveCurrent(ref).label, "Security, WPA2")
         let action = try DeviceAction(operation: "tap", request: ["reference": "o1:e6"])
-        XCTAssertThrowsError(try cache.resolveTarget(for: action)) {
-            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_action_unsupported")
-        }
+        XCTAssertNotNil(try cache.resolveTarget(for: action).directGesture)
     }
 
     func testOmittedSupplementReportsPartialSourceAndPreservesCollectedControls() throws {

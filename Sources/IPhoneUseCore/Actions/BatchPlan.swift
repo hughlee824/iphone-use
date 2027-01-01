@@ -1,42 +1,43 @@
 import Foundation
 
-// Parse and validate the entire request before the first side effect. No branching,
-// arbitrary shell commands, confirmation keys or touches on future observations.
-enum BatchPlan {
-    struct Edit {
-        let field: String
-        let before: String
-        let text: String
-        var mode: String { before.isEmpty ? "insert" : "replace" }
+/// A batch is an ordered sequence. An optional wait is part of its tap.
+struct BatchPlan {
+    enum Step {
+        case edit(field: String, mode: String, text: String)
+        case tap(CGPoint, until: String?)
+        case wait(String)
+        case find(container: String, label: String)
     }
 
-    case edit([Edit])
-    case watch(tap: CGPoint?, labels: [String])
-    case find(container: String, label: String)
+    let steps: [Step]
 
     static var invalid: IPhoneUseError {
-        IPhoneUseError("invalid_batch", "Use 1–8 distinct editor changes, waits, one tap with waits, or one find")
+        IPhoneUseError("invalid_batch", "Use type, tap, wait or find in a nonempty array")
     }
 
     init(_ data: Data) throws {
-        guard data.count <= 65536, String(data: data, encoding: .utf8) != nil,
-            let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-            (1...8).contains(items.count), let first = items.first else { throw Self.invalid }
-        switch first["op"] as? String {
+        guard data.count <= 65536, let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !items.isEmpty else { throw Self.invalid }
+        steps = try items.map(Self.step)
+    }
+
+    private static func step(_ item: [String: Any]) throws -> Step {
+        switch item["op"] as? String {
         case "type":
-            let edits = try items.map(Self.editItem)
-            guard Set(edits.map(\.field)).count == edits.count else { throw Self.invalid }
-            self = .edit(edits)
+            guard item.count == 4, let before = item["before"] as? String,
+                  let text = item["text"] as? String, text.utf8.count <= TextInput.maximumBytes else { throw invalid }
+            return .edit(field: try element(item["field"]), mode: before.isEmpty ? "insert" : "replace", text: text)
         case "find":
-            guard items.count == 1, first.count == 3 else { throw Self.invalid }
-            self = .find(container: try Self.element(first["container"]), label: try Self.label(first["label"]))
+            guard item.count == 3 else { throw invalid }
+            return .find(container: try element(item["container"]), label: try label(item["label"]))
         case "tap":
-            guard first.count == 4, let pointX = ActionRequest.number(first["x"]),
-                let pointY = ActionRequest.number(first["y"]) else { throw Self.invalid }
-            self = .watch(tap: CGPoint(x: pointX, y: pointY),
-                          labels: try [Self.label(first["until"])] + items.dropFirst().map(Self.waitLabel))
-        case "wait": self = .watch(tap: nil, labels: try items.map(Self.waitLabel))
-        default: throw Self.invalid
+            guard item.count == (item["until"] == nil ? 3 : 4), let column = ActionRequest.number(item["x"]),
+                  let row = ActionRequest.number(item["y"]) else { throw invalid }
+            return .tap(CGPoint(x: column, y: row), until: try item["until"].map(label))
+        case "wait":
+            guard item.count == 2 else { throw invalid }
+            return .wait(try label(item["label"]))
+        default: throw invalid
         }
     }
 
@@ -46,23 +47,9 @@ enum BatchPlan {
         return ref
     }
 
-    private static func waitLabel(_ item: [String: Any]) throws -> String {
-        guard item.count == 2, item["op"] as? String == "wait" else { throw invalid }
-        return try label(item["label"])
-    }
-
     private static func label(_ raw: Any?) throws -> String {
         guard let value = raw as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             !value.utf8.contains(0) else { throw invalid }
         return value
-    }
-
-    private static func editItem(_ item: [String: Any]) throws -> Edit {
-        guard item.count == 4, item["op"] as? String == "type", let before = item["before"] as? String,
-            let text = item["text"] as? String, !before.utf8.contains(0), !text.isEmpty,
-            !text.contains(where: \.isNewline), !text.utf8.elementsEqual(before.utf8) else { throw invalid }
-        let edit = Edit(field: try element(item["field"]), before: before, text: text)
-        _ = try NativeTextInput(text: text, mode: edit.mode)
-        return edit
     }
 }

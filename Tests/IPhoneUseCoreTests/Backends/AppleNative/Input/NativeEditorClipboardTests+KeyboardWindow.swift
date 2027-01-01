@@ -30,35 +30,44 @@ extension NativeEditorClipboardTests {
         }
     }
 
-    func testSlowDirectFocusReadRenewsLocallyWithoutReplayingTheTap() throws {
-        for changed in [false, true] {
+    func testTargetedKeysDoNotRetapWhenLayoutReadReportsAnotherResponder() throws {
+        for responder in ["1", "2"] {
             let transport = KeyboardTransport()
-            let reader = try editorWorker(afterFocus: """
-                if not command.get('focusPoint'):
-                    time.sleep(0.51)
-                    responder = '\(changed ? "1" : "2")'
-                """.replacingOccurrences(of: "\n", with: "\n    "))
+            let reader = try editorWorker(keyboard: """
+                if count == 2:
+                    value['textResponder']['objectID'] = '\(responder)'
+                    with open(__file__ + '.responder', 'w') as log:
+                        log.write(value['textResponder']['objectID'])
+                """)
             let host = try makeHost(reader, clipboard: TouchPasteTestIO(), transport: transport)
+            let marker = try XCTUnwrap(reader.arguments.last) + ".responder"
+            transport.onSend = { [weak transport] in
+                if transport?.destinations.count == 3 {
+                    XCTAssertEqual(try? String(contentsOfFile: marker, encoding: .utf8), responder)
+                }
+            }
             let capture = try host.backend.observe()
             let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
             let reply = try issue(host, "type", ["reference": ref + ":e3", "text": "x", "mode": "insert"])
             let facts = try XCTUnwrap(reply["result"] as? TaskReply)
             let checks = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
-            XCTAssertEqual(checks.filter { $0["stage"] as? String == "before_input" }.count, 2)
+            XCTAssertTrue(checks.isEmpty)
             XCTAssertEqual(facts["focusTapQueued"] as? Bool, true)
             XCTAssertEqual(transport.destinations.filter { $0 == 987 }.count, 2)
-            XCTAssertEqual(facts["charactersQueued"] as? Int, changed ? nil : 1)
+            XCTAssertEqual(transport.reports.count, 4)
+            XCTAssertEqual(facts["charactersQueued"] as? Int, 1)
             XCTAssertEqual(reply["outcome"] as? String, "unknown")
         }
     }
 
-    private func numberedWindow(_ variant: String) throws -> NativeObservationWorker {
+    func numberedWindow(_ variant: String, duringComposition: String = "pass") throws -> NativeObservationWorker {
         try editorWorker(search: true, keyboard: """
             key = node('5', 'UIAccessibilityElementKBKey', '拼音', 620)
             key['attributes']['5003'] = 'UIAccessibilityElementKBKey'
             children.append(key)
             if os.path.exists(__file__ + '.typing'):
                 scoped = command.get('axDemand') == 'keyboard'
+                \(duringComposition.replacingOccurrences(of: "\n", with: "\n    "))
                 if scoped:
                     value['keyboardProjection'] = True
                     for k in ['collectionStrategy', 'visibilityCoverage', 'candidateCount',
@@ -111,6 +120,33 @@ extension NativeEditorClipboardTests {
             let keys = try NativeKeyboard.keys(for: variant == "match" ? "4" : "6", mode: "insert")
             XCTAssertEqual(transport.reports.dropLast().last?.prefix(31),
                            NativeKeyboard.report(keys[0], timestamp: 0).prefix(31))
+        }
+    }
+
+    func testCoveredEditorKeepsItsNumberedCandidatesForAllEditModes() throws {
+        for (mode, reference, variant) in [
+            ("replace", ":e2", "match"), ("append", "", "missing"), ("insert", ":e2", "match")
+        ] {
+            let transport = KeyboardTransport(), board = TouchPasteTestIO()
+            let reader = try numberedWindow(variant, duringComposition: "children[0]['attributes']['2025'] = False")
+            let host = try makeHost(reader, clipboard: board, transport: transport)
+            let source = try host.backend.observe()
+            let ref = try XCTUnwrap(host.observations.store(source)["observation"] as? String)
+            let flag = try XCTUnwrap(reader.arguments.last) + ".typing"
+            transport.onSend = { [weak transport] in
+                transport?.onSend = nil
+                XCTAssertTrue(FileManager.default.createFile(atPath: flag, contents: Data()))
+            }
+            let reply = try issue(host, "type", ["reference": ref + reference, "mode": mode, "text": "中"])
+            let facts = try XCTUnwrap(reply["result"] as? TaskReply)
+            XCTAssertEqual(facts["transportStatus"] as? String, "sent", mode)
+            XCTAssertEqual((facts["composition"] as? TaskReply)?["selections"] as? Int, 1, mode)
+            let digit = variant == "match" ? "4" : "6"
+            let keys = try NativeKeyboard.keys(for: "zhong" + digit, mode: "insert")
+            let expected = keys.flatMap { [$0, []] }
+            XCTAssertEqual(transport.reports.suffix(expected.count).map { $0.prefix(31) },
+                           expected.map { NativeKeyboard.report($0, timestamp: 0).prefix(31) }, mode)
+            XCTAssertEqual(board.writes, 0)
         }
     }
 }

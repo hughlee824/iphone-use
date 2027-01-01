@@ -2,6 +2,37 @@ import ArgumentParser
 import IPhoneUseCore
 import Foundation
 
+struct TextComparisonOptions: ParsableArguments {
+    @Option(
+        help:
+            """
+            Optional visual comparison for Standard type or press on oN. Supply the visible field rectangle as\
+             x,y,width,height in screen points. Omit to send directly, including in landscape.
+            """
+    ) var fieldRect: String?
+    @Option(
+        help:
+            """
+            Native only: visually confirmed visible caret x,y,width,height in the referenced oN, inside\
+             --field-rect. Width <=4, height 8...80 points. Excludes those fixed pixels from comparison for\
+             this action; no color or opacity inference, never reused after editing.
+            """
+    ) var caretRect: String?
+    @Option(
+        help:
+            """
+            Native type/press with --field-rect only: exclude one video/animation rectangle x,y,width,height\
+             outside the complete field, at most 25% of screen. This action only.
+            """
+    ) var ignoreRect: String?
+
+    func add(to fields: inout [String: Any]) {
+        if let fieldRect { fields["fieldRect"] = fieldRect }
+        if let caretRect { fields["caretRect"] = caretRect }
+        if let ignoreRect { fields["ignoreRect"] = ignoreRect }
+    }
+}
+
 struct TypeText: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "type",
@@ -11,15 +42,9 @@ struct TypeText: ParsableCommand {
     @Argument(
         help:
             """
-            In Standard portrait with complete AX, use oN for the uniquely focused native editor or oN:eN\
-             for a specific editor. With ax=partial and focused_insert=eN, confirm the intended focused\
-             field is unobstructed in the screenshot. For nonempty --mode insert only, use oN directly\
-             without rectangles or text-prepare. The node stays inspect-only.
-            For other AX-based edits, observe again on ax=partial, ax=unavailable, refs=inspect_only or\
-             truncated=true. On partial AX, keyboard_focus_at_capture or keyboard_focus=true alone is insufficient.
-            Standard keyboard input in landscape requires oN with --field-rect. Runner uses a focused oN:eN\
-             element (text_view for multiline). In either mode touch-paste uses oN without rectangles in\
-             any orientation.
+            Standard sends oN input to the system keyboard, even with partial or missing AX. To address a\
+             specific editor, use its current oN:eN. This may tap the editor before typing. Runner requires\
+             a focused oN:eN (text_view for multiline). Touch-paste uses oN without rectangles in either mode.
             """
     ) var reference: String
     @Option(
@@ -45,41 +70,15 @@ struct TypeText: ParsableCommand {
             """
             Both modes: touch-paste only stages literal text, without keyboard events; use oN and --mode\
              insert, then long-press/tap the visible Paste menu and text-finish after verification. Standard\
-             only: auto prefers the keyboard, including Pinyin and multiline input where available, with\
-             clipboard fallback. Clipboard input replaces the device clipboard and leaves the new text there\
+             only: auto prefers the virtual keyboard and can switch and restore system layouts. Whole-field\
+             replacement can use AX plus a real keystroke with limited undo. Fallback paste replaces the\
+             device clipboard and leaves the new text there\
              by default. Set IPHONE_USE_PRESERVE_CLIPBOARD=1 before starting the host to request restoration.\
-             keys sends up\
-             to 64 US-mapped ASCII characters through the active layout; paste inserts literal text via the\
+             keys sends US-mapped printable ASCII through the active layout. paste inserts literal text via the\
              device clipboard (up to 4096 UTF-8 bytes).
             """
     ) var method: String?
-    @Option(
-        help:
-            """
-            Standard keyboard input with oN only. Omit in portrait to verify the focused editor's identity\
-             without comparing text or selection. With a prepared keyboard, visual comparison replaces\
-             live AX focus checks and uses pixel tolerance. Neither path guarantees unchanged text.
-            If the keyboard is unprepared, run text-prepare first in landscape or when the visible field\
-             cannot be matched to a unique, fully onscreen focused AX frame. Use the new observation after\
-             preparation. Confirm focus and contents visually. Measure the complete visible field in screen\
-             points as x,y,width,height. Avoid copying full-screen AX bounds.
-            """
-    ) var fieldRect: String?
-    @Option(
-        help:
-            """
-            Native only: visually confirmed visible caret x,y,width,height in the referenced oN, inside\
-             --field-rect. Width <=4, height 8...80 points. Excludes those fixed pixels from comparison for\
-             this action; no color or opacity inference, never reused after editing.
-            """
-    ) var caretRect: String?
-    @Option(
-        help:
-            """
-            Native type/press with --field-rect only: exclude one video/animation rectangle x,y,width,height\
-             outside the complete field, at most 25% of screen. This action only.
-            """
-    ) var ignoreRect: String?
+    @OptionGroup var comparison: TextComparisonOptions
     @Flag(help: "Read UTF-8 text from stdin until EOF, up to 4096 bytes. No trimming; use instead of --text.")
     var stdin = false
 
@@ -104,15 +103,13 @@ struct TypeText: ParsableCommand {
                 ]
             }
             var fields: [String: Any] = ["reference": reference, "mode": mode, "text": value]
-            if let fieldRect { fields["fieldRect"] = fieldRect }
-            if let caretRect { fields["caretRect"] = caretRect }
-            if let ignoreRect { fields["ignoreRect"] = ignoreRect }
+            comparison.add(to: &fields)
             if let method { fields["textMethod"] = method }
             // Old hosts ignore unknown type fields. A distinct operation makes
             // explicit method selection fail closed instead of silently using keys.
             return try SessionClient.call(
                 session: session,
-                operation: caretRect != nil
+                operation: comparison.caretRect != nil
                     ? "type-with-caret" : (method == nil ? "type" : "type-with-method"),
                 fields: fields)
         }
@@ -201,48 +198,26 @@ struct Press: ParsableCommand {
     @Argument(
         help:
             """
-            Current text input reference, or native screenshot oN after visually confirming focus. Does not\
-             tap to focus; Return can submit, search, or insert a newline depending on the app.
+            Standard sends one key to the current keyboard using oN or oN:eN without a focus tap. Runner\
+             requires the focused element. Return can submit, search, or insert a newline depending on the app.
             """
     ) var reference: String
     @Option(
         help: "Keys: return, backspace, arrows, tab, shift-tab. Runner adds select-all, end; native adds escape."
     )
     var key: String
-    @Option(
-        help:
-            """
-            Native press oN only: complete focused field x,y,width,height in screen points, with the same\
-             protection as native type.
-            """
-    ) var fieldRect: String?
-    @Option(
-        help:
-            """
-            Native only: visually confirmed visible caret x,y,width,height in the referenced oN, inside\
-             --field-rect. Width <=4, height 8...80 points. Excludes those fixed pixels from comparison for\
-             this action; no color or opacity inference, never reused after editing.
-            """
-    ) var caretRect: String?
-    @Option(
-        help:
-            """
-            Native type/press with --field-rect only: exclude one video/animation rectangle x,y,width,height\
-             outside the complete field, at most 25% of screen. This action only.
-            """
-    ) var ignoreRect: String?
+    @OptionGroup var comparison: TextComparisonOptions
+
     mutating func run() throws {
         let session = try options.requiredSession()
         var fields: [String: Any] = ["reference": reference, "key": key]
-        if let fieldRect { fields["fieldRect"] = fieldRect }
-        if let caretRect { fields["caretRect"] = caretRect }
-        if let ignoreRect { fields["ignoreRect"] = ignoreRect }
+        comparison.add(to: &fields)
         try outputAction(
             session: session, observe: observation.observe, agentOutput: observation.output.agentOutput,
             evidenceDir: options.evidence.directory
         ) {
             try SessionClient.call(
-                session: session, operation: caretRect == nil ? "press" : "press-with-caret", fields: fields)
+                session: session, operation: comparison.caretRect == nil ? "press" : "press-with-caret", fields: fields)
         }
     }
 }

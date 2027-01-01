@@ -39,7 +39,7 @@ extension StandardCompactAXTests {
         let source = recovered(nodes)
         let lines = StandardCompactAX.lines(source, id: "o1")
         XCTAssertEqual(lines.first, "obs=o1 ax=partial reason=candidate_identity_duplicate "
-                       + "visibility=deduplicated_candidates refs=inspect_only truncated=true")
+                       + "visibility=deduplicated_candidates refs=current_geometry truncated=true")
         XCTAssertEqual(Array(lines.dropFirst(2)), [
             "  [e2] search_field \"Search\" @0,20,100,50",
             "    [e3] button \"Clear\" @0,20,100,25",

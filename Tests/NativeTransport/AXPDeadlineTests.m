@@ -96,6 +96,20 @@ static void CheckNotifications(TestConnection *peer, ASDTXReadConnectionState *s
     ASAXReaderTarget *target = [ASAXReaderTarget new];
     target.pushCache = [ASAXPushCache new];
     NSData *push = Packet(11, @{@"value": [NSURL URLWithString:@"about:blank"]});
+    // Selection can emit a kind-0 notification before its setter reply.
+    // Consume exactly one matching reply per operation, even across a push.
+    ASAXReaderTarget *writer = [ASAXReaderTarget new];
+    AXPTranslatorResponse *refused = [AXPTranslatorResponse new];
+    refused.associatedRequestType = 8;
+    refused.error = 17;
+    [writer processDataFromRemoteDevice:Packet(0, nil)];
+    [writer processDataFromRemoteDevice:push];
+    [writer processDataFromRemoteDevice:Packet(8, nil)];
+    [writer processDataFromRemoteDevice:Packet(0, nil)];
+    [writer processDataFromRemoteDevice:[NSKeyedArchiver archivedDataWithRootObject:refused
+                                                            requiringSecureCoding:YES error:nil]];
+    ASAXWaitForTextReply(writer);
+    ExpectFailure(^{ ASAXWaitForTextReply(writer); }, @"AX text response unavailable");
     assert(peer.sends == 0);
     NSData *response = Packet(4, @"current");
     [target processDataFromRemoteDevice:push];

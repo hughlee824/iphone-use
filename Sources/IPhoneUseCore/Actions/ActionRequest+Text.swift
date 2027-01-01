@@ -24,51 +24,7 @@ extension ActionRequest {
             && request["taskSearchCandidate"] == nil
     }
 
-    var searchRefinement: Bool {
-        request["taskSearchRefinement"] as? Bool == true && request["toolbarSearchText"] is String
-    }
-
-    func candidateSelection(_ reference: ObservationReference) throws -> SystemKeyboard.Choice? {
-        guard let raw = request["taskSearchCandidate"] else { return nil }
-        guard delegatedSearchEdit, request["textMethod"] as? String == "keys",
-              request["mode"] as? String == "insert", request["fieldRect"] == nil,
-              let word = TaskPlan.text(raw), let key = request["text"] as? String,
-              key.utf8.count == 1, let byte = key.utf8.first, byte == 32 || (49...57).contains(byte),
-              let marked = (request["expectedText"] ?? request["toolbarSearchText"]) as? String,
-              !marked.isEmpty, (request["toolbarSearchText"] != nil) == (reference.node == nil)
-        else { throw TaskPlan.invalid }
-        return SystemKeyboard.Choice(key: key, word: word)
-    }
-
-    func toolbarValue(_ reference: ObservationReference, touchPaste: Bool) throws -> String? {
-        guard let raw = request["toolbarSearchText"] else { return nil }
-        guard operation == "type", allowScreenText, !touchPaste, request["expectedText"] == nil,
-              request["includeTaskFrame"] as? Bool == true, request["fieldRect"] == nil, reference.node == nil,
-              let value = raw as? String, value.isEmpty || TaskPlan.text(value) != nil,
-              TaskPlan.text(request["text"]) != nil
-                || (request["taskSearchCandidate"] != nil && request["text"] as? String == " "),
-              request["mode"] as? String == (value.isEmpty || request["taskSearchCandidate"] != nil
-                                             ? "insert" : "replace") else { throw TaskPlan.invalid }
-        return value
-    }
-
-    func validateExpectation(_ expectedText: String?, touchPaste: Bool, submission: Bool) throws {
-        if submission {
-            guard allowScreenText, operation == "press", request["key"] as? String == "return",
-                  request["includeTaskFrame"] as? Bool == true, TaskPlan.text(expectedText) != nil,
-                  request["fieldRect"] == nil,
-                  try ObservationReference(request["reference"] as? String ?? "").node == nil else {
-                throw TaskPlan.invalid
-            }
-        } else if request["expectedText"] != nil {
-            guard operation == "type", allowScreenText, !touchPaste, expectedText != nil,
-                try ObservationReference(request["reference"] as? String ?? "").node != nil else {
-                throw IPhoneUseError("invalid_batch", "An expected value requires a Standard editor")
-            }
-        }
-    }
-
-    func textFields(reference: ObservationReference, touchPaste: Bool, fields: inout [String: Any]) throws {
+    func textFields(touchPaste: Bool, fields: inout [String: Any]) throws {
         if operation == "type" {
             let modes = ["insert", "replace", "append"]
             guard let mode = request["mode"] as? String, modes.contains(mode) else {
@@ -108,7 +64,7 @@ extension ActionRequest {
         }
     }
 
-    func pressFields(reference: ObservationReference, fields: inout [String: Any]) throws {
+    func pressFields(fields: inout [String: Any]) throws {
         if operation == "press" {
             if !allowScreenText, request["key"] as? String == "escape" {
                 throw IPhoneUseError(
@@ -116,7 +72,7 @@ extension ActionRequest {
             }
             let supported =
                 allowScreenText
-                ? (reference.node == nil ? NativePressKey.allCases.map(\.rawValue) : ["return"])
+                ? NativePressKey.allCases.map(\.rawValue)
                 : RunnerPressKey.allCases.map(\.rawValue)
             guard let key = request["key"] as? String, supported.contains(key) else {
                 throw IPhoneUseError("invalid_key", "Use --key " + supported.joined(separator: ", "))

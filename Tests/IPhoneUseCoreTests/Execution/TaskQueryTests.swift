@@ -51,7 +51,7 @@ final class TaskQueryTests: XCTestCase {
         XCTAssertEqual(host.fields.last?["expectedText"] as? String, "old")
     }
 
-    func testSubmitCannotUseAnEditorReferenceOrMissingScope() throws {
+    func testSubmitMetadataDoesNotOverrideTheRequestedKeyOrReference() throws {
         let request: TaskReply = ["reference": "o1", "includeTaskFrame": true, "key": "return",
                                   "searchSubmission": true, "expectedText": "blue"]
         let action = try DeviceAction(operation: "press", request: request, allowScreenText: true)
@@ -61,7 +61,8 @@ final class TaskQueryTests: XCTestCase {
                                     ["expectedText": ""], ["fieldRect": "30,40,120,40"]]
         for change in changes {
             let args = request.merging(change) { _, new in new }
-            XCTAssertThrowsError(try DeviceAction(operation: "press", request: args, allowScreenText: true))
+            let key = try DeviceAction(operation: "press", request: args, allowScreenText: true)
+            XCTAssertEqual(key.fields["key"] as? String, args["key"] as? String)
         }
     }
 

@@ -9,14 +9,15 @@ extension NativeKeyboardTests {
         let keyboard = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation())
         try keyboard.prepare()
         XCTAssertThrowsError(try keyboard.type([[4]])) { error in
-            XCTAssertTrue(String(describing: error).contains("Prepare the native keyboard"))
+            XCTAssertEqual((error as? IPhoneUseError)?.code, "native_keyboard_unavailable")
+            XCTAssertTrue(String(describing: error).contains("The native keyboard is unavailable"))
         }
         try keyboard.prepareKeyboard()
         transport.diagnostics = ["errorCode": "native_connection_lost"]
         XCTAssertThrowsError(try keyboard.type([[4]])) { error in
             let message = String(describing: error)
             XCTAssertTrue(message.contains("Reconnect and observe"))
-            XCTAssertFalse(message.contains("Prepare the native keyboard"))
+            XCTAssertFalse(message.contains("The native keyboard is unavailable"))
         }
         XCTAssertTrue(transport.reports.isEmpty)
     }
@@ -124,7 +125,7 @@ extension NativeKeyboardTests {
             if key != .returnKey {
                 for native in [false, true] {
                     if native {
-                        XCTAssertThrowsError(
+                        XCTAssertNoThrow(
                             try DeviceAction(
                                 operation: "press", request: ["reference": "o1:e2", "key": key.rawValue],
                                 allowScreenText: true))
@@ -167,13 +168,9 @@ extension NativeKeyboardTests {
                 if operation == "type" {
                     let unscoped = try DeviceAction(operation: "type",
                         request: ["reference": "o1", "text": "横屏中文", "mode": "insert"], allowScreenText: true)
-                    XCTAssertThrowsError(try cache.resolveTarget(for: unscoped)) { error in
-                        let failure = error as? ActionFailure
-                        XCTAssertEqual(failure?.code, "native_keyboard_focus_unverified")
-                        XCTAssertEqual(failure?.possiblyExecuted, false)
-                        XCTAssertEqual(failure?.description.contains("text-prepare"), true)
-                        XCTAssertEqual(failure?.description.contains("--field-rect"), true)
-                    }
+                    let target = try cache.resolveTarget(for: unscoped)
+                    XCTAssertNotNil(target.keyboardContext)
+                    XCTAssertNil(target.textGuard)
                 }
                 let action = try DeviceAction(
                     operation: operation,
@@ -185,8 +182,8 @@ extension NativeKeyboardTests {
                 XCTAssertEqual(guardValue.regions.map(\.rect), [action.textRegion!])
                 let check = try NativeInputPreflight.check(
                     guard: guardValue, displayID: 1, displayRotation: rotation,
-                    deadline: 8, maximumCaptures: 1, now: { 0 }, capture: { capture })
-                XCTAssertTrue(check.0.accepted)
+                    deadline: 8, now: { 0 }, capture: { capture })
+                XCTAssertTrue(check.accepted)
                 _ = try cache.store(capture)
                 XCTAssertThrowsError(try cache.resolveTarget(for: action))
             }

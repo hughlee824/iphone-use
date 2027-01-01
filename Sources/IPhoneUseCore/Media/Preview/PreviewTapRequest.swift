@@ -21,10 +21,10 @@ struct PreparedActionPreview {
     var demand = AXDemand.full
     var readingLease: String?
     var taskNavigationReceipt = false
-    var delegatedReading = false
+    var taskReading = false
 
     func configure(_ request: inout PreviewTapRequest, adaptive: Bool) {
-        if request.reading == true, readingLease != nil, request.context.keyboardCount == 0 {
+        if request.reading == true, taskReading || readingLease != nil, request.context.keyboardCount == 0 {
             request.readerPair = true
         }
         if adaptive, taskNavigationReceipt, kind == .tap, demand == .receipt, request.ignoring == nil {
@@ -126,7 +126,7 @@ struct PreviewTapRequest: Codable {
                                                 reading: reading, release: release)
     }
 
-    // A delegated tap verifies the destination independently. Once the
+    // A navigation receipt supplies the next observation. Once the
     // sampler has had an entire post-transition window, it may return
     // moving evidence earlier. This never turns motion into stability.
     func candidateDeadline(started: Double, cutoff: Double, hasFrame: Bool, times: [Double] = []) -> Double {

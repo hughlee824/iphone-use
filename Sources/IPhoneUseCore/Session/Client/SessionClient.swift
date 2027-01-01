@@ -171,8 +171,13 @@ public enum SessionClient {
             "connect_timeout", "Host did not become ready; cleanup requested. See \(paths.log.path)")
     }
 
+    public static func call(session: String, operation: String, fields: [String: Any] = [:]) throws -> [String: Any] {
+        try call(session: session, operation: operation, fields: fields,
+                 timeout: TextInput.commandTimeout(for: operation, fields: fields))
+    }
+
     public static func call(
-        session: String, operation: String, fields: [String: Any] = [:], timeout: TimeInterval = 75
+        session: String, operation: String, fields: [String: Any] = [:], timeout: TimeInterval
     )
         throws -> [String: Any] {
         try call(paths: SessionPaths(session: session), session: session, operation: operation,

@@ -57,3 +57,10 @@ NS_ASSUME_NONNULL_END
 FOUNDATION_EXPORT BOOL ASRunObservationWorker(NSString * _Nonnull device, NSString * _Nonnull kind, NSString * _Nonnull generation, NSError * _Nullable * _Nullable error);
 // Fixed automation preference only; isolated helper owns the write deadline and notification.
 FOUNDATION_EXPORT NSDictionary * _Nonnull ASSetAXAutomation(NSString * _Nonnull udid, BOOL enabled);
+
+// One-shot text helper only. No generic setter or action endpoint.
+typedef NS_ENUM(NSInteger, ASAXEditState) {
+    ASAXEditStateUnavailable, ASAXEditStateAttempted, ASAXEditStateValueSent, ASAXEditStateSelectionSent
+};
+FOUNDATION_EXPORT ASAXEditState ASAXReplaceText(NSString * _Nonnull udid, NSNumber * _Nonnull pid,
+    NSString * _Nonnull objectID, NSString * _Nonnull text, NSRange selection, BOOL (^_Nonnull active)(void));

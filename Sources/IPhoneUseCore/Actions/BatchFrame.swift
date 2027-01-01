@@ -32,20 +32,15 @@ struct BatchFrame: Codable {
     static func project(_ capture: CapturedObservation, observation: String) throws -> Self {
         let metadata = capture.metadata
         guard metadata["backend"] as? String == "apple-native",
-            metadata["axStatus"] as? String == "available", metadata["sourceTruncated"] as? Bool == false,
-            let cleanup = metadata["axCleanup"] as? [String: Any],
-            let lease = (cleanup["connectionLease"] as? [String: Any])?["generation"] as? String,
-            UUID(uuidString: lease) != nil,
-            let bundle = metadata["axApplicationBundleId"] as? String, !bundle.isEmpty,
             let display = metadata["displayID"] as? UInt64, let rotation = metadata["displayRotation"] as? String,
             let raw = metadata["screenContext"] as? [String: Any],
-            let geometry = try? JSONDecoder().decode(ScreenContext.self, from: jsonData(raw)), geometry.valid,
-            geometry.scope == geometry.screen,
-            !capture.nodes.contains(where: { $0.attributes["candidateVisibilityUnknown"] as? Bool == true })
-        else { throw IPhoneUseError("batch_context_unavailable", "Need a complete Standard foreground snapshot") }
-        let context = quoted([bundle, lease, String(display), metadata["displayUniqueID"] as? String ?? "",
+            let geometry = try? JSONDecoder().decode(ScreenContext.self, from: jsonData(raw)), geometry.valid
+        else { throw IPhoneUseError("batch_context_unavailable", "Need a Standard display") }
+        let context = quoted([String(display), metadata["displayUniqueID"] as? String ?? "",
                               rotation, String(geometry.orientation)])
-        let projection = BatchProjection(nodes: capture.nodes, screen: geometry.screen.cgRect)
+        let cleanup = metadata["axCleanup"] as? [String: Any]
+        let lease = (cleanup?["connectionLease"] as? [String: Any])?["generation"] as? String
+        let projection = BatchProjection(lease: lease.flatMap(UUID.init(uuidString:)), screen: geometry.screen.cgRect)
         return Self(observation: observation, screen: geometry.screen,
                     elements: capture.nodes.map(projection.element), context: context,
                     stable: capture.stabilityReceipt.map { $0["stable"] as? Bool == true } ?? true)
@@ -53,49 +48,26 @@ struct BatchFrame: Codable {
 }
 
 private struct BatchProjection {
-    let screen: ScreenRect
-    let layout: AXListContext
-    let identities: [String: Int]
-    let focused: Int?
-
-    init(nodes: [AXNode], screen: CGRect) {
-        self.screen = ScreenRect(screen)
-        let selected = Set(nodes.indices.filter { nodes[$0].attributes["visible"] as? Bool == true })
-        layout = AXListContext(nodes, selected: selected, screen: screen)
-        identities = nodes.compactMap(Self.key).reduce(into: [:]) { $0[$1, default: 0] += 1 }
-        focused = AXNode.keyboardFocus(in: nodes)?.index
-    }
-
-    private static func key(_ node: AXNode) -> String? {
-        node.nativeObject.map { "\($0.pid)/\($0.number)" }
-    }
+    let lease: UUID?
+    let screen: CGRect
 
     func element(_ node: AXNode) -> BatchElement {
-        let rect = NativeTextResponder.rect(node)
-        let container = ["table", "collection_view", "scroll_view"].contains(node.role)
-        let visible = node.attributes["visible"] as? Bool
-        let exposed = !layout.hidden[node.index] && !layout.unlocatedRow[node.index]
-            && (visible == true || (container && visible == nil))
-            && rect.map { !$0.isEmpty && (container || layout.bounds[node.index].contains($0)) } == true
+        let rect = NativeTextResponder.rect(node)?.intersection(screen)
+        let visible = node.attributes["visible"] as? Bool != false && rect?.isEmpty == false
         var identity: String?
-        if exposed, let key = Self.key(node), identities[key] == 1,
-            node.attributes["attributeSource"] as? String == "axp-native-snapshot",
-            node.attributes["externalProcessReference"] as? Bool != true, node.enabled != false {
-            identity = quoted([key, node.role, node.identifier])
+        if let lease, let object = node.nativeObject {
+            identity = "\(lease)/\(object.pid)/\(object.number)"
         }
-        let editor = ["text_field", "text_view", "search_field"].contains(node.role)
-        let state = node.attributes["textState"] as? String
-        let empty = state == "empty"
-        let readable = focused != node.index || state == "nonempty" || empty
-        let value = editor && exposed && readable ? (empty ? "" : node.value as? String) : nil
-        // A clipped or unlocated visible control cannot be treated as a clear swipe path.
-        let obstruction = visible == true && !exposed
+        let value: String?
+        switch node.attributes["textState"] as? String {
+        case "empty": value = ""
+        case "nonempty": value = node.value as? String
+        default: value = nil
+        }
         return BatchElement(ref: node.ref, parent: node.parent.map { "e\($0 + 1)" },
-                            role: obstruction ? "obstruction" : node.role,
-                            label: exposed && visible == true ? node.label : "", value: value,
-                            rect: obstruction ? (rect.map(ScreenRect.init) ?? screen)
-                                : (exposed ? rect.map(ScreenRect.init) : nil), identity: identity,
-                            focused: focused == node.index)
+                            role: node.role, label: visible ? node.label : "", value: visible ? value : nil,
+                            rect: visible ? rect.map(ScreenRect.init) : nil, identity: identity,
+                            focused: node.attributes["keyboardFocus"] as? Bool == true)
     }
 }
 
@@ -124,7 +96,7 @@ extension HostRequestExecution {
         }
         if let ticket = request["taskTicket"] as? String {
             response["taskState"] = try observations.resume(ticket, on: current)
-            return
+            if request["includeTaskFrame"] as? Bool != true { return }
         }
         if request["includeTaskFrame"] as? Bool == true {
             response["taskFrame"] = try taskFrame(entry)

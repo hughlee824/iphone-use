@@ -2,11 +2,13 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension NativeHIDDisconnectTests {
-    func testOnlyDefaultNavigationInTheOriginalTaskSessionOmitsTapPixels() throws {
-        for mode in ["owned", "borrowed", "replaced", "manual", "global", "region"] {
-            let host = try makeHost(initial: mode == "borrowed")
+    func testLocalAndDelegatedNavigationOmitPixelsIndependentlyOfRecoveryOwnership() throws {
+        for mode in ["owned", "local", "existing", "borrowed", "replaced", "manual", "global", "region"] {
+            let initial = mode == "borrowed" || mode == "existing"
+            let host = try makeHost(initial: initial)
             var fields: TaskReply = ["taskControlOwner": UUID().uuidString, "includeTaskFrame": true]
-            if mode != "borrowed" {
+            if mode == "local" || mode == "existing" { fields.removeValue(forKey: "taskControlOwner") }
+            if !initial {
                 XCTAssertEqual(try run(host, "observe", fields: fields)["ok"] as? Bool, true)
             }
             if mode == "replaced" { fields["taskControlOwner"] = UUID().uuidString }
@@ -16,10 +18,25 @@ extension NativeHIDDisconnectTests {
             let tap = try run(host, "tap", fields: fields)
             let facts = try XCTUnwrap(tap["result"] as? TaskReply, mode)
             XCTAssertEqual(facts["transportStatus"] as? String, "sent", mode)
-            let check = try XCTUnwrap(facts["screenGuard"] as? TaskReply, mode)
-            XCTAssertEqual(check["validationScope"] as? String == "native_tap_display", mode == "owned", mode)
-            XCTAssertEqual(facts["preInputCaptures"] as? Int, mode == "owned" ? 0 : 1, mode)
+            let direct = mode != "global" && mode != "region"
+            XCTAssertEqual(facts["dispatchBasis"] as? String, direct ? "direct" : "requested_comparison", mode)
+            XCTAssertEqual(facts["screenGuard"] == nil, direct, mode)
+            XCTAssertEqual(facts["preInputCaptures"] as? Int, direct ? 0 : 1, mode)
         }
+    }
+
+    func testTicketConsumptionReturnsAProjectionAndScreenshotInOneRequest() throws {
+        let host = try makeHost(initial: true)
+        let state: TaskReply = ["goal": "Review"]
+        let token = try host.observations.checkpoint(state, on: "o1")
+        let args: TaskReply = ["reference": "o1", "taskTicket": token,
+                               "includeObservation": true, "includeTaskFrame": true]
+        let response = try run(host, "batch-inspect", fields: args)
+        XCTAssertEqual((response["taskState"] as? TaskReply)?["goal"] as? String, "Review")
+        XCTAssertEqual((response["taskFrame"] as? TaskReply)?["observation"] as? String, "o1")
+        XCTAssertEqual((response["result"] as? TaskReply)?["observation"] as? String, "o1")
+        XCTAssertEqual(try run(host, "batch-inspect", fields: args)["ok"] as? Bool, false)
+        XCTAssertTrue(channel.reports.isEmpty)
     }
 
     func testLockedDisplayCannotReceiveAStandaloneNavigationTap() throws {

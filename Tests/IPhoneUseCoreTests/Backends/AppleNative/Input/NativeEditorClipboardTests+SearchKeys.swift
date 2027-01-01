@@ -2,7 +2,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 extension NativeEditorClipboardTests {
-    func testLocalAndDelegatedKeysUseOneLiveResponderEvenWhenTheSearchBarMoves() throws {
+    func testLocalAndDelegatedKeysSurviveChangedFocusTextAndGeometry() throws {
         for change in ["moved", "changed", "filled", "manual"] {
             let transport = KeyboardTransport(), clipboard = TouchPasteTestIO()
             let worker = try editorWorker(search: true)
@@ -18,19 +18,11 @@ extension NativeEditorClipboardTests {
             ])
             let facts = try XCTUnwrap(response["result"] as? TaskReply)
             let checks = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
-            XCTAssertEqual(checks.count, 1, change)
-            let live = try XCTUnwrap(checks.last)
-            XCTAssertEqual(live["selectiveEditorRead"] as? Bool, true)
-            XCTAssertNil(live["liveEditorConfirmed"], change)
+            XCTAssertTrue(checks.isEmpty, change)
             XCTAssertEqual(clipboard.writes, 0)
-            if ["moved", "manual"].contains(change) {
-                XCTAssertEqual(live["sameTextResponderConfirmed"] as? Bool, true)
-                XCTAssertEqual(facts["charactersQueued"] as? Int, 2)
-                XCTAssertEqual(facts["keyboardReleaseQueued"] as? Bool, true)
-            } else {
-                XCTAssertEqual(response["outcome"] as? String, "not_dispatched")
-                XCTAssertTrue(transport.reports.isEmpty)
-            }
+            XCTAssertEqual(facts["charactersQueued"] as? Int, 2)
+            XCTAssertEqual(facts["keyboardReleaseQueued"] as? Bool, true)
+            XCTAssertEqual(transport.reports.count, 4, change)
         }
     }
 }

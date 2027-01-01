@@ -4,10 +4,19 @@ import IPhoneUseRunnerSupport
 @testable import IPhoneUseCore
 
 extension AXPObservationTests {
+    func testUnreadablePushCountIsDiagnosticOnly() throws {
+        var value = payload()
+        value["pushCache"] = ["notifications": 8, "parsed": 2, "decodeFailures": 3, "unknown": 12, "reused": -1]
+        let snapshot = try AXPSnapshot.decode(value, device: "device")
+        XCTAssertEqual(snapshot.collection["pushCache"] as? [String: Int],
+                       ["notifications": 8, "parsed": 2, "decodeFailures": 3])
+        XCTAssertEqual(snapshot.nodes.count, 3)
+    }
+
     func testRecoveredReadKeepsEvidenceSeparateFromSnapshotValidation() throws {
         let image = try screenshot()
         let diagnostics: [String: Any] = [
-            "firstFailure": ["stage": "ax.hit_before", "reason": "semantic_reply_timeout", "elapsedMs": 4000],
+            "firstFailure": ["stage": "ax.frontmost_before", "reason": "semantic_reply_timeout", "elapsedMs": 4000],
             "reconnect": ["outcome": "succeeded", "elapsedMs": 500]
         ]
         for stale in [false, true] {

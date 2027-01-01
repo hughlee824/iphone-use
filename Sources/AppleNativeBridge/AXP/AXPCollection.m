@@ -11,11 +11,6 @@ BOOL ASAXSame(id left, id right) {
     return ASAXToken(left) && ASAXToken(right) && [[left valueForKey:@"pid"] isEqual:[right valueForKey:@"pid"]]
         && [[left valueForKey:@"objectID"] isEqual:[right valueForKey:@"objectID"]];
 }
-BOOL ASAXSelectionMatches(id root, id hit, id frontmost) {
-    if (!ASAXToken(root) || ![[root valueForKey:@"isApplicationElement"] boolValue] || (!hit && !frontmost)) return NO;
-    if (hit && (!ASAXToken(hit) || ![[hit valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]])) return NO;
-    return !frontmost || (ASAXSame(frontmost, root) && [[frontmost valueForKey:@"isApplicationElement"] boolValue]);
-}
 static NSArray *SnapshotAttributes(void) {
     return @[@2001, @2002, @2003, @2004, @5019, @2006, @2025, @5003, @5004, @3003];
 }
@@ -48,22 +43,6 @@ static NSNumber *ValidateSingleRecord(id record, id token) {
         || [reported doubleValue] < 0 || [reported doubleValue] != [reported unsignedIntegerValue]
         || ![children isKindOfClass:NSArray.class] || [children count]) ASAXFail(@"AX supplemental shape invalid");
     return reported;
-}
-
-NSDictionary *ASAXCollectTapHit(id hit, NSPoint point, ASAXCollectionRead read) {
-    if (!hit) return nil;
-    if (!ASAXToken(hit) || ![[hit valueForKey:@"objectID"] isKindOfClass:NSNumber.class]) ASAXFail(@"AX invalid tap hit");
-    NSNumber *application = [hit valueForKey:@"isApplicationElement"];
-    if (![application isEqual:@NO]) return nil;
-    NSDictionary *options = @{@"attributes": SnapshotAttributes(), @"maxDepth": @0, @"maxChildren": @1,
-        @"maxArrayCount": @8, @"traverseFromParentsToChildren": @YES, @"snapshotKeyHonorModalViews": @NO};
-    id record = read(52, @{@"parameter": options}, hit, @"ax.tap_snapshot");
-    ValidateSingleRecord(record, hit);
-    if (![application isEqual:[record[@"UIAccessibilitySnapshotKeyElement"] valueForKey:@"isApplicationElement"]])
-        ASAXFail(@"AX tap hit identity changed");
-    return @{@"pid": [hit valueForKey:@"pid"], @"objectID": [[hit valueForKey:@"objectID"] stringValue],
-        @"application": application, @"x": @(point.x), @"y": @(point.y),
-        @"attributes": ExportAttributes(record[@"UIAccessibilitySnapshotKeyAttributes"])};
 }
 
 // A live application snapshot can contain a clipped list. Keep this distinct
@@ -142,58 +121,6 @@ static void AddEditorEvidence(NSMutableDictionary *fields, NSDictionary *record)
         fields[@"valueMatchesPlaceholder"] = @YES;
 }
 
-// Check every path in the already bounded export. A hidden or repeated occurrence
-// of the responder cannot serve as a unique editor, even if one path is visible.
-static BOOL FindEditor(NSDictionary *node, NSNumber *pid, NSString *objectID, BOOL hidden, NSDictionary **match) {
-    NSDictionary *element = node[@"element"], *fields = node[@"attributes"];
-    hidden = hidden || [node[@"structurallyHidden"] boolValue] || [fields[@"2025"] isEqual:@NO];
-    if ([element[@"pid"] isEqual:pid] && [element[@"objectID"] isEqual:objectID]) {
-        if (*match || hidden || ![element[@"application"] isEqual:@NO]) return NO;
-        *match = fields;
-    }
-    for (NSDictionary *child in node[@"children"])
-        if (!FindEditor(child, pid, objectID, hidden, match)) return NO;
-    return YES;
-}
-
-static BOOL HasEditorEvidence(NSDictionary *fields) {
-    NSDictionary *visible = fields[@"2216"];
-    NSString *value = fields[@"2006"];
-    if (fields[@"2025"] != (__bridge id)kCFBooleanTrue || !NonSecureEditor(fields)
-        || ![visible isKindOfClass:NSDictionary.class] || (value && ![value isKindOfClass:NSString.class])) return NO;
-    NSUInteger start = [visible[@"location"] unsignedIntegerValue], length = [visible[@"length"] unsignedIntegerValue];
-    if (length) return start + length <= value.length;
-    return !start && (!fields[@"2005"] || [fields[@"2005"] isEqual:visible])
-        && (!value.length || fields[@"valueMatchesPlaceholder"] == (__bridge id)kCFBooleanTrue);
-}
-
-BOOL ASAXConfirmEditor(id responder, NSDictionary *tree, ASAXCollectionRead read) {
-    if (!ASAXToken(responder) || ![[responder valueForKey:@"isApplicationElement"] isEqual:@NO]) return NO;
-    NSNumber *pid = [responder valueForKey:@"pid"], *object = [responder valueForKey:@"objectID"];
-    if (![tree[@"element"][@"pid"] isEqual:pid] || ![object isKindOfClass:NSNumber.class]
-        || CFGetTypeID((__bridge CFTypeRef)object) == CFBooleanGetTypeID()
-        || CFNumberIsFloatType((__bridge CFNumberRef)object) || object.doubleValue <= 0) return NO;
-    NSDictionary *original = nil;
-    if (!FindEditor(tree, pid, object.stringValue, NO, &original) || !HasEditorEvidence(original)) return NO;
-
-    NSDictionary *options = @{@"attributes": @[@2003, @2004, @2005, @2006, @2025, @2216, @5003, @5004, @5019, @5043],
-        @"maxDepth": @0, @"maxChildren": @1, @"maxArrayCount": @8,
-        @"traverseFromParentsToChildren": @YES, @"snapshotKeyHonorModalViews": @NO};
-    id record = read(52, @{@"parameter": options}, responder, @"ax.editor_confirmation");
-    if (![record isKindOfClass:NSDictionary.class]) return NO;
-    id token = record[@"UIAccessibilitySnapshotKeyElement"];
-    if (!ASAXSame(token, responder) || ![[token valueForKey:@"isApplicationElement"] isEqual:@NO]) return NO;
-    ValidateSingleRecord(record, responder);
-    NSMutableDictionary *current = [ExportAttributes(record[@"UIAccessibilitySnapshotKeyAttributes"]) mutableCopy];
-    AddEditorEvidence(current, record);
-    if (!HasEditorEvidence(current)) return NO;
-    for (NSString *key in @[@"2003", @"2004", @"2005", @"2006", @"2216", @"5003", @"5004", @"5019",
-                            @"valueMatchesPlaceholder"]) {
-        if (original[key] != current[key] && ![original[key] isEqual:current[key]]) return NO;
-    }
-    return YES;
-}
-
 // Export preserves child order. Join optional editor evidence only after candidate
 // checks so it cannot affect subtree equality or upgrade a degraded observation.
 static NSDictionary *MergeVisibility(NSDictionary *tree, NSDictionary * _Nullable record, NSDictionary * _Nullable visibility,
@@ -246,7 +173,8 @@ static BOOL HasCandidate(NSDictionary *record, NSSet *candidates) {
         if (HasCandidate(child, candidates)) return YES;
     return NO;
 }
-static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen, BOOL springBoard) {
+static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutableSet *seen, BOOL springBoard,
+                                      NSUInteger *remoteCount) {
     id tokens = read(63, @{@"parameter": @3015}, root, @"ax.candidates");
     if (!tokens) return nil;
     if (![tokens isKindOfClass:NSArray.class])
@@ -262,14 +190,15 @@ static NSArray * _Nullable Candidates(id root, ASAXCollectionRead read, NSMutabl
         if (!ASAXToken(token) || ![[token valueForKey:@"objectID"] isKindOfClass:NSNumber.class])
             ASAXFail(@"AX candidate identity invalid");
         BOOL sameProcess = [[token valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]];
-        if (!sameProcess && !springBoard) ASAXFail(@"AX candidate identity invalid");
-        // SpringBoard can enumerate hosted widgets. Never query them or use them for keyboard matching.
+        // Hosted surfaces can enumerate their own candidates. Keep their identities
+        // out of the local tree, visibility queries, supplements and editor matching.
         NSMutableSet *identities = sameProcess ? seen : foreign;
         NSString *identity = TokenIdentity(token);
         if (springBoard && [identities containsObject:identity]) ASAXFail(@"AX duplicate candidate");
         [identities addObject:identity];
         if (sameProcess) [local addObject:token];
     }
+    *remoteCount = candidateCount - local.count;
     return local;
 }
 // Compare exported subtrees, not parents. UIKit can expose the same object through
@@ -408,13 +337,13 @@ static NSDictionary *StructureOnly(NSDictionary *tree, NSDictionary *timings, NS
         @"candidateCount": NSNull.null, @"keyboardBatchedCandidateCount": @0};
 }
 // Keep only the correlated application identity. The reader still verifies
-// the root, hit, display and acquisition interval around the screenshot.
-// A structural export without a live screen, and editor guards, stay strict.
-static NSDictionary *ApplicationOnly(NSDictionary *tree, id root, NSString *demand, NSRect screen,
+// the root, display and acquisition interval around the screenshot.
+// A structural export without a live screen stays strict.
+static NSDictionary *ApplicationOnly(NSDictionary *tree, id root, NSRect screen,
                                      NSDictionary *timings) {
     id attributes = tree[@"UIAccessibilitySnapshotKeyAttributes"];
     id token = tree[@"UIAccessibilitySnapshotKeyElement"];
-    if (NSIsEmptyRect(screen) || [demand isEqual:@"editor"] || !ASAXSame(token, root)
+    if (NSIsEmptyRect(screen) || !ASAXSame(token, root)
         || ![[token valueForKey:@"isApplicationElement"] isEqual:@YES]
         || ![[root valueForKey:@"isApplicationElement"] isEqual:@YES]
         || ![attributes isKindOfClass:NSDictionary.class] || ![attributes[@3003] isKindOfClass:NSString.class]
@@ -536,10 +465,10 @@ NSDictionary *ASAXCollectObservation(id root, ASAXPushCache *pushes, NSString *d
     NSMutableDictionary *timings = [NSMutableDictionary new];
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
     NSMutableDictionary *structure = [options mutableCopy];
-    // Keep receipts small. An explicit read or editor lookup can see a
+    // Keep receipts small. An explicit read can see a
     // wider collection in the same request. The whole graph, packet size,
     // depth and time budgets are unchanged.
-    if (!NSIsEmptyRect(screen) && (!demand || [demand isEqual:@"editor"])) {
+    if (!NSIsEmptyRect(screen) && !demand) {
         structure[@"maxChildren"] = @1024;
         structure[@"maxArrayCount"] = @1024;
     }
@@ -557,14 +486,18 @@ NSDictionary *ASAXCollectObservation(id root, ASAXPushCache *pushes, NSString *d
     NSDictionary *exported = ExportBranch(tree, root, 0, &count, [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality]);
     ASNativeTimingCollect(timings, @"ax.structure_export", received);
     mark = ASNativeTimingCollect(timings, @"ax.structure", mark);
-    if (!exported) return ApplicationOnly(tree, root, demand, screen, timings);
-    if (visual) return StructureOnly(exported, timings, @"visual_review");
+    if (!exported) return ApplicationOnly(tree, root, screen, timings);
+    // A visual point needs current layout, foreground and overlays but no
+    // list of remote controls. Keep the regular structural attributes.
+    if (visual || ([demand isEqual:@"visual_point"] && !NSIsEmptyRect(screen)))
+        return StructureOnly(exported, timings, demand);
     NSCountedSet *paths = [demand isEqual:@"navigation"] ? [NSCountedSet new] : nil;
     NSMutableSet *identities = paths ?: [NSMutableSet new];
     CollectIdentities(exported, identities);
     NSMutableSet *candidateIDs = [NSMutableSet new];
     BOOL springBoard = [exported[@"attributes"][@"3003"] isEqual:@"com.apple.springboard"];
-    NSArray *tokens = Candidates(root, read, candidateIDs, springBoard);
+    NSUInteger remoteCount = 0;
+    NSArray *tokens = Candidates(root, read, candidateIDs, springBoard, &remoteCount);
     mark = ASNativeTimingCollect(timings, @"ax.candidates", mark);
     if (!tokens) return StructureOnly(exported, timings, @"candidate_result_missing");
     // Deduplicate only after every raw candidate has passed validation and the raw limit.
@@ -581,13 +514,12 @@ NSDictionary *ASAXCollectObservation(id root, ASAXPushCache *pushes, NSString *d
     NSMutableDictionary *current = [NSMutableDictionary new];
     BOOL indexed = demand && !duplicates && [candidateIDs isSubsetOfSet:identities]
         && IndexConsistentNodes(exported, current);
-    BOOL focus = indexed && [demand isEqual:@"editor"];
-    BOOL ordinary = indexed && !focus && !roots.count && AllowsVisibilityReuse(exported);
+    BOOL ordinary = indexed && !roots.count && AllowsVisibilityReuse(exported);
     BOOL reading = ordinary && [demand isEqual:@"reading"];
     if (!ordinary) pushes = nil;
     NSUInteger deferred = 0;
     // A keyboard subtree can outlive its keys in the candidate list during dismissal.
-    if (!focus && roots.count == 1 && HasCandidate(roots.firstObject, candidateIDs)) {
+    if (roots.count == 1 && HasCandidate(roots.firstObject, candidateIDs)) {
         id token = roots.firstObject[@"UIAccessibilitySnapshotKeyElement"];
         NSMutableDictionary *batchOptions = [options mutableCopy]; batchOptions[@"attributes"] = @[@2025];
         id batch = read(52, @{@"parameter": batchOptions}, token, @"ax.keyboard_visibility");
@@ -663,9 +595,7 @@ NSDictionary *ASAXCollectObservation(id root, ASAXPushCache *pushes, NSString *d
         }
         NSDictionary *fields = current[identity][@"attributes"];
         BOOL editor = EditorRole(fields);
-        // The private focus guard never leaves the input transaction. Its live editor, all paths,
-        // candidate membership, foreground, responder and display checks are still mandatory.
-        if (!editor && (focus || (reading && OutsideScreen(fields, screen)))) {
+        if (reading && !editor && OutsideScreen(fields, screen)) {
             visibility[identity] = NSNull.null;
             deferred++;
             continue;
@@ -693,6 +623,7 @@ NSDictionary *ASAXCollectObservation(id root, ASAXPushCache *pushes, NSString *d
         @"keyboardWindowProbed": windowNodes ? @YES : @NO, @"keyboardWindowMatchedCount": @(windowMatches),
         @"omittedSupplementalCandidateCount": @(omitted), @"keyboardBatchedCandidateCount": @(batched)} mutableCopy];
     if (discarded) result[@"discardedSupplementalCandidateCount"] = @(discarded);
+    if (remoteCount) result[@"remoteCandidateCount"] = @(remoteCount);
     if (groupReads) {
         result[@"visibilityGroupReads"] = @(groupReads);
         result[@"groupedCandidateCount"] = @(groupHits);

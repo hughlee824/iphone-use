@@ -70,7 +70,7 @@ extension NativeCaptureTests {
         func check(_ uniqueID: String) throws {
             _ = try NativeInputPreflight.check(
                 guard: guardValue, displayID: display.id, displayUniqueID: "outer",
-                deadline: 8, maximumCaptures: 1, now: { 0 }, capture: {
+                deadline: 8, now: { 0 }, capture: {
                     CapturedObservation(nodes: [], metadata: ["displayID": display.id,
                         "displayUniqueID": uniqueID, "screenContext": context], screenshot: png)
                 })

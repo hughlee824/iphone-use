@@ -19,14 +19,13 @@ extension NativeEditorClipboardTests {
             XCTAssertEqual(facts["focusTapQueued"] as? Bool, false)
             XCTAssertEqual(facts["preInputCaptures"] as? Int, 0)
             let checks = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
-            XCTAssertTrue(checks.allSatisfy { $0["sameTextResponderConfirmed"] as? Bool == true })
-            XCTAssertEqual(checks.last?["stage"] as? String, text == "a" ? "before_input" : "after_clipboard")
+            XCTAssertTrue(checks.isEmpty)
             XCTAssertEqual(clipboard.writes, text == "a" ? 0 : 1)
             XCTAssertFalse(transport.reports.isEmpty)
         }
     }
 
-    func testCoveredResponderChangingDuringPasteNeverReceivesTheShortcut() throws {
+    func testPasteFollowsTheKeyboardDespiteStaleEditorMetadata() throws {
         let reader = try editorWorker(keyboard: """
             for field in children[:2]: field['attributes']['2025'] = False
             if staged: value['textResponder']['objectID'] = '2'
@@ -41,13 +40,11 @@ extension NativeEditorClipboardTests {
         let host = try makeHost(reader, clipboard: clipboard, transport: transport, policy: .replace)
         let ref = try XCTUnwrap(host.observations.store(host.backend.observe())["observation"] as? String)
         let reply = try issue(host, "type", ["reference": ref, "mode": "insert", "text": "📝"])
-        XCTAssertEqual((reply["error"] as? TaskReply)?["code"] as? String, "native_keyboard_focus_unverified")
         let facts = try XCTUnwrap(reply["result"] as? TaskReply)
-        let checks = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
-        XCTAssertEqual(checks.last?["stage"] as? String, "after_clipboard")
-        XCTAssertEqual(checks.last?["sameTextResponderConfirmed"] as? Bool, false)
+        XCTAssertEqual(facts["preInputCaptures"] as? Int, 0)
+        XCTAssertEqual(facts["pasteShortcutQueued"] as? Bool, true)
         XCTAssertEqual(clipboard.writes, 1)
-        XCTAssertTrue(transport.reports.isEmpty)
+        XCTAssertEqual(transport.reports.count, 3)
     }
 
     func testCompositionKeepsTheSameCoveredRecipientAfterTheFirstKey() throws {
@@ -77,7 +74,7 @@ extension NativeEditorClipboardTests {
         XCTAssertEqual(clipboard.writes, 0)
     }
 
-    func testCoveredEditorDoesNotBecomeAReplacementOrTapTarget() throws {
+    func testOnlyAnExplicitlySelectedDifferentEditorAddsAFocusTap() throws {
         let reader = try editorWorker(keyboard: """
             for field in children[:2]: field['attributes']['2025'] = False
             """)
@@ -90,7 +87,8 @@ extension NativeEditorClipboardTests {
             let action = try DeviceAction(operation: "type", request: [
                 "reference": reference, "mode": mode, "text": "x"
             ], allowScreenText: true)
-            XCTAssertThrowsError(try host.observations.resolveTarget(for: action))
+            let target = try host.observations.resolveTarget(for: action)
+            XCTAssertEqual(target.focusPoint != nil, reference.hasSuffix(":e3"))
         }
         XCTAssertTrue(transport.reports.isEmpty)
     }

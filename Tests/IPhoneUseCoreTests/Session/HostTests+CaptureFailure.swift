@@ -149,17 +149,13 @@ extension HostTests {
         XCTAssertEqual(backend.inputCount, 0)
     }
 
-    func testTouchPasteStagesAndFinishesInBothModesWithoutBackendKeyboardInput() throws {
+    func testTouchPasteStagesWithoutInputAndDoesNotVetoIndependentCommandsInEitherMode() throws {
         for native in [true, false] {
             let backend = ControlledBackend(); backend.nativeTextFixture = native
             let pasteboardIO = TouchPasteTestIO(), original = pasteboardIO.items
             var closed = false
             let clipboard = TouchPasteSession(policy: .preserve) {
-                .init(
-                    pasteboardIO: pasteboardIO,
-                    close: {
-                        closed = true; return true
-                    })
+                .init(pasteboardIO: pasteboardIO, close: { closed = true; return true })
             }
             let running = try host(
                 timeout: 5, backend: backend, native: native, touchPaste: clipboard)
@@ -178,26 +174,28 @@ extension HostTests {
             let stale = try call(
                 paths, session: session, op: "text-finish", fields: ["reference": "o1", "transaction": token])
             XCTAssertEqual(stale["outcome"] as? String, "not_dispatched")
-            let blocked = try call(
+            let explicit = try call(
                 paths, session: session, op: "type",
-                fields: ["reference": native ? "o2" : "o2:e27", "mode": "insert", "text": "duplicate"])
-            XCTAssertEqual((blocked["error"] as? [String: Any])?["code"] as? String, "touch_paste_pending")
+                fields: ["reference": native ? "o2" : "o2:e27", "mode": "insert", "text": "independent"])
+            XCTAssertEqual(explicit["ok"] as? Bool, true)
             XCTAssertEqual(pasteboardIO.writes, 1)
-            // The explicit UI step still goes through the selected backend's guard.
-            _ = try call(
-                paths, session: session, op: "long-press", fields: ["reference": "o2", "x": 100, "y": 200])
             XCTAssertEqual(backend.inputCount, 1)
+            let fresh = try call(paths, session: session, op: "observe")
+            let page = try XCTUnwrap((fresh["result"] as? [String: Any])?["observation"] as? String)
+            _ = try call(
+                paths, session: session, op: "long-press", fields: ["reference": page, "x": 100, "y": 200])
+            XCTAssertEqual(backend.inputCount, 2)
+            let opened = try call(paths, session: session, op: "open", fields: ["bundleId": "com.example.fixture"])
+            XCTAssertEqual(opened["ok"] as? Bool, true)
             let observed = try call(paths, session: session, op: "observe")
-            let current =
-                (try XCTUnwrap(
-                    ((try XCTUnwrap(observed["result"] as? [String: Any])))["observation"] as? String))
+            let current = try XCTUnwrap((observed["result"] as? [String: Any])?["observation"] as? String)
             let finish = try call(
                 paths, session: session, op: "text-finish",
                 fields: ["reference": current, "transaction": token])
             XCTAssertEqual(finish["ok"] as? Bool, true)
             XCTAssertEqual(backend.finishCount, 0)
             XCTAssertEqual(pasteboardIO.items, original)
-            XCTAssertEqual(backend.inputCount, 1)
+            XCTAssertEqual(backend.inputCount, 2)
         }
     }
     private func stagedTransaction(_ stage: [String: Any], backend: ControlledBackend) throws -> String {

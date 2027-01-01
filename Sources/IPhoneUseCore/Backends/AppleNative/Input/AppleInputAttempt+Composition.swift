@@ -2,69 +2,98 @@ import Foundation
 import IPhoneUseRunnerSupport
 
 extension AppleInputAttempt {
-    /// Prefer the attached keyboard on auto. Explicit keys, paste, touch-paste
-    /// and clear keep their existing meanings. Do not touch the clipboard to
-    /// find out whether the keyboard can enter the requested text.
-    func keyboardTextPlan() -> KeyboardTextPlan? {
-        guard let textInput, let text = action.fields["text"] as? String,
-              let editor = target.textEditor, let source = target.textSource else { return nil }
-        return textInput.keyboardPlan(for: text, method: action.fields["textMethod"] as? String) {
-            // A keyboard belongs to the focused editor, not to every field in its process.
-            // The destination may already have gained focus by the time we would tap it.
-            let focusedAtCapture = target.focusedTextContext != nil && !focusTapQueued
-            var keys = focusedAtCapture ? SystemKeyboard.keyLabels(source.nodes, owner: editor.pid) : []
-            if !focusedAtCapture || (keys.isEmpty && textInput.usesPasteboard),
-               let current = try? keyboardSnapshot(editor, until: timing.dispatchDeadline) {
-                keys = SystemKeyboard.keyLabels(current.snapshot.nodes, owner: editor.pid)
-            }
-            return SystemKeyboard.Layout(keys: keys, role: editor.role)
-        }
-    }
-
     func compose(_ plan: KeyboardTextPlan) throws -> [String: Any] {
-        guard let editor = target.textEditor, let mode = action.fields["mode"] as? String else {
+        guard let mode = action.fields["mode"] as? String else {
             throw NativeInputFrames.stale
         }
         // Leave time for the command's final observation on the session socket.
-        let deadline = timing.dispatchDeadline + 25
-        var sampling = KeyboardSampling()
-        let driver = KeyboardComposition(mode: mode, originalValue: valueBeforeComposition,
-                                         read: { remaining in
-            try self.candidateView(remaining, editor: editor, until: deadline, sampling: &sampling)
+        let deadline = textDeadline
+        let editor = keyboardEditor ?? target.textEditor
+        let node = target.textSource.flatMap { source in
+            if let alias = target.textEditor?.insertAlias { return source.nodes[alias.index] }
+            return AXNode.keyboardFocus(in: source.nodes)
+        }
+        let value = node?.attributes["textState"] as? String == "empty" ? "" : node?.value as? String
+        let initial = focusTapQueued ? nil : value
+        var sampling = KeyboardSampling(lease: editor?.lease ?? "")
+        let driver = KeyboardComposition(mode: mode, originalValue: initial,
+                                         requested: action.fields["text"] as? String, change: { source in
+            try self.keyboardSession?.change(to: source)
+            sampling.lease = self.keyboardEditor?.lease ?? sampling.lease
+        }, read: { remaining in
+            try self.candidateView(remaining, editor: self.keyboardEditor ?? editor,
+                                   until: deadline, sampling: &sampling)
         }, send: { operation in
             let start = ProcessInfo.processInfo.systemUptime
             defer { sampling.dispatch += ProcessInfo.processInfo.systemUptime - start }
             return try self.emit(operation, until: deadline)
         })
-        var result = try driver.run(plan)
-        result["keyboardTiming"] = sampling.result
-        return result
+        do {
+            var result = try driver.run(plan)
+            result["keyboardTiming"] = sampling.result
+            return result
+        } catch let failure as ActionFailure {
+            var result = failure.result ?? [:]
+            if result["possibleClipping"] != nil, let editor = keyboardEditor ?? editor {
+                hid.clippedEdit = NativeClippedEdit(editor: editor, context: target.context)
+            }
+            result["keyboardTiming"] = sampling.result
+            throw ActionFailure(code: failure.code, description: failure.description,
+                                possiblyExecuted: failure.possiblyExecuted,
+                                requiresObservation: failure.requiresObservation,
+                                result: result, rejectedCapture: failure.rejectedCapture)
+        }
     }
 
     private struct KeyboardSampling {
+        var lease: String
+        var recovery: [String: Any]?
         var scoped = 0, full = 0
         var dispatch = 0.0, accessibility = 0.0, display = 0.0
         var result: [String: Any] {
-            ["scopedReads": scoped, "fullReads": full, "dispatchMs": dispatch * 1000,
-             "axMs": accessibility * 1000, "displayMs": display * 1000]
+            var facts: [String: Any] = [
+                "scopedReads": scoped, "fullReads": full, "dispatchMs": dispatch * 1000,
+                "axMs": accessibility * 1000, "displayMs": display * 1000
+            ]
+            facts["candidateRecovery"] = recovery
+            return facts
+        }
+
+        mutating func sample(_ read: (String) throws -> AXCandidateRead) throws -> AXCandidateRead {
+            let start = ProcessInfo.processInfo.systemUptime
+            defer { accessibility += ProcessInfo.processInfo.systemUptime - start }
+            do {
+                let view = try read(lease)
+                lease = view.lease
+                if let diagnostics = view.recovery { recovery = diagnostics }
+                if view.projected { scoped += 1 } else { full += 1 }
+                return view
+            } catch let failure as IPhoneUseError {
+                if let diagnostics = failure.diagnostics["axReadDiagnostics"] as? [String: Any] {
+                    recovery = diagnostics
+                }
+                throw failure
+            }
         }
     }
 
     // A private keyboard window supplies only exact numbered choices. For
     // touch, prefix, echo or expansion decisions use the ordinary live tree.
-    private func candidateView(_ remaining: Substring, editor: NativeTextResponder, until deadline: TimeInterval,
+    private func candidateView(_ remaining: Substring, editor: NativeTextResponder?, until deadline: TimeInterval,
                                sampling: inout KeyboardSampling) throws -> KeyboardComposition.View {
-        guard let device = backend.cli?.device else { throw NativeInputFrames.stale }
+        guard let reader = backend.axpReader, let device = backend.cli?.device else { throw NativeInputFrames.stale }
+        guard let editor else { return try systemCandidates() }
         for scoped in editor.insertAlias == nil ? [true, false] : [false] {
-            let start = ProcessInfo.processInfo.systemUptime
-            let payload = try readKeyboard(editor, scoped: scoped, until: deadline)
-            let projected = payload["keyboardProjection"] as? Bool == true
-            let snapshot = try AXPSnapshot.decode(payload, device: device, keyboard: scoped)
-            sampling.accessibility += ProcessInfo.processInfo.systemUptime - start
-            if projected { sampling.scoped += 1 } else { sampling.full += 1 }
-            let input = focusedNode(editor, in: snapshot)
+            try backend.checkInputAvailability(budget: NativeCaptureBudget(requestDeadline: deadline))
+            let read = try sampling.sample { lease in
+                try reader.readCandidates(device: device, lease: lease, scoped: scoped) {
+                    self.backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline
+                }
+            }
+            let snapshot = read.snapshot
+            let input = editor.candidateNode(read, source: target.context, screen: screenContext.screen.cgRect)
             let keyboard = input.flatMap { SystemKeyboard.project(snapshot.nodes, input: $0, screen: snapshot.screen) }
-            if projected && keyboard?.prefix(of: remaining)?.word != String(remaining) { continue }
+            if read.projected && keyboard?.prefix(of: remaining)?.word != String(remaining) { continue }
             guard let input else { throw NativeInputFrames.stale }
             let check = ProcessInfo.processInfo.systemUptime
             try checkEditorDisplay(NativeCaptureBudget(requestDeadline: deadline))
@@ -72,26 +101,6 @@ extension AppleInputAttempt {
             return KeyboardComposition.View(keyboard: keyboard, value: input.value as? String)
         }
         throw NativeInputFrames.stale
-    }
-
-    private func readKeyboard(_ editor: NativeTextResponder, scoped: Bool, until deadline: TimeInterval) throws
-        -> [String: Any] {
-        guard let reader = backend.axpReader, let device = backend.cli?.device else { throw NativeInputFrames.stale }
-        let budget = NativeCaptureBudget(requestDeadline: deadline)
-        try backend.checkInputAvailability(budget: budget)
-        return try reader.readKeyboard(device: device, lease: editor.lease, scoped: scoped) {
-            self.backend.cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline
-        }
-    }
-
-    private func keyboardSnapshot(_ editor: NativeTextResponder, until deadline: TimeInterval) throws
-        -> (snapshot: AXPSnapshot, input: AXNode) {
-        guard let device = backend.cli?.device else { throw NativeInputFrames.stale }
-        let payload = try readKeyboard(editor, scoped: false, until: deadline)
-        let snapshot = try AXPSnapshot.decode(payload, device: device)
-        try checkEditorDisplay(NativeCaptureBudget(requestDeadline: deadline))
-        guard let input = focusedNode(editor, in: snapshot) else { throw NativeInputFrames.stale }
-        return (snapshot, input)
     }
 
     private func emit(_ operation: KeyboardComposition.Operation, until deadline: TimeInterval)
@@ -105,7 +114,8 @@ extension AppleInputAttempt {
         try health()
         switch operation {
         case .keys(let keys, let mode, let spelling):
-            return try hid.type(keys, mode: mode, composing: spelling, checkHealth: health)
+            return try hid.type(keys, mode: mode, composing: spelling,
+                                separatorAfter: keyboardSession?.separatorAfter ?? 0, checkHealth: health)
         case .scroll(let grid):
             try prepareTouchSurface()
             let plan = try NativeSwipePlan(candidateGrid: grid, screen: screenContext.screen, rotation: rotation)

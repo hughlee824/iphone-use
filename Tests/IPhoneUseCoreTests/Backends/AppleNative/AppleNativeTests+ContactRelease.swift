@@ -73,10 +73,20 @@ extension AppleNativeTests {
         XCTAssertEqual(
             plan.point(at: 0.5).1, UInt16(((Double(plan.start.1) + Double(plan.end.1)) / 2).rounded()))
         XCTAssertThrowsError(try swipePlan(end: CGPoint(x: 195, y: -1)))
-        XCTAssertThrowsError(try swipePlan(end: CGPoint(x: 195, y: 600)))
         XCTAssertThrowsError(try swipePlan(motion: SwipeMotion(velocity: 1)))
-        XCTAssertThrowsError(try swipePlan(motion: SwipeMotion(velocity: .nan)))
+        XCTAssertThrowsError(try swipePlan(motion: SwipeMotion(velocity: .nan))) {
+            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "invalid_swipe_motion")
+        }
     }
+
+    func testCoincidentSwipeEndpointsOnDirectAndComparedPaths() throws {
+        let point = CGPoint(x: 195, y: 600)
+        let direct = try swipePlan(start: point, end: point)
+        XCTAssertEqual(direct.start.0, direct.end.0)
+        XCTAssertEqual(direct.start.1, direct.end.1)
+        XCTAssertThrowsError(try swipePlan(start: point, end: point, compare: true))
+    }
+
     func testSwipeReportsMonotonicPathHoldsAndOneRelease() throws {
         let transport = ScriptedTransport(),
             plan = try swipePlan(motion: SwipeMotion(velocity: 500, pressDuration: 0.1, holdDuration: 0.2))

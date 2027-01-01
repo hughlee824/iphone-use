@@ -135,25 +135,22 @@ class ActionObservationCLITests(unittest.TestCase):
             self.assertEqual(response["result"]["text"], "observation=o2 refs=current")
             self.assertTrue(Path(response["artifacts"]["receipt"]).is_file())
 
-    def test_type_help_distinguishes_editor_identity_from_field_comparison(self):
+    def test_type_help_describes_direct_keyboard_and_optional_comparison(self):
         output = subprocess.check_output([str(CLI), "type", "--help"], text=True, timeout=5)
         help_text = " ".join(output.split())
-        self.assertIn("focused editor's identity", help_text)
-        for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
-            self.assertIn(flag, help_text)
-        self.assertRegex(help_text, r"focused_insert=eN.*unobstructed.*nonempty --mode insert only, use oN.*inspect-only")
-        self.assertIn("keyboard_focus_at_capture", help_text)
-        self.assertIn("observe again", help_text)
-        self.assertIn("complete visible field", help_text)
-        self.assertIn("keyboard input in landscape requires oN with --field-rect", help_text)
+        self.assertIn("oN input to the system keyboard, even with partial or missing AX", help_text)
+        self.assertIn("use its current oN:eN. This may tap the editor before typing", help_text)
+        self.assertIn("Touch-paste uses oN without rectangles", help_text)
+        self.assertIn("Runner requires a focused oN:eN", help_text)
         field = help_text.rpartition("--field-rect <field-rect>")[2].partition("--caret-rect")[0]
-        self.assertRegex(field, r"keyboard is unprepared.*text-prepare.*landscape.*focused AX frame")
-        self.assertIn("new observation", field)
-        self.assertIn("replaces live AX focus checks", field)
-        self.assertIn("pixel tolerance", field)
-        self.assertIn("unchanged text", field)
-        self.assertIn("touch-paste uses oN without rectangles", help_text)
-        self.assertNotIn("Omit to protect the whole screen", help_text)
+        self.assertIn("Optional visual comparison", field)
+        self.assertIn("visible field rectangle", field)
+        self.assertIn("Omit to send directly, including in landscape", field)
+        press = subprocess.check_output([str(CLI), "press", "--help"], text=True, timeout=5)
+        press_field = " ".join(press.split()).rpartition("--field-rect <field-rect>")[2].partition("--caret-rect")[0]
+        self.assertEqual(press_field, field)
+        for stale in ("Omit to protect the whole screen", "refs=inspect_only", "requires oN with --field-rect"):
+            self.assertNotIn(stale, help_text)
 
     def test_standard_clear_uses_one_empty_replacement(self):
         for command in ("type", "clear"):
@@ -333,7 +330,7 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertEqual([r["op"] for r in requests], ["swipe", "observe"])
         self.assertEqual(requests[0]["ignoreRect"], "60,150,180,200")
         self.assertNotIn("maxScreenChange", requests[0])  # The host selects its backend default.
-        self.assertEqual(requests[0]["maxRegionChange"], 0)
+        self.assertNotIn("maxRegionChange", requests[0])
         self.assertNotIn("ignoreRect", requests[1])
 
     def test_default_swipe_keeps_the_default_distinct_from_an_explicit_strict_guard(self):
@@ -343,11 +340,15 @@ class ActionObservationCLITests(unittest.TestCase):
                 code, _, requests = self.run_cli(args + extra)
                 self.assertEqual(code, 0)
                 self.assertEqual([request["op"] for request in requests], ["swipe"])
-                if extra:
+                if "--max-region-change" in extra:
                     self.assertEqual(requests[0]["maxRegionChange"], 0)
                 else:
                     self.assertNotIn("maxRegionChange", requests[0])
-                    self.assertNotIn("maxScreenChange", requests[0])
+                self.assertNotIn("maxScreenChange", requests[0])
+                if "--velocity" in extra:
+                    self.assertEqual(requests[0]["velocity"], 500)
+                if "--protect" in extra:
+                    self.assertEqual(requests[0]["protect"], ["o1:e2"])
 
     def test_app_lifecycle_commands_preserve_unknown_without_replay(self):
         for command in ["terminate", "relaunch"]:

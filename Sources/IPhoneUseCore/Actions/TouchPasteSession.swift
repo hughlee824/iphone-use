@@ -52,7 +52,10 @@ final class TouchPasteSession {
         }
     }
 
-    var pending: Bool { board != nil && board?.finished != true }
+    // A completed replacement can still await an optional text-finish receipt.
+    // Only an outstanding write or saved original needs exclusive clipboard ownership.
+    private var awaitingFinish = false
+    var pending: Bool { awaitingFinish || (board != nil && board?.finished != true) }
     func owns(_ transaction: String) -> Bool { board?.status["transactionID"] as? String == transaction }
     var status: [String: Any] {
         var value = board?.status ?? ["restorePending": false, "policy": policy.rawValue]
@@ -63,18 +66,20 @@ final class TouchPasteSession {
     }
 
     func stage(_ text: String, observation: String) throws -> [String: Any] {
-        guard !pending else {
+        guard board == nil || board?.finished == true else {
             throw IPhoneUseError(
                 "touch_paste_pending",
                 "Finish the current clipboard transaction before staging more text; input was not replayed")
         }
         if connection == nil { connection = try connect() }
         let next = NativeTextPasteboard(pasteboardIO: connection!.pasteboardIO, policy: policy)
-        board = next // Keep ownership and uncertainty until the menu operation finishes.
+        board = next
+        awaitingFinish = false
         do {
             try next.stage(text, sourceObservationID: observation)
             try next.checkOwnership()
-            next.endInputAttempt(awaitingTouch: true)
+            next.endInputAttempt()
+            awaitingFinish = true
         } catch {
             // Preserve failure-phase facts before releasing a transaction that never
             // attempted a write. Also discard its transport: a read timeout poisons it.
@@ -103,19 +108,20 @@ final class TouchPasteSession {
         ]
     }
 
-    func checkOwnership() throws { if pending { try board?.checkOwnership() } }
-
     func finish(transaction: String, observedAt: TimeInterval) throws -> [String: Any] {
         guard let board else {
             throw IPhoneUseError("invalid_text_transaction", "No touch-paste transaction exists")
         }
-        return try board.finish(transaction: transaction, observedAt: observedAt)
+        let result = try board.finish(transaction: transaction, observedAt: observedAt)
+        awaitingFinish = false
+        return result
     }
 
     func close() -> [String: Any] {
         var result = board?.close() ?? ["pasteboardRestoreAcknowledged": true]
         result["connectionsClosed"] = connection?.close() ?? true
         connection = nil
+        awaitingFinish = false
         return result
     }
 }

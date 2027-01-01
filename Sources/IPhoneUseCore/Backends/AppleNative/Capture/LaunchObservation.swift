@@ -1,5 +1,20 @@
 import Foundation
 
+extension CapturedObservation {
+    /// A fresh, ordinary full-screen capture, never an input guard or a leased reading image.
+    /// An absent tree says nothing about the application in the picture.
+    var unownedScreen: Bool {
+        let meta = metadata
+        let axScope = meta["axScope"] as? String
+        let standalone = axScope == nil && meta["observationAcquisition"] != nil
+        return nodes.isEmpty && !screenshot.isEmpty && meta["scope"] as? String == "screen"
+            && (meta["axStatus"] as? String ?? "unavailable") == "unavailable"
+            && (axScope == "application" || standalone)
+            && meta["axApplicationBundleId"] == nil && meta["sourceBundleId"] == nil
+            && meta["reviewLease"] == nil && meta["readingLease"] == nil
+    }
+}
+
 /// Launch is already acknowledged. Race a fresh preview with a delayed native
 /// capture while a single AX read is in flight. No worker can launch the app.
 final class LaunchObservation {
@@ -28,6 +43,14 @@ final class LaunchObservation {
             && (meta["foregroundBundleId"] as? String ?? bundle) == bundle
             && frame.nodes.contains { $0.attributes["visible"] as? Bool == true }
     }
+
+    static func usable(_ frame: CapturedObservation, for bundle: String) -> Bool {
+        if matches(frame, bundle: bundle) { return true }
+        // The launch was acknowledged and the capture is already bound to the
+        // current display. Keep its pixels for review without inventing a match.
+        return frame.unownedScreen && !bundle.isEmpty
+            && (frame.metadata["foregroundBundleId"] as? String ?? bundle) == bundle
+    }
 }
 
 extension AppleDeviceBackend {
@@ -35,7 +58,7 @@ extension AppleDeviceBackend {
         if let bundle, let device = cli?.device, let feed = tapWarmup?.frameForTap() {
             do {
                 let image = try launchImage(feed, device: device)
-                if LaunchObservation.matches(image, bundle: bundle) { return image }
+                if LaunchObservation.usable(image, for: bundle) { return image }
             } catch {
                 try cancellation.check()
             }

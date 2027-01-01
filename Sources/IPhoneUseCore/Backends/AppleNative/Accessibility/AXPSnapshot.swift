@@ -44,11 +44,10 @@ struct AXPSnapshot {
         var collection = try appendSupplements(payload, pid: pid, nodes: &nodes)
         let selection = annotateEditors(&nodes, screen: screen, collection: collection)
         collection["responderAliases"] = aliases
-        collection["focusHit"] = payload["focusHit"]
         collection["receiveBudget"] = payload["receiveBudget"]
         if let counters = payload["pushCache"] as? [String: Int] {
             collection["pushCache"] = counters.filter {
-                ["notifications", "parsed", "eligible", "reused"].contains($0.key) && $0.value >= 0
+                ["notifications", "parsed", "eligible", "reused", "decodeFailures"].contains($0.key) && $0.value >= 0
             }
         }
         appendTimingFacts(payload, to: &collection)
@@ -110,8 +109,8 @@ struct AXPSnapshot {
 
     private static func appendTimingFacts(_ payload: [String: Any], to collection: inout [String: Any]) {
         collection["stageTimingsMs"] = timingFacts(payload["stageTimingsMs"], allowed: [
-            "ax.display_before", "ax.hit_before", "ax.root_before", "ax.tree",
-            "ax.frontmost_before", "ax.frontmost_after", "ax.root_after", "ax.hit_after", "ax.display_after",
+            "ax.display_before", "ax.tree",
+            "ax.frontmost_before", "ax.frontmost_after", "ax.display_after",
             "ax.structure_ack", "ax.structure_wait", "ax.structure_unpack"
         ])
         collection["collectionTimingsMs"] = timingFacts(payload["collectionTimingsMs"], allowed: [

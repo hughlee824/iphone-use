@@ -19,7 +19,7 @@ extension NativeCaptureTests {
         XCTAssertThrowsError(
             try NativeInputPreflight.check(
                 guard: guardValue, displayID: 1,
-                deadline: 8, maximumCaptures: 3, now: { 0 },
+                deadline: 8, now: { 0 },
                 capture: {
                     try NativeCaptureChecks.withOrientationRecovery(
                         capture: { refreshed in
@@ -97,7 +97,7 @@ extension NativeCaptureTests {
             let check = {
                 try NativeInputPreflight.check(
                     guard: guardValue, displayID: 1, displayRotation: "rot0",
-                    captureSource: "coredevice_screenshot", deadline: 8, maximumCaptures: 1, now: { clock },
+                    captureSource: "coredevice_screenshot", deadline: 8, now: { clock },
                     capture: {
                         try NativeCaptureChecks.withOrientationRecovery(
                             capture: { refreshed in
@@ -117,7 +117,7 @@ extension NativeCaptureTests {
                     })
             }
             if changed == "none" {
-                XCTAssertTrue(try check().0.accepted)
+                XCTAssertTrue(try check().accepted)
             } else {
                 XCTAssertThrowsError(try check(), changed) {
                     let failure = $0 as? ActionFailure

@@ -20,9 +20,12 @@ typedef NS_ENUM(NSUInteger, ASAXArchiveKind) {
 };
 FOUNDATION_EXPORT ASAXArchiveKind ASAXInspectArchive(NSData *packet);
 FOUNDATION_EXPORT NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^display)(void),
-    NSValue * _Nullable (^_Nullable focusPoint)(void), NSValue * _Nullable (^_Nullable tapPoint)(void),
-    BOOL (^_Nullable beforeFocus)(void), NSString * _Nullable (^_Nullable demand)(void),
+    NSString * _Nullable (^_Nullable demand)(void),
     BOOL (^_Nullable next)(void (^check)(void)), void (^_Nullable consume)(NSDictionary *));
 FOUNDATION_EXPORT NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void));
 FOUNDATION_EXPORT NSDictionary *ASAXDisplayDiagnostic(id _Nullable info, NSError * _Nullable error);
+@class ASAXReaderTarget, ASDTXReadConnectionState;
+typedef void (^ASAXTextOperation)(id, ASAXReaderTarget *, ASDTXReadConnectionState *, id);
+FOUNDATION_EXPORT void ASAXWithTextResponder(int fd, NSNumber *pid, NSString *objectID, ASAXTextOperation use);
+FOUNDATION_EXPORT void ASAXWaitForTextReply(ASAXReaderTarget *target);
 NS_ASSUME_NONNULL_END

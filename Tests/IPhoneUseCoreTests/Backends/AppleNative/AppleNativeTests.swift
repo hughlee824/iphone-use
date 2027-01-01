@@ -118,15 +118,25 @@ final class AppleNativeTests: XCTestCase {
 
     func swipePlan(
         start: CGPoint = CGPoint(x: 195, y: 600), end: CGPoint = CGPoint(x: 195, y: 500),
-        motion: SwipeMotion = SwipeMotion(), scale: Int = 3
+        motion: SwipeMotion = SwipeMotion(), scale: Int = 3, compare: Bool = false
     ) throws -> NativeSwipePlan {
-        let context = screenTestContext()
-        let guardValue = try ScreenGuard(
-            png: screenPNG(width: 390 * scale, height: 844 * scale), context: context,
-            rects: CoordinateGesture.actionRegions(start: start, end: end, screen: context.screen.cgRect),
-            policy: .init())
-        return try NativeSwipePlan(
-            gesture: CoordinateGesture(start: start, end: end, screenGuard: guardValue, motion: motion))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = ObservationCache(directory: directory)
+        let screen = try jsonObject(JSONEncoder().encode(screenTestContext()))
+        let png = try screenPNG(width: 390 * scale, height: 844 * scale)
+        _ = try cache.store(CapturedObservation(nodes: [], metadata: [
+            "backend": "apple-native", "screenContext": screen, "captureSource": "instruments_screenshot"
+        ], screenshot: png))
+        var request: [String: Any] = [
+            "reference": "o1", "fromX": start.x, "fromY": start.y, "toX": end.x, "toY": end.y,
+            "velocity": motion.velocity, "pressDuration": motion.pressDuration, "holdDuration": motion.holdDuration
+        ]
+        if compare { request["maxRegionChange"] = 0 }
+        let action = try DeviceAction(operation: "swipe", request: request, allowScreenText: true)
+        let target = try cache.resolveTarget(for: action)
+        let geometry = try XCTUnwrap(target.geometry)
+        return try NativeSwipePlan(resolved: geometry, rotation: "rot0", reading: false)
     }
     func point(_ data: Data) -> [Int] { [Int(data[4]) | Int(data[5]) << 8, Int(data[6]) | Int(data[7]) << 8] }
 

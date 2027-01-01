@@ -39,9 +39,9 @@ enum NativeKeyboard {
             throw IPhoneUseError(
                 "native_text_unsupported", "Native typing supports insert only; replace is not implemented")
         }
-        guard !text.isEmpty, text.utf8.count <= maximumCharacters else {
+        guard !text.isEmpty, text.utf8.count <= TextInput.maximumBytes else {
             throw IPhoneUseError(
-                "native_text_unsupported", "Native typing accepts 1...64 printable ASCII characters")
+                "native_text_unsupported", "Use a nonempty printable ASCII payload within the text transport limit")
         }
         let plain = Array("1234567890-=[]\\;'`,./".utf8)
         let shifted = Array("!@#$%^&*()_+{}|:\"~<>?".utf8)

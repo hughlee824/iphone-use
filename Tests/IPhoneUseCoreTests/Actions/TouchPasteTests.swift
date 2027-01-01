@@ -47,18 +47,18 @@ final class TouchPasteTestIO: NativeTextPasteboard.PasteboardAccess {
 }
 
 final class TouchPasteTests: XCTestCase {
-    func testDirectTouchPasteRetainsOwnershipOnlyForTheMenu() throws {
+    func testDirectTouchPasteReleasesPayloadWhileRetainingItsReceipt() throws {
         let clipboard = TouchPasteTestIO()
         let session = TouchPasteSession { .init(pasteboardIO: clipboard, close: { true }) }
         _ = try session.stage("menu", observation: "o1")
         let token = try XCTUnwrap(session.status["transactionID"] as? String)
         XCTAssertEqual(session.status["restorePending"] as? Bool, false)
         XCTAssertEqual(session.status["transactionPending"] as? Bool, true)
-        XCTAssertNoThrow(try session.checkOwnership())
+        XCTAssertEqual(session.status["ownershipConfirmed"] as? Bool, false)
         clipboard.count += 1
         clipboard.items = [.init(flavors: ["public.text": Data("copied later".utf8)])]
         let other = clipboard.items
-        XCTAssertThrowsError(try session.checkOwnership())
+        XCTAssertTrue(session.pending)
         let reads = clipboard.reads
         let result = try session.finish(transaction: token, observedAt: ProcessInfo.processInfo.systemUptime)
         XCTAssertEqual(result["pasteboardRestoreSkipped"] as? String, "not_requested")
@@ -67,6 +67,24 @@ final class TouchPasteTests: XCTestCase {
         XCTAssertEqual(clipboard.items, other)
         XCTAssertEqual(clipboard.reads, reads)
         XCTAssertEqual(clipboard.writes, 1)
+    }
+
+    func testNextExplicitDirectStageWritesOnceAndReplacesOnlyTheReceipt() throws {
+        let clipboard = TouchPasteTestIO()
+        let session = TouchPasteSession { .init(pasteboardIO: clipboard, close: { true }) }
+        _ = try session.stage("first", observation: "o1")
+        let original = try XCTUnwrap(session.status["transactionID"] as? String)
+        _ = try session.stage("another", observation: "o2")
+        let current = try XCTUnwrap(session.status["transactionID"] as? String)
+        XCTAssertNotEqual(original, current)
+        XCTAssertFalse(session.owns(original))
+        XCTAssertTrue(session.owns(current))
+        XCTAssertEqual(clipboard.writes, 2)
+        let observedAt = ProcessInfo.processInfo.systemUptime
+        XCTAssertThrowsError(try session.finish(transaction: original, observedAt: observedAt))
+        XCTAssertTrue(session.pending)
+        _ = session.close()
+        XCTAssertEqual(clipboard.writes, 2)
     }
 
     func testPrewriteFailuresReleasePendingAndConnectionWithoutReplay() throws {
@@ -98,7 +116,6 @@ final class TouchPasteTests: XCTestCase {
             XCTAssertEqual(opens, 1)
             XCTAssertEqual(pasteboardIO.writes, 0)
             XCTAssertEqual(pasteboardIO.items, original)
-            XCTAssertNoThrow(try session.checkOwnership())
             pasteboardIO.failSnapshotAt = nil; pasteboardIO.failRead = false
             pasteboardIO.changeOnRead = false
             _ = try session.stage("explicit next request", observation: "o2")
@@ -208,7 +225,7 @@ final class TouchPasteTests: XCTestCase {
                 pasteboardIO.count += 1
             }
             let current = pasteboardIO.items, writes = pasteboardIO.writes
-            XCTAssertThrowsError(try session.checkOwnership())
+            XCTAssertTrue(session.pending)
             XCTAssertThrowsError(try session.stage("again", observation: "o2"))
             XCTAssertEqual(session.close()["pasteboardRestoreAcknowledged"] as? Bool, false)
             _ = session.close()

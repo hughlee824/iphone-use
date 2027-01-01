@@ -100,7 +100,7 @@ final class TaskResultViewTests: XCTestCase {
         plain["taskSearchReturn"] = false
         XCTAssertNil(try action(plain).resultView)
         plain["includeTaskFrame"] = false
-        XCTAssertThrowsError(try action(plain))
+        XCTAssertNil(try action(plain).resultView)
         let pending = ActionObservationPlan(operation: "press", action: choice,
             facts: ["transportStatus": "sent"], preview: nil, source: nil, options: nil, standard: true, editor: nil)
         XCTAssertEqual(pending.keyboardPolicy(adaptive: true), .settled)

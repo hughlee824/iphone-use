@@ -6,11 +6,11 @@ struct NativePinchPlan {
     let start: [(UInt16, UInt16)]
     let end: [(UInt16, UInt16)]
     let motion: PinchMotion
-    init(gesture: CoordinateGesture, rotation: String) throws {
-        try gesture.validate(kind: "pinch")
+
+    init(resolved gesture: GestureGeometry, rotation: String) throws {
         guard let motion = gesture.pinch else { throw ScreenGuard.Failure.invalidGuard }
         self.motion = motion
-        let screen = gesture.screenGuard.context.screen
+        let screen = gesture.context.screen
         start = try motion.points(center: gesture.start, ending: false).map {
             try NativeCoordinateMapper.map($0, screen: screen, rotation: rotation)
         }

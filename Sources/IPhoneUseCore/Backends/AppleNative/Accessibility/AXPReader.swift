@@ -37,29 +37,16 @@ final class AXPReader {
         self.persistent = persistent
     }
 
-    func readFocus(device: String, point: CGPoint?, confirmEditor: Bool = false, editorLease: String? = nil,
-                   frame: @escaping () throws -> Void, cancelled: () -> Bool) throws -> [String: Any] {
+    func readCandidates(device: String, lease: String, scoped: Bool, cancelled: () -> Bool) throws -> AXCandidateRead {
         guard let persistent, persistent.device == device else { throw NativeInputFrames.stale }
-        return try persistent.readFocus(point: point, confirmEditor: confirmEditor, editorLease: editorLease,
-                                        frame: frame, cancelled: cancelled)
+        return try persistent.readCandidates(lease: lease, scoped: scoped, cancelled: cancelled)
     }
 
-    func readKeyboard(device: String, lease: String, scoped: Bool,
-                      cancelled: () -> Bool) throws -> [String: Any] {
-        guard let persistent, persistent.device == device else { throw NativeInputFrames.stale }
-        return try persistent.readKeyboard(lease: lease, scoped: scoped, cancelled: cancelled)
-    }
-
-    func readTapPoint(device: String, point: CGPoint, cancelled: () -> Bool) throws -> [String: Any] {
-        guard let persistent, persistent.device == device else { throw NativeInputFrames.stale }
-        return try persistent.readTapPoint(point, cancelled: cancelled)
-    }
-
-    func read(device: String, focusPoint: CGPoint? = nil, demand: AXDemand = .full,
+    func read(device: String, demand: AXDemand = .full,
               cancelled: () -> Bool) throws -> [String: Any] {
         if let persistent {
             guard persistent.device == device else { throw NativeInputFrames.stale }
-            return try persistent.read(focusPoint: focusPoint, demand: demand, cancelled: cancelled)
+            return try persistent.read(demand: demand, cancelled: cancelled)
         }
         let process = Process(), pipe = Pipe(), output = AXPOutput()
         defer {

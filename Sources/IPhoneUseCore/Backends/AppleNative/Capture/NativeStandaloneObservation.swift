@@ -26,11 +26,11 @@ extension AppleDeviceBackend {
 
     /// A preview packet may expire during a decision or never arrive on
     /// an idle stream. Take one native image in parallel with AX instead.
-    func observeForDecision(navigation: Bool = false) throws -> CapturedObservation {
+    func observeForDecision(demand: AXDemand = .full) throws -> CapturedObservation {
         do {
-            if navigation {
+            if demand != .full {
                 return try captureAXP(textOptions: nil, deadline: ProcessInfo.processInfo.systemUptime + 30,
-                                      demand: .navigation)
+                                      demand: demand)
             }
             return try observe()
         } catch let error as IPhoneUseError where NativePostActionStability.permitsFallback(error.code) {

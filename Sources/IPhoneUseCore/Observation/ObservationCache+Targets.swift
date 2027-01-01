@@ -20,18 +20,11 @@ extension ObservationCache {
             return ObservedTarget(context: entry.capture.metadata, path: [])
         }
         if entry.capture.metadata["backend"] as? String == "apple-native" {
-            guard action.protectedReferences.isEmpty else {
-                throw IPhoneUseError("native_action_unsupported", "Standard AX references are for inspect only")
-            }
-            if action.kind == "type" || (action.kind == "press" && action.reference.node == nil) {
+            if action.kind == "type" || action.kind == "press" {
                 return try textTarget(action, entry: entry)
             }
-            guard ["tap", "double-tap", "long-press", "pinch", "swipe"].contains(action.kind),
-                action.coordinate
-            else {
-                throw IPhoneUseError(
-                    "native_action_unsupported",
-                    "Use tap or swipe oN with native screenshot screen-point coordinates")
+            guard action.isNativeGesture else {
+                throw IPhoneUseError("runner_action_required", "Focus and selection clearing require Runner")
             }
             return try nativeCoordinate(action, capture: entry.capture, reading: readingLease != nil)
         }
@@ -47,35 +40,37 @@ extension ObservationCache {
 
     private func nativeCoordinate(_ action: DeviceAction, capture: CapturedObservation,
                                   reading: Bool) throws -> ObservedTarget {
-        var target = try coordinateTarget(for: action, capture: capture)
-        guard action.kind == "swipe", let gesture = target.gesture else { return target }
-        let vertical = NativeScrollNoise.eligible(action, gesture)
-        target.readingMotion = reading && vertical
-        target.delegatedSwipe = reading && action.taskReadingScroll && NativeScrollNoise.defaultSwipe(action, gesture)
-        if target.delegatedSwipe { return target }
-        target.readingSurface = vertical && NativeScrollNoise.reading(capture, at: gesture.start)
-        if reading { target.gallerySurface = NativeGallerySurface(capture, action: action, gesture: gesture) }
+        var target = try coordinateTarget(for: action, capture: capture, native: true)
+        guard action.kind == "swipe", let geometry = target.geometry else { return target }
+        target.readingMotion = reading && geometry.isReadingMotion(action)
         return target
     }
 
-    private func coordinateTarget(for action: DeviceAction, capture: CapturedObservation) throws
+    private func coordinateTarget(for action: DeviceAction, capture: CapturedObservation,
+                                  native: Bool = false) throws
         -> ObservedTarget {
         guard let rawContext = capture.metadata["screenContext"] as? [String: Any],
-            let context = try? JSONDecoder().decode(ScreenContext.self, from: jsonData(rawContext)),
-            context.valid
+            let captured = try? JSONDecoder().decode(ScreenContext.self, from: jsonData(rawContext)),
+            captured.valid
         else {
             throw ActionFailure(
                 code: "target_context_unknown",
-                description: "Observe again with a current Runner before using guarded coordinates",
+                description: "A current display is needed to address screen coordinates",
                 possiblyExecuted: false, requiresObservation: true)
         }
+        // On the native backend the HID display is addressable, including
+        // system controls outside a reported application or modal rectangle.
+        let context = native
+            ? ScreenContext(screen: captured.screen, scope: captured.screen,
+                            orientation: captured.orientation, keyboardCount: captured.keyboardCount)
+            : captured
         let (start, end) = try gesturePoints(action, context: context)
-        guard context.scope.cgRect.contains(start), end.map({ context.scope.cgRect.contains($0) }) ?? true
+        guard native || (context.scope.cgRect.contains(start) && end.map({ context.scope.cgRect.contains($0) }) ?? true)
         else {
             throw IPhoneUseError(
                 "invalid_screen_point", "Gesture coordinates must stay inside the observed app or alert")
         }
-        if let pinch = action.pinchMotion {
+        if !native, let pinch = action.pinchMotion {
             guard
                 (pinch.points(center: start, ending: false) + pinch.points(center: start, ending: true))
                     .allSatisfy({ $0.x.isFinite && $0.y.isFinite && context.scope.cgRect.contains($0) })
@@ -87,7 +82,18 @@ extension ObservationCache {
         var rects =
             action.pinchMotion?.regions(center: start, screen: context.screen.cgRect)
             ?? CoordinateGesture.actionRegions(start: start, end: end, screen: context.screen.cgRect)
-        rects += try action.protectedReferences.map { ScreenRect(try visibleRect($0, context: context)) }
+        rects += try action.protectedReferences.map { ScreenRect(try visibleRect($0, in: context.scope.cgRect)) }
+        if native && !action.requestsImageComparison {
+            let path = try GestureGeometry(action: action, source: capture, context: context,
+                                           start: start, end: end, regions: rects)
+            return ObservedTarget(context: capture.metadata, path: [], directGesture: path)
+        }
+        return try guardedTarget(action, capture: capture, context: context, points: (start, end), rects: rects)
+    }
+
+    private func guardedTarget(_ action: DeviceAction, capture: CapturedObservation, context: ScreenContext,
+                               points: (CGPoint, CGPoint?), rects: [ScreenRect]) throws -> ObservedTarget {
+        let (start, end) = points
         let guardValue = try gestureGuard(action, capture: capture, context: context, rects: rects)
         var motion = action.swipeMotion
         if action.usesDefaultSwipeMotion, capture.metadata["backend"] as? String == "apple-native", let end {
@@ -104,107 +110,44 @@ extension ObservationCache {
                 """)
         }
         try gesture.validate(kind: action.kind)
-        let nativeTap = action.kind == "tap" && capture.metadata["backend"] as? String == "apple-native"
-        return ObservedTarget(context: capture.metadata, path: [], gesture: gesture,
-                              tapSource: nativeTap ? capture : nil)
-    }
-    private func textTarget(_ action: DeviceAction, entry: Entry) throws -> ObservedTarget {
-        if action.kind == "type" {
-            _ = try NativeTextInput(
-                text: validatedValue(action.fields["text"], as: String.self),
-                mode: validatedValue(action.fields["mode"], as: String.self),
-                method: action.fields["textMethod"] as? String ?? "auto")
-        }
-        guard let raw = entry.capture.metadata["screenContext"] as? [String: Any] else {
-            throw ScreenGuard.Failure.invalidGuard
-        }
-        let context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
-        let editor = try textEditor(for: action, entry: entry)
-        if action.taskSearchCandidate != nil || action.toolbarSearchText != nil {
-            guard let editor, editor == NativeTextResponder(entry.capture) else { throw TaskPlan.invalid }
-            try projection(of: entry).bindSearchInput(action, editor: editor)
-        }
-        let alreadyFocused = editor.map {
-            action.reference.node == nil || $0.sameEditor(as: NativeTextResponder(entry.capture))
-        } ?? false
-        var rect = action.textRegion ?? editor?.field ?? context.screen
-        if alreadyFocused, let editor {
-            guard let visible = editor.visibleField(on: context.screen) else { throw ScreenGuard.Failure.invalidGuard }
-            rect = visible
-        }
-        // Native capture already checked these pixel dimensions against the display.
-        // With an identified, focused editor there is no touch point to compare.
-        if alreadyFocused, let editor,
-            let width = entry.capture.metadata["screenshotWidth"] as? Int,
-            let height = entry.capture.metadata["screenshotHeight"] as? Int {
-            guard context.valid else { throw ScreenGuard.Failure.invalidGuard }
-            try ScreenImage.validateMapping(width: width, height: height, to: context.screen)
-            return ObservedTarget(context: entry.capture.metadata, path: [], textSource: entry.capture,
-                                  textEditor: editor, focusedTextContext: context)
-        }
-        let guardValue = try ScreenGuard(
-            png: entry.capture.screenshot, context: context, rects: [rect],
-            policy: .init(), ignoring: action.ignoredScreenRect)
-        // Unscoped Backspace retains its visual guard when the source has no unique AX responder.
-        let needsFieldGuard = action.textRegion != nil || (action.kind == "press" && editor == nil)
-        let fieldGuard = needsFieldGuard ? try NativeTextFieldGuard(
-            png: entry.capture.screenshot, context: context, field: action.textRegion ?? context.screen) : nil
-        let caret = try action.caretRegion.map {
-            guard let fieldGuard else { throw ScreenGuard.Failure.invalidGuard }
-            return try NativeBoundCaretGuard(field: fieldGuard, caret: $0, observationID: entry.id)
-        }
-        return ObservedTarget(
-            context: entry.capture.metadata, path: [], textGuard: guardValue, textFieldGuard: fieldGuard,
-            textCaretGuard: caret, textSource: action.kind == "type" ? entry.capture : nil, textEditor: editor)
+        return ObservedTarget(context: capture.metadata, path: [], gesture: gesture)
     }
 
-    private func textEditor(for action: DeviceAction, entry: Entry) throws -> NativeTextResponder? {
+    // A bare keyboard command addresses the system keyboard. AX may help choose
+    // an input method, but an editor or an echoed value is not a prerequisite.
+    private func textTarget(_ action: DeviceAction, entry: Entry) throws -> ObservedTarget {
         let capture = entry.capture
-        if action.searchSubmission {
-            if action.taskSearchReturn, let field = try projection(of: entry).toolbarReturn,
-               let editor = NativeTextResponder(capture), editor.role == field.role, editor.field.matches(field.rect),
-               let text = action.expectedText, field.value?.utf8.elementsEqual(text.utf8) == true {
-                return editor
-            }
-            guard let editor = NativeTextResponder(capture), editor.role == "search_field",
-                  BatchFrame.matchesExpectedText(action.expectedText, in: capture.nodes) else {
-                throw IPhoneUseError("task_search_unavailable", "A focused, exact search field is required")
-            }
-            return editor
+        guard let raw = capture.metadata["screenContext"] as? [String: Any] else {
+            throw NativeInputFrames.stale
         }
-        guard action.isKeyboardTextEdit, action.textRegion == nil else { return nil }
-        if action.kind == "type", let rotation = capture.metadata["displayRotation"] as? String,
-            ["rot90", "rot270"].contains(rotation) {
-            throw ActionFailure(
-                code: "native_keyboard_focus_unverified",
-                description: """
-                Landscape AX focus is unavailable. Run text-prepare, observe and confirm the focused field, \
-                then use type oN --field-rect x,y,width,height with the full field bounds.
-                """, possiblyExecuted: false, requiresObservation: true)
-        }
+        let context = try JSONDecoder().decode(ScreenContext.self, from: jsonData(raw))
+        var target = ObservedTarget(context: capture.metadata, path: [], preparedText: try action.nativeTextPlan(),
+                                    textSource: capture, keyboardContext: context)
+        let focused = NativeTextResponder(capture, use: .focusedEditor)
         if action.reference.node != nil {
-            let selected = try resolveCurrent(action.reference)
-            guard let editor = NativeTextResponder(capture, selecting: selected) else {
-                throw IPhoneUseError("native_action_unsupported", "Select a uniquely identified native text editor")
+            // Resolve the exact reference the caller chose. Only a targeted edit
+            // may need a focus tap. Never substitute another editor.
+            let node = try resolveCurrent(action.reference)
+            let selected = NativeTextResponder(capture, selecting: node)
+            target.textEditor = selected
+            if action.kind == "type", node.attributes["keyboardFocus"] as? Bool != true,
+               selected?.sameEditor(as: focused) != true {
+                let rect = try visibleRect(action.reference, in: context.screen.cgRect)
+                target.focusPoint = CGPoint(x: rect.midX, y: rect.midY)
             }
-            return editor
+        } else {
+            target.textEditor = focused ?? NativeTextResponder.focusedInsert(capture)
         }
-        // Only an observation-level, nonempty insert may use a repeated responder.
-        // DeviceAction has already validated the text and excluded touch-paste.
-        if action.kind == "type", action.fields["mode"] as? String == "insert",
-            let editor = NativeTextResponder.focusedInsert(capture) {
-            return editor
+        if action.requestsImageComparison, let field = action.textRegion {
+            target.textGuard = try ScreenGuard(png: capture.screenshot, context: context, rects: [field],
+                                               policy: .init(), ignoring: action.ignoredScreenRect)
+            let fieldGuard = try NativeTextFieldGuard(png: capture.screenshot, context: context, field: field)
+            target.textFieldGuard = fieldGuard
+            target.textCaretGuard = try action.caretRegion.map {
+                try NativeBoundCaretGuard(field: fieldGuard, caret: $0, observationID: entry.id)
+            }
         }
-        let use: NativeTextResponder.Use = action.insertsAtFocus ? .focusedEditor
-            : (action.kind == "type" ? .keyboardSetup : .target)
-        let editor = NativeTextResponder(capture, use: use)
-        // An identified but unusable focus must not downgrade Backspace to a screenshot comparison.
-        if editor == nil, capture.nodes.filter({ $0.attributes["keyboardFocus"] as? Bool == true }).count == 1 {
-            throw ActionFailure(code: "native_keyboard_focus_unverified",
-                                description: "Observe a visible, usable focused editor before keyboard input",
-                                possiblyExecuted: false, requiresObservation: true)
-        }
-        return editor
+        return target
     }
 
     private func accessibilityTarget(_ action: DeviceAction, entry: Entry) throws -> ObservedTarget {
@@ -239,15 +182,15 @@ extension ObservationCache {
         }
         return ObservedTarget(context: entry.capture.metadata, path: path)
     }
-    private func visibleRect(_ reference: ObservationReference, context: ScreenContext) throws -> CGRect {
+    private func visibleRect(_ reference: ObservationReference, in bounds: CGRect) throws -> CGRect {
         let node = try resolveCurrent(reference)
         guard let raw = node.attributes["frame"] as? [String: Any],
             let rect = try? JSONDecoder().decode(ScreenRect.self, from: jsonData(raw)), rect.valid
         else {
             throw IPhoneUseError("invalid_target_frame", "The captured element has no usable bounds")
         }
-        let visible = rect.cgRect.intersection(context.scope.cgRect)
-        guard !visible.isNull, visible.width >= 1, visible.height >= 1 else {
+        let visible = rect.cgRect.intersection(bounds)
+        guard !visible.isEmpty else {
             throw IPhoneUseError(
                 "target_not_visible",
                 "The captured element is outside the observed scope; no automatic scrolling")
@@ -272,10 +215,7 @@ extension ObservationCache {
                     y: validatedValue(action.fields["toY"], as: Double.self))
             }
         } else {
-            guard try resolveCurrent(action.reference).enabled == true else {
-                throw IPhoneUseError("target_disabled", "The observed element is disabled")
-            }
-            let rect = try visibleRect(action.reference, context: context)
+            let rect = try visibleRect(action.reference, in: context.scope.cgRect)
             if ["tap", "double-tap", "long-press", "pinch"].contains(action.kind) {
                 start = CGPoint(x: rect.midX, y: rect.midY)
             } else {

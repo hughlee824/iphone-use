@@ -128,7 +128,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         }
     }
 
-    func testRecordChangeAfterClipboardWriteStopsPasteAndRetainsFocusTap() throws {
+    func testRecordChangeAfterClipboardWriteDoesNotCancelPasteOrRepeatFocusTap() throws {
         let reader = try editorWorker()
         let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
         let staged = try XCTUnwrap(reader.arguments.last) + ".staged"
@@ -141,17 +141,12 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         let reply = try paste(host)
         XCTAssertEqual(reply["outcome"] as? String, "unknown")
         XCTAssertEqual(reply["requiresObservation"] as? Bool, true)
-        XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? String, "native_keyboard_focus_unverified")
-        let facts = try XCTUnwrap(reply["result"] as? [String: Any])
+        XCTAssertEqual((reply["error"] as? TaskReply)?["code"] as? String, "native_input_unacknowledged")
+        let facts = try XCTUnwrap(reply["result"] as? TaskReply)
         XCTAssertEqual(facts["focusTapQueued"] as? Bool, true)
-        XCTAssertEqual(transport.destinations, [987, 987]) // Touch down and up only, no keyboard reports.
-        let checks = try XCTUnwrap(facts["preInputChecks"] as? [[String: Any]])
-        XCTAssertEqual(checks.compactMap { $0["stage"] as? String },
-                       ["before_focus_tap", "before_clipboard", "after_clipboard"])
-        XCTAssertEqual(checks.compactMap { $0["sameTextResponderConfirmed"] as? Bool }, [true, true])
-        let contexts = checks.compactMap { $0["editorContext"] as? [String: Any] }
-        XCTAssertEqual(contexts.compactMap { $0["changed"] as? Int }, [0, 0, 1])
-        XCTAssertEqual(contexts.compactMap { $0["accepted"] as? Bool }, [true, true, false])
+        XCTAssertEqual(facts["pasteShortcutQueued"] as? Bool, true)
+        XCTAssertEqual(transport.destinations.filter { $0 == 987 }.count, 2)
+        XCTAssertEqual(facts["preInputCaptures"] as? Int, 0)
         XCTAssertEqual(clipboard.writes, 1)
         let pending = try XCTUnwrap(facts["pasteboard"] as? [String: Any])
         XCTAssertEqual(pending["restorePending"] as? Bool, true)
@@ -180,7 +175,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
     }
 
     func makeHost(_ reader: NativeObservationWorker, clipboard: TouchPasteTestIO,
-                  transport: KeyboardTransport, policy: NativeTextPasteboard.Policy = .preserve,
+                  transport: NativeTransport, policy: NativeTextPasteboard.Policy = .preserve,
                   screenshot: (() -> Data)? = nil) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try SessionPaths.secureDirectory(root)
@@ -212,7 +207,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         return SessionHost(config: config, paths: paths, backend: backend)
     }
 
-    func editorWorker(search: Bool = false, keyboard: String = "", afterFocus: String = "pass") throws
+    func editorWorker(search: Bool = false, keyboard: String = "") throws
         -> NativeObservationWorker {
         // Keep both editors and the title's identity fixed. Only the staged write changes the title.
         try worker(startup: "responder = '1'", behavior: """
@@ -245,15 +240,6 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
                 for child in children: child['attributes'].pop('2025', None)
                 value.update(visibilityCoverage='unavailable', candidateCount=None,
                              reason='candidate_identity_duplicate')
-            if command.get('focusPoint'):
-                value['focusHit'] = dict(pid=4, objectID='2', **command['focusPoint'])
-                responder = '2'
-            if command.get('focusFrame'):
-                emit({'event':'focusFrame', 'id':command['id']})
-                assert json.loads(sys.stdin.readline())['op'] == 'focusReady'
-                value['focusCheckUptime'] = time.clock_gettime(time.CLOCK_UPTIME_RAW)
-                value['editorConfirmed'] = command.get('confirmEditor', False)
-                \(afterFocus)
             emit({'event':'result','id':command['id'],'value':value})
             continue
             """.replacingOccurrences(of: "\n", with: "\n    "))

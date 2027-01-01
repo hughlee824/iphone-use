@@ -73,7 +73,7 @@ final class NativeObservationWorker {
         return ["previousGeneration": previous.generation, "cleanup": previous.cleanup ?? [:]]
     }
 
-    func read(startBefore: TimeInterval? = nil, focusPoint: CGPoint? = nil, demand: AXDemand = .full,
+    func read(startBefore: TimeInterval? = nil, demand: AXDemand = .full,
               cancelled: () -> Bool) throws -> [String: Any] {
         transaction.lock(); defer { transaction.unlock() }
         let deadline = uptime + requestTimeout
@@ -89,8 +89,7 @@ final class NativeObservationWorker {
                 stage = "ax.capture"
                 if let startBefore, uptime >= startBefore { throw samplingEnded }
                 var command: [String: Any] = ["op": "capture"]
-                if let focusPoint { command["focusPoint"] = ["x": focusPoint.x, "y": focusPoint.y] }
-                if demand != .full, kind == "ax", focusPoint == nil, startBefore == nil {
+                if demand != .full, kind == "ax", startBefore == nil {
                     command["axDemand"] = demand.rawValue
                 }
                 command["screenshotStartDeadline"] = startBefore
@@ -111,42 +110,47 @@ final class NativeObservationWorker {
         }
         throw IPhoneUseError("observation_worker_unavailable", "Observation connection unavailable")
     }
-    func readFocus(point: CGPoint?, confirmEditor: Bool = false, editorLease: String? = nil,
-                   frame: @escaping () throws -> Void, cancelled: () -> Bool) throws -> [String: Any] {
-        var command: [String: Any] = ["op": "capture", "focusFrame": true]
-        if confirmEditor { command["confirmEditor"] = true }
-        if editorLease != nil {
-            // This demand omits unrelated visibility reads only. Explicit
-            // value confirmation still runs on the live responder after the frame.
-            guard point == nil else { throw NativeInputFrames.stale }
-            command["axDemand"] = "editor"
-        }
-        if let point { command["focusPoint"] = ["x": point.x, "y": point.y] }
-        return try readAXGuard(command, frame: frame, lease: editorLease, cancelled: cancelled)
-    }
 
-    func readKeyboard(lease: String, scoped: Bool, cancelled: () -> Bool) throws -> [String: Any] {
-        var command = ["op": "capture"]
-        if scoped { command["axDemand"] = "keyboard" }
-        return try readAXGuard(command, lease: lease, cancelled: cancelled)
-    }
-
-    func readTapPoint(_ point: CGPoint, cancelled: () -> Bool) throws -> [String: Any] {
-        guard point.x.isFinite, point.y.isFinite else { throw NativeInputFrames.stale }
-        return try readAXGuard(["op": "tapPoint", "point": ["x": point.x, "y": point.y]], cancelled: cancelled)
-    }
-
-    // Input checks must stay on the existing AX lease. Do not reopen or retry them.
-    private func readAXGuard(_ command: [String: Any], frame: (() throws -> Void)? = nil,
-                             lease: String? = nil, cancelled: () -> Bool) throws -> [String: Any] {
+    // Only the observation between spelling and selection can reconnect. Keep the
+    // transaction locked from the original lease through the one fresh acquisition.
+    func readCandidates(lease: String, scoped: Bool, cancelled: () -> Bool) throws -> AXCandidateRead {
         transaction.lock(); defer { transaction.unlock() }
-        guard kind == "ax", let current = connection, lease == nil || current.generation == lease,
+        let original = try currentAX(lease, cancelled: cancelled)
+        let started = uptime, deadline = started + requestTimeout
+        func capture(_ current: Connection) throws -> AXCandidateRead {
+            var command = ["op": "capture"]
+            if scoped { command["axDemand"] = "keyboard" }
+            let value = try exchange(command, on: current, deadline: deadline, cancelled: cancelled)
+            return try AXCandidateRead(value, device: device, scoped: scoped, lease: current.generation)
+        }
+        var diagnostics = AXReadDiagnostics(prewarmFailure: nil)
+        do { return try capture(original) } catch {
+            diagnostics.record(AXReadDiagnostics.failure(error, stage: "ax.capture", started: started))
+            retire()
+            guard AXCandidateRead.canRecover(error), !revoked.isCancelled, !cancelled(), uptime < deadline else {
+                throw diagnostics.reporting(error)
+            }
+        }
+        let retry = uptime
+        var stage = "ax.service_open"
+        do {
+            let fresh = try open(deadline: deadline, cancelled: cancelled)
+            stage = "ax.capture"
+            var read = try capture(fresh)
+            read.recovery = diagnostics.completed(started: retry)
+            return read
+        } catch {
+            diagnostics.record(AXReadDiagnostics.failure(error, stage: stage, started: retry))
+            retire()
+            throw diagnostics.reporting(error)
+        }
+    }
+
+    private func currentAX(_ lease: String, cancelled: () -> Bool) throws -> Connection {
+        guard kind == "ax", let current = connection, current.generation == lease,
               !revoked.isCancelled, !cancelled()
         else { throw NativeInputFrames.stale }
-        do {
-            return try exchange(command, on: current, deadline: uptime + requestTimeout,
-                                focusFrame: frame, cancelled: cancelled)
-        } catch { retire(); throw error }
+        return current
     }
 
     var inputStateGeneration: String? {
@@ -170,20 +174,12 @@ final class NativeObservationWorker {
     }
 
     private func exchange(_ operation: [String: Any], on current: Connection, deadline: TimeInterval,
-                          focusFrame: (() throws -> Void)? = nil, cancelled: () -> Bool) throws -> [String: Any] {
+                          cancelled: () -> Bool) throws -> [String: Any] {
         let identifier = UUID().uuidString
         var command = operation
         command["id"] = identifier
         command["generation"] = current.generation
         try send(command, to: current)
-        if let focusFrame {
-            let event = try wait(current, deadline: deadline, cancelled: cancelled)
-            guard event["event"] as? String == "focusFrame", event["id"] as? String == identifier,
-                !revoked.isCancelled, !cancelled(), uptime < deadline else { throw NativeInputFrames.stale }
-            try focusFrame()
-            guard !revoked.isCancelled, !cancelled(), uptime < deadline else { throw NativeInputFrames.stale }
-            try send(["op": "focusReady", "generation": current.generation, "id": identifier], to: current)
-        }
         let response = try wait(current, deadline: deadline, cancelled: cancelled)
         guard response["event"] as? String == "result", response["id"] as? String == identifier,
             let payload = response["value"] as? [String: Any], payload["deviceID"] as? String == device,

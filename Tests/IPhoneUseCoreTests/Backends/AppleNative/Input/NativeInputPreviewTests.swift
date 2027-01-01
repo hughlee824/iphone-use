@@ -9,23 +9,6 @@ final class NativeInputPreviewTests: XCTestCase {
         .init(requestDeadline: ProcessInfo.processInfo.systemUptime + 3)
     }
 
-    func testKeyboardGuardRejectsMissingOrEarlierFocusEvidence() throws {
-        let now = ProcessInfo.processInfo.systemUptime
-        let route = try NativeInputFrames(source: source) {
-            .init(read: { _ in
-                .init(nodes: [], metadata: ["captureStartedUptime": now, "previewFrameCompletedUptime": now],
-                      screenshot: Data())
-            }, verify: { _, _ in XCTFail("No input dispatch") })
-        }
-        for cutoff: Double? in [nil, now - 1, .nan, .infinity] {
-            XCTAssertThrowsError(try route.keyboardFocus(budget: budget(), identity: ("device", "lease"),
-                read: { frame in try frame(); return cutoff.map { ["focusCheckUptime": $0] } ?? [:] },
-                checkCancellation: {})) {
-                XCTAssertEqual(($0 as? ActionFailure)?.code, "stale_observation")
-            }
-        }
-    }
-
     func testNativeTargetsStayNativeAndMissingPreviewCannotSwitchSources() throws {
         var nativeReads = 0
         let frame = CapturedObservation(nodes: [], metadata: [:], screenshot: Data())
@@ -64,11 +47,11 @@ final class NativeInputPreviewTests: XCTestCase {
         }
         func check(_ budget: NativeCaptureBudget) throws -> ScreenGuard.Check {
             try NativeInputPreflight.check(guard: guardValue, displayID: 1, captureSource: source,
-                deadline: budget.deadline, maximumCaptures: 1, budget: budget) {
+                deadline: budget.deadline, budget: budget) {
                     try frames.capture(budget: budget) {
                         XCTFail("Unexpected native read"); throw NativeInputFrames.stale
                     }
-                }.0
+                }
         }
         let first = budget()
         XCTAssertTrue(try check(first).accepted)
@@ -103,25 +86,5 @@ final class NativeInputPreviewTests: XCTestCase {
             XCTFail("Unexpected fallback"); throw NativeInputFrames.stale
         })
         XCTAssertThrowsError(try frames.verify(budget: budget))
-    }
-
-    func testLastClipboardGuardChecksAgeWithoutAnotherRemoteRead() throws {
-        var age = 0.01, reads = 0, remoteVerifications = 0
-        let frames = try NativeInputFrames(source: source) {
-            .init(read: { _ in
-                reads += 1
-                let first = ProcessInfo.processInfo.systemUptime - age
-                return .init(nodes: [], metadata: ["captureStartedUptime": first, "previewFrameCompletedUptime": first],
-                             screenshot: Data())
-            }, verify: { _, _ in remoteVerifications += 1 })
-        }
-        let budget = budget()
-        _ = try frames.capture(budget: budget) { throw NativeInputFrames.stale }
-        XCTAssertNoThrow(try frames.checkLifetime(budget: budget))
-        age = 1
-        _ = try frames.capture(budget: budget) { throw NativeInputFrames.stale }
-        XCTAssertThrowsError(try frames.checkLifetime(budget: budget))
-        XCTAssertEqual(reads, 2)
-        XCTAssertEqual(remoteVerifications, 0)
     }
 }

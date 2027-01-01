@@ -64,6 +64,7 @@ extension AXPObservationTests {
         try checkPartialPresentation("candidate_result_missing")
         try checkPartialPresentation("candidate_identity_duplicate")
         try checkPartialPresentation("visual_review")
+        try checkPartialPresentation("visual_point")
     }
 
     private func checkPartialPresentation(_ reason: String) throws {
@@ -82,7 +83,7 @@ extension AXPObservationTests {
         let output = try cache.store(capture)
         let text = try XCTUnwrap(output["text"] as? String)
         XCTAssertEqual(output["axStatus"] as? String, "partial")
-        XCTAssertTrue(text.contains("ax=partial reason=\(reason) visibility=unknown refs=inspect_only"))
+        XCTAssertTrue(text.contains("ax=partial reason=\(reason) visibility=unknown refs=current_geometry"))
         XCTAssertTrue(text.contains("[e2?] text_field"))
         XCTAssertTrue(text.contains("ax_value=\"测\" keyboard_focus=true text_state=unknown"))
         XCTAssertTrue(text.contains("screenshot="))
@@ -90,7 +91,7 @@ extension AXPObservationTests {
         XCTAssertFalse(text.contains("Keyboard layout"))
         let detail = try cache.inspect(ObservationReference("o1"), offset: 0, query: "Background")
         let inspected = try XCTUnwrap(detail["text"] as? String)
-        XCTAssertTrue(inspected.contains("reason=\(reason) visibility=unknown refs=inspect_only"))
+        XCTAssertTrue(inspected.contains("reason=\(reason) visibility=unknown refs=current_geometry"))
         XCTAssertTrue(inspected.contains("Background content"))
     }
 
@@ -118,8 +119,8 @@ extension AXPObservationTests {
         let source: [String: Any] = [
             "displayRotation": "rot0", "nativeRotation": "rot0", "displayID": UInt64(1), "displayUniqueID": "display"
         ]
-        XCTAssertTrue(responder.matchesFocus(normal, source: source, screen: normal.screen))
-        XCTAssertFalse(responder.matchesFocus(duplicate, source: source, screen: normal.screen))
+        XCTAssertTrue(responder.resolvesCandidate(normal, source: source, screen: normal.screen))
+        XCTAssertFalse(responder.resolvesCandidate(duplicate, source: source, screen: normal.screen))
     }
 
     func testMissingCandidateListWithoutMatchingResponderDoesNotExpandStructure() throws {
@@ -180,7 +181,7 @@ extension AXPObservationTests {
         let capture = try observePartial(value)
         let lines = StandardCompactAX.lines(capture, id: "o1")
         XCTAssertTrue(lines[0].contains("ax=partial"))
-        XCTAssertTrue(lines[0].contains("refs=inspect_only"))
+        XCTAssertTrue(lines[0].contains("refs=current_geometry"))
         XCTAssertNil(NativeTextResponder(capture))
         XCTAssertFalse(capture.nodes.contains { $0.attributes["keyboardFocus"] as? Bool == true })
         return lines
@@ -213,7 +214,7 @@ extension AXPObservationTests {
         }
     }
 
-    func testDeduplicatedSupplementStaysInspectableButCannotBeTappedByReference() throws {
+    func testDeduplicatedSupplementExposesItsCurrentTapCoordinates() throws {
         let capture = try observePartial(deduplicatedPayload())
         XCTAssertTrue(capture.hasDeduplicatedCandidates)
         XCTAssertEqual(capture.metadata["sourceTruncated"] as? Bool, true)
@@ -228,15 +229,13 @@ extension AXPObservationTests {
         let output = try cache.store(capture)
         let text = try XCTUnwrap(output["text"] as? String)
         XCTAssertTrue(text.contains("ax=partial"))
-        XCTAssertTrue(text.contains("refs=inspect_only"))
+        XCTAssertTrue(text.contains("refs=current_geometry"))
         XCTAssertTrue(text.contains("Security, WPA2"))
         XCTAssertFalse(text.contains("\"q\""))
         let detail = try cache.inspect(ObservationReference("o1:e6"), offset: 0)
         XCTAssertTrue((detail["text"] as? String)?.contains("Security, WPA2") == true)
         let tap = try DeviceAction(operation: "tap", request: ["reference": "o1:e6"])
-        XCTAssertThrowsError(try cache.resolveTarget(for: tap)) {
-            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_action_unsupported")
-        }
+        XCTAssertNotNil(try cache.resolveTarget(for: tap).directGesture)
     }
 
     func testDeduplicatedCandidatesDoNotAuthorizeTextEvenWithUniqueVisibleFocus() throws {
@@ -264,9 +263,7 @@ extension AXPObservationTests {
         _ = try cache.store(capture)
         let backspace = try DeviceAction(operation: "press", request: ["reference": "o1", "key": "backspace"],
                                          allowScreenText: true)
-        XCTAssertThrowsError(try cache.resolveTarget(for: backspace)) {
-            XCTAssertEqual(($0 as? ActionFailure)?.code, "native_keyboard_focus_unverified")
-        }
+        XCTAssertNil(try cache.resolveTarget(for: backspace).textGuard)
         let live = try AXPSnapshot.decode(value, device: "device")
         value["visibilityCoverage"] = "semantic_candidates"
         value.removeValue(forKey: "duplicateCandidateCount")
@@ -276,8 +273,8 @@ extension AXPObservationTests {
         let source: [String: Any] = [
             "displayRotation": "rot0", "nativeRotation": "rot0", "displayID": UInt64(1), "displayUniqueID": "display"
         ]
-        XCTAssertTrue(responder.matchesFocus(normal, source: source, screen: normal.screen))
-        XCTAssertFalse(responder.matchesFocus(live, source: source, screen: normal.screen))
+        XCTAssertTrue(responder.resolvesCandidate(normal, source: source, screen: normal.screen))
+        XCTAssertFalse(responder.resolvesCandidate(live, source: source, screen: normal.screen))
     }
 
     func testDeduplicatedCandidatesRequireConsistentReasonAndRawLimit() throws {

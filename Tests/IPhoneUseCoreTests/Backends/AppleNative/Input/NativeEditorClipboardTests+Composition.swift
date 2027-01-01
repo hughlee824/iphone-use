@@ -6,6 +6,9 @@ extension NativeEditorClipboardTests {
         for (previous, current) in [("Return", "Send"), ("Send", "Return"), ("Return", "")] {
             let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
             let reader = try editorWorker(keyboard: """
+                if os.path.exists(__file__ + '.tapped'):
+                    responder = '2'
+                    value['textResponder']['objectID'] = responder
                 for field in children[:2]: field['attributes']['5004'] = 'UITextView'
                 label = '\(previous)' if responder == '1' else '\(current)'
                 if label:
@@ -16,6 +19,13 @@ extension NativeEditorClipboardTests {
                     value['candidateCount'] += 1
                 """)
             let host = try makeHost(reader, clipboard: clipboard, transport: transport)
+            // The simulated focus change follows the actual HID touch, not an AX hit query.
+            let tapped = try XCTUnwrap(reader.arguments.last) + ".tapped"
+            transport.onSend = { [weak transport] in
+                if transport?.destinations.count == 2 {
+                    XCTAssertTrue(FileManager.default.createFile(atPath: tapped, contents: Data()))
+                }
+            }
             let capture = try host.backend.observe()
             let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
             let destination = try XCTUnwrap(capture.nodes.last { $0.role == "text_view" })

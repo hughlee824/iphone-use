@@ -120,27 +120,18 @@ extension TaskSearchValueTests {
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe"])
     }
 
-    func testEmptyHardwareEditorBindsTheNewPrivateInsertAndKeepsNormalTypingUnpaced() throws {
-        let host = try TaskHarness()
-        let empty = toolbarPage(host, index: 3, suggestion: false, value: "")
-        let node = try XCTUnwrap(indirect(keys: false).first)
-        let lease: TaskReply = ["connectionLease": ["generation": UUID().uuidString]]
-        let responder = try XCTUnwrap(NativeTextResponder(node: node, cleanup: lease,
-                                                         bundle: "test.reader", insertAlias: nil))
+    func testExplicitSpellingUsesPacingWithoutBindingTheToolbarValue() throws {
         let data: TaskReply = ["reference": "o3", "includeTaskFrame": true, "text": "tianqi",
                                "toolbarSearchText": "", "mode": "insert", "taskSearchEdit": true,
                                "textMethod": "keys", "taskSearchSpelling": true, "taskSearchRefinement": true]
         let spelling = try DeviceAction(operation: "type", request: data, allowScreenText: true)
         XCTAssertTrue(spelling.taskSearchSpelling)
-        XCTAssertNoThrow(try empty.bindSearchInput(spelling, editor: responder))
+        XCTAssertEqual(spelling.fields["text"] as? String, "tianqi")
         for flag in ["taskSearchEdit", "taskSearchRefinement", "taskSearchSpelling"] {
             let modified = data.merging([flag: false]) { _, new in new }
             let edit = try DeviceAction(operation: "type", request: modified, allowScreenText: true)
             if flag != "taskSearchRefinement" { XCTAssertFalse(edit.taskSearchSpelling) }
-            if flag != "taskSearchSpelling" { XCTAssertThrowsError(try empty.bindSearchInput(edit, editor: responder)) }
         }
-        let occupied = toolbarPage(host, index: 4, suggestion: false, value: "old")
-        XCTAssertThrowsError(try occupied.bindSearchInput(spelling, editor: responder))
     }
 
     func testVisibleTranspositionWithoutClearCancelsMarkedTextOnlyOnce() throws {

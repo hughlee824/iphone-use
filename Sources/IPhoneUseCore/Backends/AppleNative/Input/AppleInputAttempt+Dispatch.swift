@@ -15,7 +15,7 @@ extension AppleInputAttempt {
             result = try hid.press(key) { try backend.checkInputCanContinue() }
         } else if action.kind == "double-tap" {
             let point = try NativeCoordinateMapper.map(
-                target.gesture!.start, screen: screenContext.screen, rotation: rotation)
+                target.geometry!.start, screen: screenContext.screen, rotation: rotation)
             result = try hid.doubleTap(point, onContact: onInputStarted) {
                 try backend.checkInputCanContinue()
             }
@@ -25,7 +25,7 @@ extension AppleInputAttempt {
             result = try hid.swipe(swipe, onContact: onInputStarted) { try backend.checkInputCanContinue() }
         } else {
             let point = try NativeCoordinateMapper.map(
-                target.gesture!.start, screen: screenContext.screen, rotation: rotation)
+                target.geometry!.start, screen: screenContext.screen, rotation: rotation)
             result = try hid.tap(
                 point, hold: action.fields["duration"] as? Double ?? 0.06, onContact: onInputStarted
             ) {
@@ -35,21 +35,34 @@ extension AppleInputAttempt {
         return result
     }
 
+    private func emitText(_ textInput: NativeTextInput) throws -> [String: Any] {
+        func health() throws { try backend.checkInputCanContinue() }
+        switch textInput {
+        case .keyboard(let keys):
+            return try hid.type(
+                keys, mode: validatedValue(action.fields["mode"], as: String.self),
+                composing: action.taskSearchSpelling, checkHealth: health)
+        case .extensionInsert(let provider, let text):
+            return try provider.insert(text, mode: validatedValue(action.fields["mode"], as: String.self),
+                                       checkHealth: health)
+        case .retype(let anchor):
+            return try retype(anchor)
+        case .composition(let plan):
+            return try compose(plan)
+        case .pasteboard:
+            return try hid.paste(
+                mode: validatedValue(action.fields["mode"], as: String.self), checkHealth: health)
+        case .clear: return try hid.clearText(checkHealth: health)
+        }
+    }
+
     private func dispatchText(_ textInput: NativeTextInput) throws -> [String: Any] {
         var result: [String: Any]
-        func health() throws { try backend.checkInputCanContinue() }
         do {
+            result = try emitText(textInput)
             switch textInput {
-            case .keyboard(let keys):
-                result = try hid.type(
-                    keys, mode: validatedValue(action.fields["mode"], as: String.self),
-                    composing: action.taskSearchSpelling, checkHealth: health)
-            case .composition(let plan):
-                return try compose(plan)
-            case .pasteboard:
-                result = try hid.paste(
-                    mode: validatedValue(action.fields["mode"], as: String.self), checkHealth: health)
-            case .clear: result = try hid.clearText(checkHealth: health)
+            case .composition, .extensionInsert, .retype: return result
+            default: break
             }
             result["textInputMethod"] = textInput.usesPasteboard ? "apple-pasteboard-hid-paste" : "ascii-hid"
             if case .clear = textInput { result["textInputMethod"] = "hid-select-all-delete" }

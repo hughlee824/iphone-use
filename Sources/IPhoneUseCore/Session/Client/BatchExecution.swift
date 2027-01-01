@@ -9,7 +9,6 @@ extension SessionClient {
         let plan = try BatchPlan(data)
         return BatchExecution(session: session, cancelled: cancelled) { operation, fields in
             var request = fields
-            // Label, value and progress checks depend on complete candidate visibility.
             if operation != "batch-inspect" { request["includeBatchFrame"] = true }
             return try call(session: session, operation: operation, fields: request)
         }.run(plan, reference: ref.observation)
@@ -18,7 +17,7 @@ extension SessionClient {
 
 // Keep the loop on the caller's side of the session socket. Cancellation leaves at
 // most the current primitive in flight. Each subsequent primitive independently
-// passes normal host admission, including a current observation and live guard.
+// passes normal host admission, using the current observation.
 final class BatchExecution {
     typealias Reply = [String: Any]
     typealias Request = (String, Reply) throws -> Reply
@@ -47,16 +46,11 @@ final class BatchExecution {
         do {
             let frame = try inspect(reference, first: true)
             initial = frame
-            switch plan {
-            case .edit(let edits): try edit(edits, in: frame)
-            case .watch(let tap, let labels): try watch(tap, labels: labels, in: frame)
-            case .find(let container, let label):
-                var find = BatchFind(container: container, label: label)
-                var current = frame
-                while let fields = try find.next(in: current) {
-                    current = try dispatch("swipe", fields, from: current)
-                }
-                completed = 1
+            var current = frame
+            for step in plan.steps {
+                try checkTime()
+                current = try execute(step, from: current, origin: frame)
+                completed += 1
             }
             try checkTime()
             reply["ok"] = true
@@ -85,7 +79,7 @@ final class BatchExecution {
         }
         let frame = try JSONDecoder().decode(BatchFrame.self, from: jsonData(raw))
         guard frame.observation == ref, initial.map({ $0.context == frame.context && $0.screen == frame.screen })
-            ?? true else { throw IPhoneUseError("batch_context_changed", "The display or foreground app changed") }
+            ?? true else { throw IPhoneUseError("batch_context_changed", "The device display changed") }
         if first, let result = reply["result"] as? Reply { latest = ["ok": true, "result": result] }
         try checkTime()
         return frame
@@ -98,7 +92,6 @@ final class BatchExecution {
 
     func dispatch(_ operation: String, _ fields: Reply, from frame: BatchFrame) throws -> BatchFrame {
         try checkTime()
-        guard frame.stable else { throw IPhoneUseError("batch_unstable", "Inspect the unstable screen") }
         latest = nil
         var reply = try request(operation, fields)
         let projection = reply.removeValue(forKey: "batchFrame")
@@ -148,41 +141,20 @@ final class BatchExecution {
             throw failure(observed, "batch_observation_failed")
         }
         if let cutoff, now() >= cutoff {
-            throw IPhoneUseError("batch_wait_timeout", "Expected a unique visible label")
+            throw IPhoneUseError("batch_wait_timeout", "Expected a visible label")
         }
         return try inspect(ref, attached: projection)
     }
 
-    private func watch(_ tap: CGPoint?, labels: [String], in frame: BatchFrame) throws {
-        var current = frame
-        if let tap {
-            guard !frame.elements.contains(where: { $0.label == labels[0] }) else {
-                throw IPhoneUseError("batch_already_visible", "The expected label was already visible")
-            }
-            current = try dispatch("tap", ["reference": frame.observation, "x": tap.x, "y": tap.y], from: frame)
-        }
-        for label in labels {
-            current = try wait(label, from: current)
-            completed += 1
-        }
-    }
-
-    private func wait(_ label: String, from frame: BatchFrame) throws -> BatchFrame {
+    func wait(_ label: String, from frame: BatchFrame) throws -> BatchFrame {
         var current = frame
         let cutoff = now() + 3
         for attempt in 0...4 {
             guard now() < cutoff else { break }
-            let matches = current.elements.filter { $0.label == label && $0.rect != nil }
-            // A wait has no target. Equivalent AX paths at the same visible location
-            // are one piece of evidence, never a license to touch either reference.
-            if let match = matches.first {
-                guard matches.allSatisfy({ $0.rect == match.rect && $0.role == match.role })
-                else { throw IPhoneUseError("batch_ambiguous", "Several labels match") }
-                if current.stable { return current }
-            }
+            if current.elements.contains(where: { $0.label == label && $0.rect != nil }) { return current }
             guard attempt < 4 else { break }
             current = try refresh(after: current, before: cutoff)
         }
-        throw IPhoneUseError("batch_wait_timeout", "Expected a unique visible label")
+        throw IPhoneUseError("batch_wait_timeout", "Expected a visible label")
     }
 }
