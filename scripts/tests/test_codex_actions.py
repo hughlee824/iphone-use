@@ -50,7 +50,7 @@ if command == "connect":
     print(json.dumps({"event": "connection_progress", "requiresUserAction": True, **event}), flush=True)
 if (root / "stderr").exists():
     print((root / "stderr").read_text(), file=sys.stderr)
-if command == "batch" and (root / "pause-batch").exists():
+if command in ("batch", "delegate-codex") and (root / ("pause-" + command)).exists():
     import signal
     def stop(*args):
         (root / "started-cancellation").touch()
@@ -391,17 +391,24 @@ class CodexActionTests(unittest.TestCase):
         fields = catalog["run_local"]["inputSchema"]["properties"]
         self.assertNotIn("model", fields)
         self.assertNotIn("provider", fields)
-        self.assertEqual(fields["limit"]["maximum"], 12)
+        self.assertNotIn("maximum", fields["limit"])
         self.set_reply({"ok": True, "session": SESSION, "next": "review_evidence",
                         "observation": {"ok": True, "result": {"observation": "o2"}}})
         for name, body in [
             ("run_local", {"goal": "Read", "route": ["Catalog"], "queries": ["One", "Two"], "target": "Title",
                            "qualifiers": ["Author"], "reading": "document", "terms": ["End"], "limit": 10}),
             ("resume_local", {"ticket": ticket, "steps": [{"op": "navigate", "text": "Topic"}], "replace": "first"}),
+            ("resume_local", {"ticket": ticket, "steps": [{"op": "query", "text": "Trail", "before": ""}]}),
             ("resume_local", {"ticket": ticket, "steps": [{"op": "select", "text": "o1:e9"}]}),
             ("resume_local", {"ticket": ticket, "steps": [{"op": "select", "text": "o1:e9"}, {"op": "read"}]}),
             ("resume_local", {"ticket": ticket, "steps": [{"op": "point", "text": "New", "x": 9.5, "y": 110}]}),
             ("resume_local", {"ticket": ticket, "steps": [{"op": "refresh"}]}),
+            ("resume_local", {"ticket": ticket, "steps": [{"op": "point", "x": 24, "y": 80},
+                                                            {"op": "refresh"},
+                                                            {"op": "point", "x": 24, "y": 80, "text": ""},
+                                                            {"op": "select", "text": "o1:e3"}]}),
+            ("run_local", {"goal": "Read", "limit": 19, "minimum": 9, "terms": ["label"]}),
+            ("run_local", {"goal": "Read", "terms": ["a"] * 15, "require": ["b"] * 9}),
             ("resume_local", {"ticket": ticket, "steps": [{"op": "read", "limit": 11, "terms": ["Oak"], "minimum": 2}]}),
             ("resume_local", {"ticket": ticket, "steps": [{"op": "read", "terms": ["Hours"], "section": True}]}),
             ("delegate_codex", {"goal": "Find $HOME\nKeep evidence", "app": "Library", "model": "example",
@@ -415,6 +422,55 @@ class CodexActionTests(unittest.TestCase):
             self.assertEqual(args, [name.replace("_", "-"), "o1", "--session=" + SESSION,
                                     "--stdin", *history, "--observe", "--agent-output"])
             self.assertEqual(json.loads(encoded), body)
+
+    def test_read_only_routes_can_extend_past_old_step_limits(self):
+        self.set_reply({"ok": True, "session": SESSION, "next": "review_evidence",
+                        "observation": {"ok": True, "result": {"observation": "o2"}}})
+        labels = [f"Chapter {i}" for i in range(32)] + ["  内容" * 80]
+        steps = [{"op": "navigate", "text": label} for label in labels]
+        steps.extend([{"op": "point", "x": 7, "y": 32}, {"op": "refresh"}, {"op": "select", "text": "o1:e2"}])
+        plans = {"task": {"goal": "Read", "steps": steps},
+                 "run_local": {"goal": "Read", "route": labels, "queries": labels},
+                 "resume_local": {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb", "steps": steps}}
+        catalog = {t["name"]: t["inputSchema"]["properties"] for t in self.rpc("tools/list", {})["tools"]}
+        for name, body in plans.items():
+            for key in {"steps", "route", "queries"}.intersection(body):
+                self.assertNotIn("maxItems", catalog[name][key])
+            result = self.call(name, reference="o1", **body)
+            self.assertFalse(result["isError"])
+            self.assertEqual(json.loads(self.calls()[-1][1]), body)
+
+    def test_task_timeout_travels_in_the_private_request(self):
+        self.set_reply({"ok": True, "session": SESSION, "next": "review_evidence",
+                        "observation": {"ok": True, "result": {"observation": "o2"}}})
+        for name, options in (("delegate_codex", {}), ("task", {"provider": "codex"}), ("run_local", {})):
+            for seconds in (True, 0, -1, "30"):
+                result = self.call(name, reference="o1", goal="Find", timeout_seconds=seconds, **options)
+                self.assertTrue(result["isError"])
+            result = self.call(name, reference="o1", goal="Find", timeout_seconds=450.5, **options)
+            self.assertFalse(result["isError"], result)
+            args, encoded = self.calls()[-1]
+            self.assertNotIn("--timeout-seconds=450.5", args)
+            self.assertEqual(json.loads(encoded), {"goal": "Find", "timeoutSeconds": 450.5, **options})
+
+        args = {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb", "steps": [{"op": "refresh"}]}
+        self.assertFalse(self.call("resume_local", reference="o1", timeout_seconds=22, **args)["isError"])
+        self.assertEqual(json.loads(self.calls()[-1][1]), {"timeoutSeconds": 22, **args})
+
+    def test_empty_search_before_is_an_initial_query_not_a_rewrite(self):
+        catalog = {item["name"]: item for item in self.rpc("tools/list", {})["tools"]}
+        steps = catalog["resume_local"]["inputSchema"]["properties"]["steps"]
+        query = next(s["properties"] for s in steps["items"]["anyOf"] if "before" in s["properties"])
+        self.assertEqual(query["before"], {"type": "string"})
+        self.assertGreater(query["text"]["minLength"], 0)
+        self.set_reply({"ok": True, "session": SESSION, "next": "review_evidence",
+                        "observation": {"ok": True, "result": {"observation": "o2"}}})
+        fields = {"goal": "Find", "queries": ["Trail"]}
+        reply = self.call("run_local", reference="o1", before="", **fields)
+        self.assertFalse(reply["isError"])
+        self.assertEqual(json.loads(self.calls()[-1][1]), {**fields, "before": ""})
+        for value in (" ", None, False):
+            self.assertTrue(self.call("run_local", reference="o1", before=value, **fields)["isError"])
 
     def test_local_images_are_inline_read_only_and_the_live_screen_is_last(self):
         valid = {"observation": "o1", "png": PNG}
@@ -436,8 +492,8 @@ class CodexActionTests(unittest.TestCase):
     def test_local_entry_cannot_delegate_even_on_error(self):
         for extra in [{"provider": "codex"}, {"model": "custom"}, {"effort": "high"}, {"allow_codex": True},
                       {"reading": "unsafe"}, {"route": ["bad\nlabel"]}, {"queries": [None]}, {"limit": True},
-                      {"limit": 13}, {"first": True}, {"before": "old"}, {"require": [""]},
-                      {"minimum": 3}, {"minimum": 9, "terms": ["one"]}, {"minimum": 2, "terms": ["a", "b"]}]:
+                      {"limit": 0}, {"first": True}, {"before": "old"}, {"require": [""]},
+                      {"minimum": 3}, {"minimum": 0, "terms": ["one"]}, {"minimum": 2, "terms": ["a", "b"]}]:
             result = self.call("run_local", reference="o1", goal="Read", **extra)
             self.assertTrue(result["isError"])
             self.assertEqual(result["structuredContent"]["outcome"], "not_dispatched")
@@ -445,7 +501,7 @@ class CodexActionTests(unittest.TestCase):
             self.assertEqual(json.loads(result["content"][0]["text"])["session"], SESSION)
         for extra in [{"ticket": "x", "steps": [{"op": "read"}]},
                       {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb",
-                       "steps": [{"op": "read", "limit": 13}]},
+                       "steps": [{"op": "read", "limit": -1}]},
                       {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb",
                        "steps": [{"op": "read", "terms": ["Oak", "Pine"], "minimum": 2}]},
                       {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb",
@@ -453,7 +509,7 @@ class CodexActionTests(unittest.TestCase):
                       {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb",
                        "steps": [{"op": "select", "text": "o2:e8"}]},
                       {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb",
-                       "steps": [{"op": "read"}, {"op": "point", "text": "Title", "x": 24, "y": 80}]},
+                       "steps": [{"op": "read"}, {"op": "point", "text": "Title", "x": 24}]},
                       {"ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb", "steps": []}]:
             self.assertTrue(self.call("resume_local", reference="o1", **extra)["isError"])
         self.assertTrue(self.call("delegate_codex", reference="o1", goal="Find", model="-config")["isError"])
@@ -463,7 +519,7 @@ class CodexActionTests(unittest.TestCase):
         catalog = {item["name"]: item for item in self.rpc("tools/list", {})["tools"]}
         schema = catalog["task"]["inputSchema"]
         self.assertCountEqual(schema["required"], ["cli_path", "session", "reference", "goal"])
-        self.assertEqual(schema["properties"]["steps"]["maxItems"], 8)
+        self.assertNotIn("maxItems", schema["properties"]["steps"])
         steps = [{"op": "query", "text": "literal $HOME"}, {"op": "read", "limit": 3, "terms": ["end"]}]
         self.set_reply({"ok": False, "session": SESSION, "stopReason": "task_ambiguous", "remaining": steps[1:],
                         "observation": {"ok": True, "result": {"observation": "o2"}}})
@@ -480,7 +536,7 @@ class CodexActionTests(unittest.TestCase):
                       {"steps": [{"op": "read", "limit": True}]}, {"steps": [{"op": "read", "x": 1}]},
                       {"provider": "unknown"}, {"provider": "agent", "allow_codex": True},
                       {"steps": [{"op": "choose", "text": "a", "terms": [None]}]},
-                      {"steps": [{"op": "read"}] * 9}, {"steps": [{"op": "shell"}]}]:
+                      {"steps": [{"op": "read"}] * 5000}, {"steps": [{"op": "shell"}]}]:
             result = self.call("task", reference="o1", goal="Read", **extra)
             self.assertTrue(result["isError"])
         self.assertFalse((self.root / "calls").exists())
@@ -500,10 +556,13 @@ class CodexActionTests(unittest.TestCase):
             self.assertFalse(catalog[name]["annotations"]["idempotentHint"])
         schema = catalog["batch"]["inputSchema"]
         self.assertCountEqual(schema["required"], ["cli_path", "session", "reference", "actions"])
-        self.assertEqual(schema["properties"]["actions"]["maxItems"], 8)
+        self.assertNotIn("maxItems", schema["properties"]["actions"])
         edit = {"op": "type", "field": "e1", "before": "", "text": "中文🙂 $HOME"}
         wait = {"op": "wait", "label": "Next"}
-        groups = [[edit, {**edit, "field": "e2", "before": "test"}], [edit], [wait] * 8,
+        groups = [[edit, {**edit, "field": "e2", "before": "test"}], [edit], [wait] * 13,
+                  [edit, edit, wait, {**edit, "before": edit["text"]}, {**edit, "text": ""}],
+                  [{**edit, "text": "a\nb\tc\u2028d\re"}, {**edit, "text": "文" * 1365}],
+                  [{"op": "tap", "x": 1, "y": 8}] * 2 + [wait, edit],
                   [{"op": "tap", "x": 10.25, "y": 30, "until": "General"}, wait],
                   [{"op": "find", "container": "e2", "label": "General"}]]
         self.set_reply({"ok": True, "session": SESSION, "steps": [{"outcome": "completed"}],
@@ -521,14 +580,9 @@ class CodexActionTests(unittest.TestCase):
         edit = {"op": "type", "field": "e1", "before": "", "text": "sample"}
         wait = {"op": "wait", "label": "Next"}
         tap = {"op": "tap", "x": 10, "y": 30, "until": "Next"}
-        find = {"op": "find", "container": "e2", "label": "Next"}
-        invalid = [[], [wait] * 9, [edit, edit], [edit, wait], [tap, tap], [wait, tap], [find, wait], [wait, find],
-                   [None], [{"op": "send"}], [{**tap, "x": True}], [{**tap, "x": 10 ** 500}],
-                   [{**tap, "until": ""}], [{**tap, "unsafe": True}],
-                   [{**edit, "field": "o1:e1"}], [{**edit, "text": ""}], [{**edit, "text": "\ud800"}],
-                   [{**edit, "text": "one\ntwo"}], [{**edit, "text": "one\rtwo"}],
-                   [{**edit, "text": "one\u2028two"}], [{**edit, "text": "one\ttwo"}],
-                   [{**edit, "before": edit["text"]}], [{**edit, "text": "文" * 1366}],
+        invalid = [[], [None], [{"op": "send"}], [{**tap, "x": True}], [{**tap, "x": 10 ** 500}],
+                   [{**tap, "until": ""}], [{**tap, "unsafe": True}], [{"op": "tap", "x": 0}],
+                   [{**edit, "field": "o1:e1"}], [{**edit, "text": "\ud800"}],
                    [{**edit, "before": None}], [{**wait, "label": "\0"}], [{**tap, "until": "  "}],
                    [{**wait, "label": "文" * 21846}]]
         for actions in invalid:
@@ -562,6 +616,21 @@ class CodexActionTests(unittest.TestCase):
         (self.root / "release-batch").touch()
         self.wait_for_admission()
         self.assertEqual([args[0] for args, _ in self.calls()], ["batch", "observe"])
+
+    def test_cancelled_delegate_stops_planning_and_drains_without_replay(self):
+        (self.root / "pause-delegate-codex").touch()
+        args = {"session": SESSION, "cli_path": str(self.cli), "reference": "o1", "goal": "Read"}
+        self.send("tools/call", {"name": "delegate_codex", "arguments": args})
+        self.wait_started("delegate-codex")
+        self.server.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                            "params": {"requestId": self.seq}}) + "\n")
+        self.server.stdin.flush()
+        self.wait_started("cancellation")
+        self.assertTrue(self.call("tap", reference="o1:e1")["isError"])
+        self.set_reply("obs=o2")
+        (self.root / "release-delegate-codex").touch()
+        self.wait_for_admission()
+        self.assertEqual([args[0] for args, _ in self.calls()], ["delegate-codex", "observe"])
 
     def test_closed_transport_cancels_batch_without_replaying(self):
         (self.root / "stop-on-term").touch()
@@ -646,23 +715,14 @@ class CodexActionTests(unittest.TestCase):
 
     def test_type_distinguishes_focused_replacement_from_explicit_visual_checks(self):
         tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
-        self.assertIn("focused_native_editor", tools["type"]["description"])
-        self.assertIn("focused_insert=eN allows only nonempty insert via oN", tools["type"]["description"])
-        schema = tools["type"]["inputSchema"]
-        fields = schema["properties"]
+        self.assertIn("automatic", tools["type"]["description"])
+        fields = tools["type"]["inputSchema"]["properties"]
         reference = fields["reference"]["description"]
-        for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
-            self.assertIn(flag, reference)
-        self.assertRegex(reference, r"focused_insert=eN.*unobstructed.*nonempty insert only, use oN.*inspect-only")
-        self.assertIn("keyboard_focus_at_capture", reference)
-        self.assertIn("observe again", reference)
+        self.assertIn("directly to the system keyboard even without AX", reference)
+        self.assertIn("oN:eN", reference)
         field = fields["field_rect"]["description"]
-        self.assertIn("visual comparison", field)
-        self.assertRegex(field, r"keyboard is unprepared.*text_prepare.*landscape.*focused AX frame")
-        self.assertIn("new observation", field)
-        self.assertIn("replaces live AX focus checks", field)
-        self.assertIn("pixel tolerance", field)
-        self.assertIn("unchanged text", field)
+        self.assertIn("Optional Standard image comparison", field)
+        self.assertIn("Omit to send directly", field)
         self.assertIn("touch-paste", field)
         self.assertIn("field_rect", fields["caret_rect"]["description"])
         self.assertIn("replace", fields["mode"]["description"])
