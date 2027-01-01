@@ -7,5 +7,5 @@
     "export": "node export-brand-assets.cjs",
     "render": "node render.cjs"
   },
-  "dependencies": { "sharp": "0.35.5" }
+  "dependencies": { "sharp": "0.35.6" }
 }
