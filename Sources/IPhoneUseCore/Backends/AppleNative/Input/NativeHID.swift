@@ -146,13 +146,17 @@ final class NativeHIDAdapter {
     var registeredKeyboard: RegisteredKeyboard?
     var keyboardID: UInt64?
     var keyboardReady = false
+    // A registration can outlive several edits, including text-prepare
+    // requests which have not yet delivered any key to the device.
+    var keyboardUsed = false
+    var clippedEdit: NativeClippedEdit?
     var buttonTransport: NativeTransport?
     var homeDown = false
     var keysDown = false
     var keyboardCleanup: [String: Any]?
     var keyboardStatus: [String: Any] {
         var result: [String: Any] = [
-            "prepared": keyboardReady, "keysMayBeDown": keysDown,
+            "prepared": keyboardReady, "used": keyboardUsed, "keysMayBeDown": keysDown,
             "serviceMayExist": registeredKeyboard?.registrationMayExist ?? false,
             "serviceSource": registeredKeyboard == nil ? "coredevice_builtin" : "rsd_registered",
             "layout": "US usage mapping; active device layout unverified"

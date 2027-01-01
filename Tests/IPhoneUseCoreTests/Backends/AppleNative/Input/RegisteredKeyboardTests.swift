@@ -57,6 +57,29 @@ private final class RegistrationTransport: NativeTransport {
 }
 
 final class RegisteredKeyboardTests: XCTestCase {
+    func testRegistrationIsColdUntilARealKeyAndIsReusedAcrossPreparations() throws {
+        let transport = RegistrationTransport()
+        transport.services = KeyboardTransport().services
+        let hid = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation())
+        try hid.prepare()
+        hid.registeredKeyboard = RegisteredKeyboard(transport: transport)
+        try hid.prepareKeyboard()
+        try hid.prepareKeyboard()
+        XCTAssertFalse(hid.keyboardUsed)
+        XCTAssertTrue(transport.reports.isEmpty)
+        try hid.sendKeys([0xe0])
+        try hid.sendKeys([])
+        XCTAssertFalse(hid.keyboardUsed)
+        _ = try hid.type([[0x04]])
+        try hid.prepareKeyboard()
+        XCTAssertTrue(hid.keyboardUsed)
+        XCTAssertEqual(transport.creations, 1)
+        XCTAssertEqual(transport.reports.count, 4)
+        _ = hid.closeKeyboard()
+        XCTAssertFalse(hid.keyboardUsed)
+        XCTAssertEqual(transport.removals, 1)
+    }
+
     private func prepared(_ old: RegistrationTransport) throws -> NativeHIDAdapter {
         old.services = KeyboardTransport().services
         let input = NativeHIDAdapter(transport: old, cancellation: NativeCancellation())

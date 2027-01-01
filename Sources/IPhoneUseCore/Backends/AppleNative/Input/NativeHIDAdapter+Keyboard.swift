@@ -29,6 +29,7 @@ extension NativeHIDAdapter {
                 keyboardID = try NativeKeyboard.builtInService(in: keyboardInventory())
             }
             keyboardReady = true
+            keyboardUsed = false
             keyboardCleanup = nil
         } catch {
             // A lost or unverifiable creation may leave a keyboard attached until the
@@ -47,6 +48,7 @@ extension NativeHIDAdapter {
     func sendKeys(_ keys: [UInt8]) throws {
         if let registeredKeyboard {
             try registeredKeyboard.send(NativeKeyboard.report(keys, timestamp: clock()))
+            if keys.contains(where: { $0 > 0 && $0 < 0xe0 }) { keyboardUsed = true }
             return
         }
         guard let keyboardID else {
@@ -128,7 +130,7 @@ extension NativeHIDAdapter {
         try pauseKeyboard(gap, checkHealth: health)
     }
 
-    private func pauseKeyboard(_ seconds: Double = 0.025, checkHealth: () throws -> Void) throws {
+    func pauseKeyboard(_ seconds: Double = 0.025, checkHealth: () throws -> Void) throws {
         let until = uptime() + seconds
         while uptime() < until {
             try cancellation.check(); try checkHealth(); wait(min(0.005, max(0, until - uptime())))
@@ -199,6 +201,8 @@ extension NativeHIDAdapter {
     }
     func closeKeyboard() -> [String: Any] {
         if let keyboardCleanup { return keyboardCleanup }
+        keyboardUsed = false
+        clippedEdit = nil
         if let registeredKeyboard {
             let facts = registeredKeyboard.close()
             keyboardReady = false; keyboardID = nil; keyboardCleanup = facts
