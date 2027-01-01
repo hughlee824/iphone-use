@@ -1,29 +1,25 @@
 # Standard-mode text
 
-For approved single-line edits to known native fields, prefer [checked steps](batch.md) when available. They check the expected field value against live AX, verify the resulting value and finish a matching clipboard transaction locally. Inspect the final screenshot. The individual commands below apply when the next step needs a decision or a batch cannot establish the required evidence.
+Use [ordered steps](batch.md) for an explicit `tap` followed by `type` in one call. If you need to decide where to type after the tap, inspect its result first.
 
 Read this once before native text input. Reuse the established executable, execution context, session, keyboard readiness, latest inspected observation and any pending clipboard transaction.
 
 Standard mode registers its USB/RSD keyboard on the first keyboard-backed `type`, `press` or
 `text-prepare`. With `keyboard.requiresMediaStream=false`, leave any preview running during
-input. When preview is off, typing still works. Leave the input method on auto. The keyboard can
-type printable ASCII, select Chinese and literal English from the active system Pinyin keyboard,
-mix these with digits, and insert line breaks in a native multiline editor with a newline key.
+input. When preview is off, typing still works. Leave the input method on auto. The host can switch between available US English
+and Pinyin keyboards, mix these with digits, and insert line breaks in multiline fields with a
+newline key. It attempts to restore the starting keyboard. A requested restoration can still be
+unconfirmed, especially with the Emoji panel.
 Let the host choose candidates. App search suggestions can change and do not confirm text input.
-Unsupported text or layouts can still use paste. By default this replaces the device clipboard and leaves the new text there, even if the app never accepts it. For preservation, set `IPHONE_USE_PRESERVE_CLIPBOARD=1` before launching a new host. Reuse keeps the active host's policy. Check the resulting field.
+Unsupported text, layouts or a spelling that may exceed a visible character limit can use paste. Auto may switch layouts for the first paste on a new keyboard and request restoration. By default paste replaces the device clipboard and leaves the new text there, even if the app never accepts it. For preservation, set `IPHONE_USE_PRESERVE_CLIPBOARD=1` before launching a new host. Reuse keeps the active host's policy. Check the resulting field.
 
 These instructions cover keyboard input. For [touch-paste](touch-paste.md) in either orientation, use `oN` with `insert` and omit all rectangles. Skip keyboard preparation for that method.
 
-## Focused editor in portrait
+## Direct keyboard input
 
-Check `result.support.actionTargets.type` in the existing `connect` receipt. With `focused_native_editor`, use the latest `oN` directly in either case below. Omit `--field-rect` and `--caret-rect`. No separate `text-prepare` is needed.
+A host reporting `system_keyboard` in `result.support.actionTargets.type` sends `type oN` and `press oN` to the active system keyboard in portrait and landscape. No separate `text-prepare` or AX focus reading by the caller is needed. The caller chooses the destination. Check it in the current picture or tree.
 
-- **Complete AX.** Exactly one native editor reports `keyboard_focus=true` and the screenshot confirms the intended field is at least partly visible. With the software keyboard open, AX can mark that editor as covered. The host follows its identity through keyboard registration and checks live focus before typing.
-- **Partial AX with `focused_insert=eN` in the current header.** The host resolved repeated paths to one focused editor. Confirm that editor is the intended field, visible and unobstructed in the screenshot. Use `oN` for nonempty `insert` only, without another observation. The node stays inspect-only. This exception excludes switching fields, `append`, `replace`, clearing and Backspace.
-
-For other AX-based edits, observe again on `ax=partial`, `ax=unavailable`, `refs=inspect_only` or `truncated=true`. Neither `keyboard_focus_at_capture` nor a row showing `keyboard_focus=true` alone enables input on a partial tree. Stop if the new observation still lacks the evidence required for the intended edit. A single `[eN?]` marks unknown visibility for that node only.
-
-The host verifies the foreground editor's identity and focus before sending keys. For clipboard input it checks before and after staging. Focus alone cannot guarantee unchanged text or selection. Before replacing, check the current contents and confirm the task permits overwriting the entire field. If you must guarantee the original text has not changed, stop before overwriting it.
+`ax=partial`, `ax=unavailable`, `truncated=true` and missing focus information can limit what you know. They do not prevent keyboard input. `keyboard_focus_at_capture` and `focused_insert=eN` describe the captured view. `[eN?]` means visibility is uncertain.
 
 Commands follow `iphone-use --session SESSION`. Use `--observe` and `--agent-output` when supported. In Codex use the corresponding plugin tool with the same reference and mode.
 
@@ -36,35 +32,31 @@ Commands follow `iphone-use --session SESSION`. Use `--observe` and `--agent-out
 
 To clear the whole field, prefer empty-string replacement. In Codex, pass `mode="replace"` and an explicit `text=""` to `type`. This selects all and deletes in one call, without a long press, a selection menu or a separate Backspace. Verify the field is empty in the returned observation. If already empty, no edit is needed.
 
-Use `replace` only for whole-field edits. The host normally selects all. It can reuse an existing selection if typing just the changed part produces the requested whole value. `append` requests the end of the document. Verify the result on the returned observation.
+Use `replace` only for whole-field edits. Auto may use `ax-retype-hid` to set the entire value and retype one selected original character. A single Undo may leave the replacement in place. Use explicit `paste` if you need the app to receive one system paste edit. `append` moves to document end. `insert` types at the current selection. Explicit `keys` sends printable US-mapped ASCII through the active layout. Explicit `paste` uses the clipboard.
 
-## Other targets and visual checks
+## Changing focus and visual checks
 
-**Choose a different editor in portrait.** With complete AX and `native_editor_reference` support, use `type oN:eN --text TEXT --observe` without rectangles. If the host needs to tap for focus, AX must confirm visibility and the whole editor must fit on screen. The host checks the location against a fresh screenshot and AX hit test, taps once and confirms focus.
+Standard `type` and `press` take only the current `oN`. To change focus, request `tap oN:eN` or a coordinate tap. Use the new observation ID for the next command. No focus confirmation is required. `press` sends just the requested key. Return can accept a pending IME composition, submit a search or add a newline, depending on the current keyboard.
 
-**Compare the visible field.** Use `type oN --text TEXT --field-rect X,Y,WIDTH,HEIGHT --observe` for landscape keyboard input, hosts offering only `visually_focused_input` for direct typing, or an explicit visual check. With a prepared keyboard, this replaces live AX focus checks with image comparison. The comparison uses pixel tolerance and cannot check offscreen content or guarantee unchanged text. Never switch paths to bypass a required check.
-
-1. Reuse a prepared keyboard. If the keyboard is unprepared, run `text-prepare` first in landscape or when the visible field cannot be matched to a unique, fully onscreen focused AX frame. Direct registration during visual input requires the rectangle to contain that frame, with less than 2 pt extra in each dimension. Do not enlarge the rectangle to make it pass.
-2. After preparation, use the new observation. Confirm the target, focus and contents visually before typing. Measure the complete visible field in screen points. A full-screen AX frame may include the status bar and unrelated controls. Even a scoped `text-prepare --field-rect` cannot pin the field through layout changes.
-3. Only add `--caret-rect` to exclude a visually confirmed blinking caret from the field comparison. Neither rectangle establishes focus.
+To request an image comparison use `type oN --text TEXT --field-rect X,Y,WIDTH,HEIGHT --observe`. This is optional in either orientation. Measure the complete visible field in screen points. Use `--caret-rect` only to exclude a visible blinking caret from that comparison. Pixel similarity cannot prove focus or unchanged text. If you choose to run `text-prepare` first, use its new observation.
 
 ## Verify and finish
 
 Inspect the returned PNG and AX even when the HID outcome is `unknown`. When `observedEditorTextMatches=true`, the same focused editor showed the exact requested value. Continue from that observation if the evidence is clear. Saving or submitting still needs its own evidence. The virtual keyboard sends Command-V for clipboard input. An app can also request clipboard access later, including after a requested restore. If a paste permission dialog appears, resolve it within the user's authorization and inspect the result. Permission approval alone cannot establish that text reached the field. If the editor closed or the text is hidden, use bounded UI recovery to reopen the same draft and verify it without typing again or submitting to test the result.
 
-An `ime-hid` receipt describes keyboard composition. If it stops partway, inspect the current text and candidates before deciding what remains. Never replay uncertain input. Keyboard-only edits have no clipboard transaction.
+An `ime-hid` receipt describes keyboard composition. If it stops partway, inspect the current text and candidates before deciding what remains. `possibleClipping` reports how much spelling appeared and how many requested characters remain. A new edit in the same focused field may use a whole insertion. Never replay uncertain input. Keyboard-only edits have no clipboard transaction.
 
 Keyboard paste with `policy=replace` and `restorePending=false` needs no `text-finish`. Verify the actual field before continuing. When `action.result.pasteboard.restorePending=true` (under `result` without `--observe`), use `text-finish oN --transaction TRANSACTION_ID --agent-output` with the current observation and returned transaction ID **only after seeing the intended text**. This records caller verification and attempts to restore the backup. Inspect its new observation before submitting or editing again. If verification remains impossible, report the uncertainty and disconnect an owned session for pending clipboard cleanup.
 
-Reuse the latest inspected observation. Do not repeat prepare, status or observe solely because another action follows or the observation is older than 30 seconds. Execution revalidates the target.
+Use the latest observation. Inspect the resulting text and keyboard. The executor does not verify that the app accepted the edit.
 
 ## Recover from evidence, once
 
 Registering a hardware keyboard can hide an app's composer. If the editor disappears, inspect the new layout and re-establish focus before typing. If using visual checks, reselect the full field.
 
-- `not_dispatched` means input was not sent. Inspect the attached `observation.phase=pre_input_rejection` frame under its new ID. If a new action needs focus evidence missing from this frame, observe once. Preserve any required visual check.
+- `not_dispatched` means the operation did not send input. Review any attached observation and use its ID for the next decision. Treat a partial edit or uncertain delivery separately.
 - `agentSummary.comparison.fieldMatch=pixels`, `appearance`, or `caret` means the field matched, not that the whole screen or deadline passed. Read `error`, `mismatches`, `preInputDeadlineExceeded` and stage summaries together. A direct pixel match needs no caret exception.
-- If validation rejects input, inspect the attached current PNG when available. If no current image is attached, observe again before choosing a target. Do not assume that re-preparation will fix the rejection, replay unknown input, or raise tolerance to bypass it. Read the full receipt only for an unanswered diagnostic question.
+- If a requested image comparison fails, inspect the current PNG or obtain an observation before deciding how to proceed.
 - For an identified video outside the field, supported preparation/input accepts one `--ignore-rect` in screen points, at most 25% of screen. It must exclude neither any part of the field nor adjacent static controls/task context. Do not expand it into a horizontal strip.
 - A changed layout is new evidence, even when the preceding click returned `unknown`. Reassess the target on the current image. If using visual checks, reselect the complete field and any exclusions. A verified missing effect does not authorize replaying text or a submission. Stop when the effect remains uncertain and there is no safe, evidenced next action.
 - If an image is unavailable or the result remains unclear, recover observation without replaying input. Do not call `text-finish` claiming visual verification before it occurred. If restoration is unconfirmed, preserve transaction facts and follow recovery; do not automatically repeat restoration.

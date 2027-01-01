@@ -4,7 +4,7 @@ import XCTest
 extension NativeObservationWorkerTests {
     private var hitTimeout: String {
         "emit({'event':'closed','error':'private detail','errorKind':'connection',"
-            + "'axFailure':{'stage':'ax.hit_before','reason':'semantic_reply_timeout'},"
+            + "'axFailure':{'stage':'ax.frontmost_before','reason':'semantic_reply_timeout'},"
             + "'cleanup':{'connectionClosed':True,'tunnelClosed':True}})"
     }
 
@@ -25,7 +25,7 @@ extension NativeObservationWorkerTests {
         XCTAssertEqual(result.metadata["axErrorCode"] as? String, "observation_connection_failed")
         let facts = try XCTUnwrap(result.metadata["axReadDiagnostics"] as? [String: Any])
         let first = try XCTUnwrap(facts["firstFailure"] as? [String: Any])
-        XCTAssertEqual(first["stage"] as? String, "ax.hit_before")
+        XCTAssertEqual(first["stage"] as? String, "ax.frontmost_before")
         XCTAssertEqual(first["reason"] as? String, "semantic_reply_timeout")
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(first["elapsedMs"] as? Double), 0)
         let retry = try XCTUnwrap(facts["reconnect"] as? [String: Any])

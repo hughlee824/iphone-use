@@ -65,9 +65,9 @@ extension NativeEditorClipboardTests {
         let host = try makeHost(worker, clipboard: clipboard, transport: transport)
         let capture = try host.backend.observe()
         let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
-        let node = try XCTUnwrap(capture.nodes.first { $0.role == "search_field" })
+        XCTAssertTrue(capture.nodes.contains { $0.role == "search_field" })
         let response = try issue(host, "type-with-method", [
-            "reference": ref + ":" + node.ref, "text": text, "mode": "insert", "textMethod": "paste",
+            "reference": ref, "text": text, "mode": "insert", "textMethod": "paste",
             "expectedText": "", "includeTaskFrame": true, "taskSearchEdit": delegated
         ])
         return (response, transport.reports.count)
@@ -85,22 +85,13 @@ extension NativeEditorClipboardTests {
         XCTAssertEqual(board.writes, 1)
     }
 
-    func testFallbackUsesFreshEditorValidationAndOneASCIISequenceWithoutPaste() throws {
+    func testExplicitPasteIsNeverChangedToASCIITypingAfterBackupFailure() throws {
         let board = TouchPasteTestIO()
         board.unresolvedReads = 3
         let original = board.items
-        let phrase = "Silver Trail"
-        let (reply, count) = try backupEdit(phrase, clipboard: board)
-        let facts = try XCTUnwrap(reply["result"] as? TaskReply)
-        let checks = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
-        XCTAssertEqual(checks.compactMap { $0["stage"] as? String }, ["before_clipboard", "before_input"])
-        XCTAssertTrue(checks.allSatisfy { $0["sameTextResponderConfirmed"] as? Bool == true })
-        XCTAssertEqual(facts["textInputMethod"] as? String, "ascii-hid")
-        XCTAssertEqual(facts["charactersQueued"] as? Int, phrase.utf8.count)
-        XCTAssertEqual(facts["keyboardReleaseQueued"] as? Bool, true)
-        XCTAssertNil(facts["pasteShortcutQueued"])
-        XCTAssertNil(facts["pasteboard"])
-        XCTAssertGreaterThan(count, 0)
+        let (reply, count) = try backupEdit("Silver Trail", clipboard: board)
+        XCTAssertEqual(reply["outcome"] as? String, "not_dispatched")
+        XCTAssertEqual(count, 0)
         XCTAssertEqual(board.reads, 2)
         XCTAssertEqual(board.writes, 0)
         XCTAssertEqual(board.items, original)

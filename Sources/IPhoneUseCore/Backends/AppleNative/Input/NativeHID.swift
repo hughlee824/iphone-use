@@ -60,11 +60,16 @@ struct NativeSwipePlan {
     // Leave short adjustments and explicitly timed drags alone. Scale ordinary long
     // swipes to the original pixel distance so a high-density display doesn't add seconds.
     static func defaultMotion(from start: CGPoint, to end: CGPoint, screenGuard: ScreenGuard) -> SwipeMotion {
-        let screen = screenGuard.context.screen
+        defaultMotion(from: start, to: end, screen: screenGuard.context.screen,
+                      width: screenGuard.pixelWidth, height: screenGuard.pixelHeight)
+    }
+
+    static func defaultMotion(from start: CGPoint, to end: CGPoint, screen: ScreenRect,
+                              width: Int, height: Int) -> SwipeMotion {
         let offsetX = end.x - start.x, offsetY = end.y - start.y
         guard hypot(offsetX, offsetY) >= 120 else { return SwipeMotion() }
-        let pixels = hypot(offsetX * Double(screenGuard.pixelWidth) / screen.width,
-                           offsetY * Double(screenGuard.pixelHeight) / screen.height)
+        let pixels = hypot(offsetX * Double(width) / screen.width,
+                           offsetY * Double(height) / screen.height)
         return SwipeMotion(velocity: min(2500, max(SwipeMotion().velocity, pixels / 0.4)))
     }
 
@@ -78,12 +83,11 @@ struct NativeSwipePlan {
         easeOutForReading = true
     }
 
-    init(gesture: CoordinateGesture, rotation: String = "rot0", reading: Bool = false) throws {
-        try gesture.validate(kind: "swipe")
+    init(resolved gesture: GestureGeometry, rotation: String, reading: Bool) throws {
         guard let end = gesture.end, var motion = gesture.motion else {
             throw ScreenGuard.Failure.invalidGuard
         }
-        let screen = gesture.screenGuard.context.screen
+        let screen = gesture.context.screen
         easeOutForReading = reading && abs(end.x - gesture.start.x) <= 1
             && abs(end.y - gesture.start.y) >= 160 && abs(gesture.start.x - screen.width / 2) <= screen.width * 0.09
             && motion.pressDuration == 0 && motion.holdDuration == 0
@@ -92,8 +96,8 @@ struct NativeSwipePlan {
         self.end = try NativeCoordinateMapper.map(end, screen: screen, rotation: rotation)
         self.motion = motion
         // Native velocity is measured in original screenshot pixels per second.
-        let offsetX = (end.x - gesture.start.x) * Double(gesture.screenGuard.pixelWidth) / screen.width
-        let offsetY = (end.y - gesture.start.y) * Double(gesture.screenGuard.pixelHeight) / screen.height
+        let offsetX = (end.x - gesture.start.x) * Double(gesture.pixelWidth) / screen.width
+        let offsetY = (end.y - gesture.start.y) * Double(gesture.pixelHeight) / screen.height
         movementDuration = max(Self.sampleInterval, hypot(offsetX, offsetY) / motion.velocity)
         guard
             motion.pressDuration + movementDuration + motion.holdDuration
@@ -146,13 +150,17 @@ final class NativeHIDAdapter {
     var registeredKeyboard: RegisteredKeyboard?
     var keyboardID: UInt64?
     var keyboardReady = false
+    // A registration can outlive several edits, including text-prepare
+    // requests which have not yet delivered any key to the device.
+    var keyboardUsed = false
+    var clippedEdit: NativeClippedEdit?
     var buttonTransport: NativeTransport?
     var homeDown = false
     var keysDown = false
     var keyboardCleanup: [String: Any]?
     var keyboardStatus: [String: Any] {
         var result: [String: Any] = [
-            "prepared": keyboardReady, "keysMayBeDown": keysDown,
+            "prepared": keyboardReady, "used": keyboardUsed, "keysMayBeDown": keysDown,
             "serviceMayExist": registeredKeyboard?.registrationMayExist ?? false,
             "serviceSource": registeredKeyboard == nil ? "coredevice_builtin" : "rsd_registered",
             "layout": "US usage mapping; active device layout unverified"

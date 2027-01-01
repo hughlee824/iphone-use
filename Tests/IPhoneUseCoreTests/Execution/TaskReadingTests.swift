@@ -130,17 +130,19 @@ final class TaskReadingTests: XCTestCase {
         XCTAssertEqual(after?["observation"] as? String, "o3")
     }
 
-    func testDragNeedsAClearOriginButDoesNotTapTheReleasePoint() throws {
+    func testDragUsesTheSameGeometryRegardlessOfControlsUnderIt() throws {
         let host = try TaskHarness()
         let start = TaskHarness.row("Adjust", 590, role: "slider")
         let end = TaskHarness.row("Switch", 225, role: "switch")
         let page = TaskPage(host.frame(1, [start, end]), result: [:])
         let move = try TaskScroll(page, step: TaskStep(["op": "read"]), image: nil)
-        XCTAssertFalse(start.box.contains(move.start))
+        XCTAssertTrue(start.box.contains(move.start))
         XCTAssertTrue(end.box.contains(move.end))
         let blocked = TaskPage(host.frame(2, [start, TaskHarness.row("Earlier", 550, role: "switch"),
                                                 TaskHarness.row("Later", 640, role: "slider")]), result: [:])
-        XCTAssertThrowsError(try TaskScroll(blocked, step: TaskStep(["op": "read"]), image: nil))
+        let another = try TaskScroll(blocked, step: TaskStep(["op": "read"]), image: nil)
+        XCTAssertEqual(another.start, move.start)
+        XCTAssertEqual(another.end, move.end)
     }
 
     func testOnlyHeaderOrTimerMovedDoesNotAuthorizeASecondSwipe() throws {

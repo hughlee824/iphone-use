@@ -3,6 +3,12 @@ import IPhoneUseRunnerSupport
 
 enum TaskVisualUse {
     case reading(quiet: Bool), opening, review
+
+    // A keyboard appearing during navigation belongs to the thread.
+    // Show the picture without creating a reading gesture lease.
+    static func arrival(_ image: CapturedObservation, review: Bool) -> Self {
+        review || TaskArrival.showsKeyboard(image) ? .review : .opening
+    }
 }
 
 extension HostRequestExecution {
@@ -97,12 +103,14 @@ extension AppleDeviceBackend {
         let deadline = ProcessInfo.processInfo.systemUptime + 0.5
         let binding = try prepared.observationBinding(identity: (cli.device, generation), deadline: deadline)
         let review = source.visualReview == true
-        let image = try prepared.readFullFrame(binding, deadline: deadline, allowIdle: !review) { proof in
-            if !review && proof.context.keyboardCount > 0 { throw PreviewSampleClient.unavailable }
-        }
+        let first = try prepared.readFullFrame(binding, deadline: deadline, allowIdle: !review) { _ in }
+        let publication = ProcessInfo.processInfo.systemUptime + TaskArrival.publicationWindow
+        let arrival = TaskArrival(screen: source.screen, choosing: review)
+        let image = try prepared.updatedBody(first, binding: binding, for: arrival,
+                                             deadline: publication, check: cancellation.check)
         guard source.canContinueReading(with: image.metadata) else { throw PreviewSampleClient.unavailable }
-        let result = Self.visualFrame(image, lease: lease, use: review ? .review : .opening)
-        try prepared.verifyObservation(binding, frame: image, deadline: deadline)
+        let result = Self.visualFrame(image, lease: lease, use: .arrival(image, review: review))
+        try prepared.verifyObservation(binding, frame: image, deadline: publication)
         guard tapWarmup?.frameForTap()?.state === prepared.state else { throw PreviewSampleClient.unavailable }
         try cancellation.check()
         return result

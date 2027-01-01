@@ -2,6 +2,12 @@ import ArgumentParser
 import Foundation
 import IPhoneUseCore
 
+struct AXTextCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "_ax-text", shouldDisplay: false)
+
+    mutating func run() throws { try AXTextHost.run() }
+}
+
 struct AXAutomationCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "_ax-automation", shouldDisplay: false)
     @Option var device: String

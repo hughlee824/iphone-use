@@ -310,10 +310,14 @@ extension NativeTextPasteboardTests {
         let board = NativeTextPasteboard(
             pasteboardIO: AppleTextPasteboardIO(transport: transport, cancellation: NativeCancellation()))
         try board.stage("direct", sourceObservationID: "o1")
-        let token = try XCTUnwrap(board.stagedTransaction(for: "o1"))
+        let token = try XCTUnwrap(board.status["transactionID"] as? String)
+        XCTAssertEqual(board.status["sourceObservationID"] as? String, "o1")
+        XCTAssertEqual(board.status["preparationPhase"] as? String, "ready")
+        XCTAssertEqual(board.status["ownershipConfirmed"] as? Bool, true)
+        XCTAssertEqual(board.status["writeUncertain"] as? Bool, false)
         XCTAssertEqual(board.status["restorePending"] as? Bool, false)
         XCTAssertEqual(board.status["policy"] as? String, "replace")
-        try board.validateForPaste {}
+        try board.validateForPaste()
         board.endInputAttempt()
         XCTAssertTrue(board.finished)
         XCTAssertNil(board.preflightStatus)
@@ -334,7 +338,8 @@ extension NativeTextPasteboardTests {
             var shortcut = false
             XCTAssertThrowsError(try {
                 try board.stage("message")
-                try board.validateForPaste { clipboard.count += 1 }
+                clipboard.count += 1
+                try board.validateForPaste()
                 shortcut = true
             }())
             XCTAssertFalse(shortcut)

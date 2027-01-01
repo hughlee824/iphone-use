@@ -3,9 +3,11 @@ import os
 from pathlib import Path
 import socket
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 
@@ -14,6 +16,53 @@ CLI = Path(os.environ.get("IPHONE_USE_TEST_CLI", Path(__file__).resolve().parent
 
 @unittest.skipUnless(CLI.is_file(), "Run swift build or swift test before CLI integration tests")
 class ActionObservationCLITests(unittest.TestCase):
+    def test_delegate_drains_the_initial_read_on_cancel_or_timeout(self):
+        for interruption in (signal.SIGTERM, signal.SIGINT, None):
+            with self.subTest(interruption=interruption):
+                self.interrupted_delegate(interruption)
+
+    def interrupted_delegate(self, interruption):
+        with tempfile.TemporaryDirectory(prefix="task-", dir="/private/tmp") as root:
+            session = "s" + "a" * 32
+            directory = Path(root) / session
+            directory.mkdir(mode=0o700)
+            # No genuine planner, credentials or phone. Simulate a cold planner
+            # which would outlive the task if its own wait ignored cancellation.
+            fixture = Path(root) / "codex"
+            fixture.write_text("#!/bin/sh\nexec /bin/sleep 15\n")
+            fixture.chmod(0o700)
+            env = {**os.environ, "IPHONE_USE_STATE_DIR": root, "PATH": root, "CODEX_HOME": root}
+            goal = {"goal": "Read a chart", "timeoutSeconds": 10 if interruption else 0.6}
+            source = Path(root) / "plan"
+            source.write_text(json.dumps(goal))
+            with socket.socket(socket.AF_UNIX) as server, source.open("rb") as plan:
+                server.bind(str(directory / "ipc.sock"))
+                server.listen()
+                server.settimeout(4)
+                command = [str(CLI), "--session", session, "delegate-codex", "o1", "--stdin"]
+                with subprocess.Popen(command, stdin=plan, env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE) as child:
+                    try:
+                        with server.accept()[0] as connection, connection.makefile("rb") as stream:
+                            connection.settimeout(3)
+                            request = json.loads(stream.readline())
+                            self.assertEqual(request["op"], "batch-inspect")
+                            if interruption:
+                                child.send_signal(interruption)
+                            time.sleep(0.12 if interruption else 0.7)
+                            self.assertIsNone(child.poll())
+                            reply = {"id": request["id"], "session": session, "ok": False,
+                                     "error": {"code": "fixture_end"}}
+                            connection.sendall(json.dumps(reply).encode() + b"\n")
+                            output, error = child.communicate(timeout=4)
+                        self.assertTrue(output, error)
+                        expected = "task_cancelled" if interruption else "task_timeout"
+                        self.assertEqual(json.loads(output)["stopReason"], expected)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.wait()
+
     def test_start_local_rejects_an_existing_session_in_either_position(self):
         existing = ["--session", "s" + "a" * 32]
         for args in (existing + ["start-local"], ["start-local"] + existing):
@@ -24,7 +73,8 @@ class ActionObservationCLITests(unittest.TestCase):
                 self.assertIn("without --session", result.stderr)
                 self.assertEqual(result.stdout, "")
 
-    def run_cli(self, args, outcome="completed", refresh=None, capture_ok=True, stdin=None, lose_action=False, attached=None, details=None, action_error=None):
+    def run_cli(self, args, outcome="completed", refresh=None, capture_ok=True, stdin=None, lose_action=False,
+                attached=None, details=None, action_error=None, replies=None):
         with tempfile.TemporaryDirectory(prefix="as-cli-", dir="/private/tmp") as root:
             session = "s" + "a" * 32
             directory = Path(root) / session
@@ -49,7 +99,9 @@ class ActionObservationCLITests(unittest.TestCase):
                                 if lose_action and request["op"] != "observe":
                                     continue
                                 response = {"id": request["id"], "session": session}
-                                if request["op"] == "observe":
+                                if replies is not None:
+                                    response.update(replies[len(requests) - 1])
+                                elif request["op"] == "observe":
                                     response.update(ok=capture_ok, result={"text": "observation=o2 refs=current", "screenshot": "/fixture/o2.png"})
                                     if not capture_ok:
                                         response["error"] = {"code": "capture_failed"}
@@ -135,25 +187,23 @@ class ActionObservationCLITests(unittest.TestCase):
             self.assertEqual(response["result"]["text"], "observation=o2 refs=current")
             self.assertTrue(Path(response["artifacts"]["receipt"]).is_file())
 
-    def test_type_help_distinguishes_editor_identity_from_field_comparison(self):
+    def test_type_help_describes_direct_keyboard_and_optional_comparison(self):
         output = subprocess.check_output([str(CLI), "type", "--help"], text=True, timeout=5)
         help_text = " ".join(output.split())
-        self.assertIn("focused editor's identity", help_text)
-        for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
-            self.assertIn(flag, help_text)
-        self.assertRegex(help_text, r"focused_insert=eN.*unobstructed.*nonempty --mode insert only, use oN.*inspect-only")
-        self.assertIn("keyboard_focus_at_capture", help_text)
-        self.assertIn("observe again", help_text)
-        self.assertIn("complete visible field", help_text)
-        self.assertIn("keyboard input in landscape requires oN with --field-rect", help_text)
+        self.assertIn("Standard takes oN only and types at the current focus, even with partial or missing AX", help_text)
+        self.assertIn("Use tap to change focus, or batch for a tap followed by typing", help_text)
+        self.assertIn("Touch-paste uses oN without rectangles", help_text)
+        self.assertIn("Runner requires a focused oN:eN", help_text)
         field = help_text.rpartition("--field-rect <field-rect>")[2].partition("--caret-rect")[0]
-        self.assertRegex(field, r"keyboard is unprepared.*text-prepare.*landscape.*focused AX frame")
-        self.assertIn("new observation", field)
-        self.assertIn("replaces live AX focus checks", field)
-        self.assertIn("pixel tolerance", field)
-        self.assertIn("unchanged text", field)
-        self.assertIn("touch-paste uses oN without rectangles", help_text)
-        self.assertNotIn("Omit to protect the whole screen", help_text)
+        self.assertIn("Optional visual comparison", field)
+        self.assertIn("visible field rectangle", field)
+        self.assertIn("Omit to send directly, including in landscape", field)
+        press = subprocess.check_output([str(CLI), "press", "--help"], text=True, timeout=5)
+        press_field = " ".join(press.split()).rpartition("--field-rect <field-rect>")[2].partition("--caret-rect")[0]
+        self.assertIn("current system keyboard using oN only", " ".join(press.split()))
+        self.assertEqual(press_field, field)
+        for stale in ("Omit to protect the whole screen", "refs=inspect_only", "requires oN with --field-rect"):
+            self.assertNotIn(stale, help_text)
 
     def test_standard_clear_uses_one_empty_replacement(self):
         for command in ("type", "clear"):
@@ -168,7 +218,36 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertEqual(requests[0]["mode"], "replace")
         self.assertEqual(requests[0]["text"], "")
 
-    def test_explicit_input_primitives_use_new_protocol_once_without_hidden_steps(self):
+    def test_batch_tap_then_type_uses_one_cli_call_and_keeps_independent_delivery_facts(self):
+        def frame(ref):
+            return {"observation": ref, "elements": [], "context": "display", "stable": True,
+                    "screen": {"x": 0, "y": 0, "width": 390, "height": 844}}
+
+        def sent(source, after, **facts):
+            return {"ok": False, "outcome": "unknown", "error": {"code": "native_input_unacknowledged"},
+                    "result": {"sourceObservationID": source, "afterObservationID": after,
+                               "transportStatus": "sent", **facts},
+                    "batchFrame": frame(after), "observation": {"ok": True, "result": {"observation": after}}}
+
+        replies = [{"ok": True, "frame": frame("o1"), "result": {"observation": "o1"}},
+                   sent("o1", "o2", contactReleaseQueued=True),
+                   sent("o2", "o3", keyboardReleaseQueued=True, charactersQueued=1)]
+        steps = [{"op": "tap", "x": 55, "y": 30}, {"op": "type", "text": "木", "mode": "replace"}]
+        code, result, requests = self.run_cli(["batch", "o1", "--stdin", "--observe", "--agent-output"],
+                                              stdin=json.dumps(steps).encode(), replies=replies)
+        self.assertEqual(code, 0, result)
+        self.assertEqual([(r["op"], r["reference"]) for r in requests],
+                         [("batch-inspect", "o1"), ("tap", "o1"), ("type", "o2")])
+        self.assertEqual((requests[1]["x"], requests[1]["y"]), (55, 30))
+        self.assertEqual((requests[2]["text"], requests[2]["mode"]), ("木", "replace"))
+        self.assertNotIn("x", requests[2])
+        self.assertNotIn("target", requests[2])
+        self.assertEqual(result["completed"], 2)
+        self.assertTrue(result["steps"][0]["contactReleaseQueued"])
+        self.assertTrue(result["steps"][1]["keyboardReleaseQueued"])
+        self.assertEqual(result["observation"]["result"]["observation"], "o3")
+
+    def test_explicit_runner_input_primitives_use_new_protocol_once_without_hidden_steps(self):
         for args in (["focus", "o1:e2"], ["clear", "o1:e2"],
                      ["type", "o1:e2", "--text", "once"],
                      ["press", "o1:e2", "--key", "select-all"],
@@ -333,7 +412,7 @@ class ActionObservationCLITests(unittest.TestCase):
         self.assertEqual([r["op"] for r in requests], ["swipe", "observe"])
         self.assertEqual(requests[0]["ignoreRect"], "60,150,180,200")
         self.assertNotIn("maxScreenChange", requests[0])  # The host selects its backend default.
-        self.assertEqual(requests[0]["maxRegionChange"], 0)
+        self.assertNotIn("maxRegionChange", requests[0])
         self.assertNotIn("ignoreRect", requests[1])
 
     def test_default_swipe_keeps_the_default_distinct_from_an_explicit_strict_guard(self):
@@ -343,11 +422,15 @@ class ActionObservationCLITests(unittest.TestCase):
                 code, _, requests = self.run_cli(args + extra)
                 self.assertEqual(code, 0)
                 self.assertEqual([request["op"] for request in requests], ["swipe"])
-                if extra:
+                if "--max-region-change" in extra:
                     self.assertEqual(requests[0]["maxRegionChange"], 0)
                 else:
                     self.assertNotIn("maxRegionChange", requests[0])
-                    self.assertNotIn("maxScreenChange", requests[0])
+                self.assertNotIn("maxScreenChange", requests[0])
+                if "--velocity" in extra:
+                    self.assertEqual(requests[0]["velocity"], 500)
+                if "--protect" in extra:
+                    self.assertEqual(requests[0]["protect"], ["o1:e2"])
 
     def test_app_lifecycle_commands_preserve_unknown_without_replay(self):
         for command in ["terminate", "relaunch"]:

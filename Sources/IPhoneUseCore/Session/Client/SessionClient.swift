@@ -67,19 +67,22 @@ public enum SessionClient {
 
     public static func connectNative(
         device: String, idleTimeout: IdleTimeout, endpointInventory: String? = nil,
-        modeSource: String = "explicit_standard", prewarmPreview: Bool = false, showPreviewViewer: Bool = false
+        modeSource: String = "explicit_standard", prewarmPreview: Bool = false, showPreviewViewer: Bool = false,
+        stop: (() -> IPhoneUseError?)? = nil
     ) throws -> [String: Any] {
         try connect(
             device: device, runnerPath: "", backend: "apple-native", idleTimeout: idleTimeout,
             endpointInventory: endpointInventory.map { URL(fileURLWithPath: $0).standardizedFileURL.path },
-            modeSource: modeSource, prewarmPreview: prewarmPreview, showPreviewViewer: showPreviewViewer)
+            modeSource: modeSource, prewarmPreview: prewarmPreview, showPreviewViewer: showPreviewViewer,
+            stop: stop)
     }
 
     private static func connect(
         device: String, runnerPath: String, backend: String, idleTimeout: IdleTimeout,
         endpointInventory: String? = nil,
         modeSource: String, previewPort: Int? = nil, previewOptional: Bool = false, prewarmPreview: Bool = false,
-        showPreviewViewer: Bool = false, managedPreview: Bool? = nil, onProgress: (([String: Any]) -> Void)? = nil
+        showPreviewViewer: Bool = false, managedPreview: Bool? = nil, onProgress: (([String: Any]) -> Void)? = nil,
+        stop: (() -> IPhoneUseError?)? = nil
     ) throws -> [String: Any] {
         umask(0o077)
         let session = "s" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -114,7 +117,8 @@ public enum SessionClient {
         ])
         do {
             let result = try awaitHost(host, paths: paths, config: config,
-                                       readiness: notify ? handoff : nil, onProgress: onProgress)
+                                       readiness: (notify ? handoff : nil, stop), onProgress: onProgress)
+            if let reason = stop?() { throw reason }
             try SessionStartupHandoff.confirm(handoff)
             return result
         } catch {
@@ -125,13 +129,16 @@ public enum SessionClient {
 
     private static func awaitHost(
         _ host: Process, paths: SessionPaths, config: HostConfiguration,
-        readiness: FileHandle?, onProgress: (([String: Any]) -> Void)?
+        readiness: (handle: FileHandle?, stop: (() -> IPhoneUseError?)?), onProgress: (([String: Any]) -> Void)?
     ) throws -> [String: Any] {
         let session = config.session, device = config.device
         var previousProgress: Data?
         let deadline = ProcessInfo.processInfo.systemUptime + 150
-        let ready = readiness.map { SessionStartupHandoff.waitForReady($0, deadline: deadline) } ?? true
+        let ready = readiness.handle.map {
+            SessionStartupHandoff.waitForReady($0, deadline: deadline, stop: readiness.stop)
+        } ?? true
         while ProcessInfo.processInfo.systemUptime < deadline {
+            if let reason = readiness.stop?() { throw reason }
             if let onProgress,
                 let data = try? Data(
                     contentsOf: paths.directory.appendingPathComponent("connection-progress.json")),
@@ -171,8 +178,13 @@ public enum SessionClient {
             "connect_timeout", "Host did not become ready; cleanup requested. See \(paths.log.path)")
     }
 
+    public static func call(session: String, operation: String, fields: [String: Any] = [:]) throws -> [String: Any] {
+        try call(session: session, operation: operation, fields: fields,
+                 timeout: TextInput.commandTimeout(for: operation, fields: fields))
+    }
+
     public static func call(
-        session: String, operation: String, fields: [String: Any] = [:], timeout: TimeInterval = 75
+        session: String, operation: String, fields: [String: Any] = [:], timeout: TimeInterval
     )
         throws -> [String: Any] {
         try call(paths: SessionPaths(session: session), session: session, operation: operation,

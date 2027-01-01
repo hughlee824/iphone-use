@@ -12,28 +12,61 @@ final class TaskSearchInputTests: XCTestCase {
         return host.frame(index, [input] + keys)
     }
 
-    func testUsesCurrentVisibleKeyboardOnlyForSeparatedOrMixedASCII() throws {
-        let host = try TaskHarness()
-        let grouped = page(host, 1, value: "", keys: ["A B C ", "D E F ", "JKL", "space"])
-        XCTAssertTrue(grouped.needsLiteralSearchPaste(phrase))
-        for term in ["Trail-8B", "Slope2", "87.9", "Ice-cold"] {
-            XCTAssertTrue(grouped.needsLiteralSearchPaste(term))
+    func testInputMethodIsChosenOnceByDeviceEvenWithIncompleteKeyboardLabels() throws {
+        for phrase in ["Trail-8B", "Slope2", "87.9", "Ice-cold", "风景", "🌅", "🧑🏿‍🍳", "Café Bleu", "Silver Cloud"] {
+            let host = try TaskHarness()
+            let grouped = page(host, 1, value: "", keys: ["A B C ", "D E F ", "JKL", "space"])
+            host.replies = try [host.reply(grouped), host.reply(page(host, 2, value: phrase), source: "o1")]
+            let control = try TaskController(entry: .local, fields: ["goal": "Find", "queries": [phrase], "live": true])
+            _ = try host.continuous(control)
+            XCTAssertEqual(host.calls, ["batch-inspect", "type"])
+            XCTAssertEqual(host.fields[1]["text"] as? String, phrase)
+            XCTAssertNil(host.fields[1]["textMethod"])
         }
-        let plain = page(host, 2, value: "", keys: ["A", "B", "C", "1", "2"])
-        XCTAssertFalse(plain.needsLiteralSearchPaste("Trial-8B"))
-        XCTAssertFalse(grouped.needsLiteralSearchPaste("123456"))
-        XCTAssertFalse(grouped.needsLiteralSearchPaste("Silver"))
-        XCTAssertFalse(grouped.needsLiteralSearchPaste("Café Bleu"))
-        for keys in [[], ["A", "B", "C", "space"], ["ABC", "ABC", "ABC", "More", "Done", "Next"]] {
-            XCTAssertFalse(page(host, 2, value: "", keys: keys).needsLiteralSearchPaste(phrase))
-        }
-        let rows = ["ABC", "DEF", "GHI"].map { TaskHarness.row($0, 200) }
-        XCTAssertFalse(host.frame(3, rows).needsLiteralSearchPaste(phrase))
     }
 
     func testPinyinLayoutKeepsMixedQueriesOnAutomaticInputForBothEntries() throws {
         try assertAutomaticQuery("side B7", reports: 9, segments: 4)
         try assertAutomaticQuery("海Blue7", reports: 10, segments: 3)
+    }
+
+    func testDelegatedLiveInputKeepsJoinersAndDecomposedCharactersOnTheWire() throws {
+        let host = try TaskHarness()
+        let text = "👨🏽‍🔧 e\u{301} می\u{200C}روم"
+        let controller = try TaskController(entry: .delegated, fields: ["goal": "Filter by \(text)"])
+        let route = try TaskRoute(["queries": [text], "live": true])
+        controller.routeReady = PreparedRoute(stop: {}, prepare: { route })
+        let planner = TaskPlannerStub()
+        planner.decisions = [TaskDecision(steps: [], note: "Complete", outcome: .answer)]
+        host.replies = try [host.reply(page(host, 1, value: "")), host.reply(page(host, 2, value: text), source: "o1")]
+        _ = try host.continuous(controller, planner: planner)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type"])
+        XCTAssertTrue(try XCTUnwrap(host.fields.last?["text"] as? String).utf8.elementsEqual(text.utf8))
+        XCTAssertNil(host.fields.last?["textMethod"])
+    }
+
+    func testReplacementReceiptPreservesAnEditAcrossAChangedObservationLease() throws {
+        let host = try TaskHarness()
+        let text = "서울 8"
+        func page(_ index: Int, _ value: String) -> TaskPage {
+            var field = TaskHarness.row("Search", 60, role: "search_field", value: value, focused: true)
+            field.identity = "control"
+            var frame = host.frame(index, [field])
+            frame.axLease = "connection-\(index)"
+            return TaskPage(frame, result: [:])
+        }
+        let start = page(1, "old")
+        let field = try XCTUnwrap(start.searchField())
+        for uncertain in [true, false] {
+            var edit = TaskSearchEdit(source: start, field: field, before: "old", text: text)
+            XCTAssertNil(try edit.transaction([
+                "sourceObservationID": "o1", "textInputMethod": "ax-retype-hid", "textMode": "replace",
+                "axValueSent": true, "axSelectionSent": true, "charactersQueued": 1,
+                "transportStatus": "sent", "keyboardReleaseQueued": true, "writeUncertain": uncertain
+            ]))
+            XCTAssertEqual(edit.echo(on: page(2, text))?.value, uncertain ? nil : text)
+            XCTAssertNil(edit.echo(on: page(3, "old")))
+        }
     }
 
     private func assertAutomaticQuery(_ phrase: String, reports: Int, segments: Int) throws {
@@ -83,9 +116,9 @@ final class TaskSearchInputTests: XCTestCase {
         let result = try host.continuous(control)
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish"])
-        XCTAssertEqual(host.fields[1]["textMethod"] as? String, "paste")
+        XCTAssertNil(host.fields[1]["textMethod"])
         XCTAssertEqual(host.fields[1]["text"] as? String, phrase)
-        XCTAssertEqual(host.fields[1]["reference"] as? String, "o1:e1")
+        XCTAssertEqual(host.fields[1]["reference"] as? String, "o1")
         XCTAssertEqual(host.fields[2]["transaction"] as? String, transaction)
         XCTAssertEqual(host.fields[2]["reference"] as? String, "o2")
     }
@@ -103,15 +136,17 @@ final class TaskSearchInputTests: XCTestCase {
         let result = try host.continuous(control)
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type"])
-        XCTAssertEqual(host.fields[1]["textMethod"] as? String, "paste")
+        XCTAssertNil(host.fields[1]["textMethod"])
     }
 
     func testOnlyUntouchedClipboardReadRefusalsHaveNoPendingInput() throws {
         let pending: [TaskReply] = [["restorePending": true], ["ownershipConfirmed": true], ["writeUncertain": true],
                                     ["transactionID": UUID().uuidString], ["preparationPhase": "write_payload"]]
-        let effects: [TaskReply] = [["focusTapQueued": true], ["charactersQueued": 1], ["pasteShortcutQueued": true],
-                                    ["keyboardReleaseQueued": true], ["cleanup": [:]], ["sourceObservationID": "o5"],
-                                    ["transportStatus": "sent"]]
+        let effects: [TaskReply] = [
+            ["contactReleaseQueued": true], ["charactersQueued": 1], ["pasteShortcutQueued": true],
+            ["keyboardReleaseQueued": true], ["cleanup": [:]], ["sourceObservationID": "o5"],
+            ["transportStatus": "sent"]
+        ]
         var cases: [(TaskReply, TaskReply)] = [([:], [:])]
         cases += pending.map { ($0, [:]) }
         cases += effects.map { ([:], $0) }
@@ -148,7 +183,7 @@ final class TaskSearchInputTests: XCTestCase {
             let result = try legacy ? host.run([["op": "query", "text": phrase]]) : host.continuous(control)
             XCTAssertEqual(result["inputUnresolved"] as? Bool, true)
             XCTAssertEqual(host.calls, ["batch-inspect", "type"])
-            XCTAssertEqual(host.fields[1]["textMethod"] as? String, legacy ? nil : "paste")
+            XCTAssertNil(host.fields[1]["textMethod"])
             XCTAssertNil(result["ticket"])
         }
     }

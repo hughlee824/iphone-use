@@ -1,20 +1,6 @@
 import Foundation
 import IPhoneUseRunnerSupport
 
-extension DeviceAction {
-    func matchesEditorValue(_ nodes: [AXNode], editor: NativeTextResponder, empty: Bool) -> Bool {
-        // Custom fields can expose the entire value with textState=unknown.
-        // Use the same representation for composing and submitting.
-        if taskSearchReturn && editor.role != "search_field" {
-            return TaskSearchValue.matches(expectedText, in: nodes, editor: editor)
-        }
-        if let toolbarSearchText {
-            return TaskSearchValue.matches(toolbarSearchText, in: nodes, editor: editor)
-        }
-        return BatchFrame.matchesExpectedText(empty ? "" : expectedText, in: nodes)
-    }
-}
-
 /// A custom toolbar can report its text as "unknown". Only the confirmed
 /// responder can supply the text. An absent value alone never means empty.
 enum TaskSearchValue {
@@ -51,21 +37,14 @@ enum TaskSearchValue {
         }) else { return nil }
         return ""
     }
-
-    static func matches(_ expected: String?, in nodes: [AXNode], editor: NativeTextResponder) -> Bool {
-        guard let expected else { return true }
-        guard let node = AXNode.keyboardFocus(in: nodes), let box = NativeTextResponder.rect(node),
-              editor.field.matches(ScreenRect(box)), let value = current(node, in: nodes) else { return false }
-        return expected.utf8.elementsEqual(value.utf8)
-    }
 }
 
 extension TaskSearchAccessory {
-    static func field(_ editor: AXNode, nodes: [AXNode], rect: CGRect) -> TaskElement? {
-        guard let text = TaskSearchValue.current(editor, in: nodes),
-              let identity = editor.nativeObject?.taskIdentity, text.utf8.count <= 512 else { return nil }
+    static func field(_ editor: AXNode, nodes: [AXNode], rect: CGRect) -> TaskElement {
+        let text = TaskSearchValue.current(editor, in: nodes)
+        let state = text.map { $0.isEmpty ? "empty" : "nonempty" } ?? "unknown"
         return TaskElement(ref: editor.ref, role: editor.role, label: editor.label, rect: ScreenRect(rect),
-                           identifier: editor.identifier, value: text, focused: true,
-                           state: text.isEmpty ? "empty" : "nonempty", identity: identity)
+                           identifier: editor.identifier, value: text, focused: true, state: state,
+                           identity: editor.nativeObject?.taskIdentity)
     }
 }

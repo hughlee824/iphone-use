@@ -35,9 +35,9 @@ When checking for a duplicate, compare the complete requested name and identifyi
 In an open session with `continuous=true` or **Standard continuous: available**, use `run_local` for multi-step read-only work. After mandatory initial checks, make it the **first action** for the whole known route. Keep required separate observations or approval boundaries. Do not split known navigation, searches or scrolling into individual calls. This uses the current Agent and no additional model.
 
 - Codex calls `run_local` with `cli_path`, `session`, current `reference` (`oN`), `goal` and applicable fields below. Include `evidence_dir` when requested. Other clients pass the goal and fields as JSON on stdin to `run-local oN --session SESSION --stdin --observe --agent-output`.
-- Include the app launch in that call when allowed. If you must inspect the destination first, use the screenshot and AX attached to `open`. When they establish the required state, pass that same observation directly to `run_local`. Observe again only for missing or unstable evidence or a required separate check.
+- Include the app launch in that call when allowed. If you must inspect the destination first, use the screenshot and any AX attached to `open`. When the page clearly shows the required state, pass that same observation directly to `run_local`. Observe again only for missing or unstable evidence or a required separate check.
 - Supply `app` to open one authorized app by exact name or ID. `route` lists menu labels in order, including offscreen rows. `queries` lists exact searches and refinements. Use `live:true` for a live filter. `target` opens a result matching that title and optional `qualifiers`. `first:true` allows the first match. Use `reading:"document"` to scroll or `reading:"gallery"` to page through images, plus optional `terms` to collect across screens. Example `{"goal":"Check trail access","route":["Guides"],"queries":["Lake trail"],"target":"Lake trail","reading":"document","terms":["Access"]}`.
-- Omit `limit` for normal reading. If needed, use 1–12 swipes. For a section, use `section:true` and put the heading in `terms`. Inspect the returned evidence before requesting more scrolling.
+- Omit `limit` for normal reading or supply a positive swipe budget. For a section, use `section:true` and put the heading in `terms`. Inspect the returned evidence before requesting more scrolling.
 - Use the full label for a scoped search. If the executor returns `searchControls`, check the labels and positions. Correct only the scope and keep the pending query.
 - Review the returned evidence, final AX and PNG together. For `next=need_decision`, issue `resume_local` on that exact `oN` with `ticket` and corrected `steps`. By default this replaces the first blocked step and continues the rest. For details see [local execution](references/task.md). Never restart a partial plan or replay uncertain input.
 - Use `delegate_codex` only when explicitly requested. For explicit step plans or older CLIs with `task=true` or **Standard task: available**, use `task`. Use individual tools for single actions, state changes and unsupported operations.
@@ -47,17 +47,17 @@ Discover unknown bundle IDs with `apps --query NAME` using the installed display
 | Intent | Command |
 | --- | --- |
 | Open and observe | `open BUNDLE_ID --observe --agent-output` |
-| Tap a Runner element | `tap oN:eN --observe --agent-output` |
+| Tap a current element | `tap oN:eN --observe --agent-output` |
 | Tap a screenshot target | `tap oN --x X --y Y --observe --agent-output` |
 | Capture without input | `observe` |
 | Search cached AX | `inspect oN --query TEXT` |
 | Release an owned session | `disconnect` |
 
-In Standard with `batch=true` or **Standard batch: available**, use [checked steps](references/batch.md) to fill distinct native fields, wait for labels, navigate with an expected label or find a row. Every step must be known and authorized up front. Group fields when only a completed form screenshot is needed. End the batch at each required screenshot, decision or separate approval. Never batch submissions, sends, purchases, deletions or authorization.
+In Standard with `batch=true` or **Standard batch: available**, use [ordered steps](references/batch.md) to combine authorized edits, taps, waits and searches. End the batch at any decision, required screenshot or separate approval. The host sends each step in order, including repeated commands.
 
-For a newly created empty draft or a user-confirmed empty field, use `before=""`. An unfocused placeholder alone cannot establish emptiness. The host checks live `textState=empty` after focus before any text input. For existing text, supply its exact value and confirm permission to replace it.
+To tap and type in one call, use `batch` with `[{"op":"tap","target":"e3"},{"op":"type","text":"Ada"}]`. Use the current element or explicit `x`, `y`. Omit the tap when the intended field already has focus.
 
-Use `--agent-output` only where supported. Read action and observation outcomes separately. **Inspect the attached PNG and AX before the next decision**, including after nonzero exits. Verify the action from that observation. Call read-only `observe` once for each explicitly requested fresh capture. Retry only the image read if delivery failed. `inspect` cannot revive stale references.
+Use `--agent-output` only where supported. Read action and observation outcomes separately. **Inspect the attached PNG and any available AX before the next decision**, including after nonzero exits. Verify the action from that observation. Call read-only `observe` once for each explicitly requested fresh capture. Retry only the image read if delivery failed. `inspect` cannot revive stale references.
 
 - `completed` means execution completed or verified no-op. Check the actual UI result.
 - `prepared` means the clipboard is staged without insertion. If `controlAvailable=false`, stop and follow recovery. Otherwise continue the returned touch-paste workflow.
@@ -68,11 +68,11 @@ Resume pending or partial output on the same handle. Keep execution facts even i
 
 ### Read the screen
 
-AX and PNG share an ID but can differ in time. Use AX for labels, structure and known states, PNG for layout, overlays and missing content. Missing enabled or focus attributes mean unknown. `[e12?]` marks unknown AX visibility. `inspect oN:e12` shows original attributes and hierarchy. Distinguish controls with identical names.
+AX and PNG share an ID but can differ in time. Use AX for labels, structure and known states, PNG for layout, overlays and missing content. If the screenshot clearly shows the starting app, page and any overlays, continue without waiting for a missing tree. A launch receipt alone cannot identify what is visible. Missing enabled or focus attributes mean unknown. `[e12?]` marks unknown AX visibility. `inspect oN:e12` shows original attributes and hierarchy. Distinguish controls with identical names.
 
-Use screenshot-bound coordinates in Standard. Map displayed image pixels to `screen_points`. AX `@x,y,w,h` gives left, top, width and height in absolute screen points even for nested nodes. `clip=` gives exposed rectangles separated by a vertical bar. Confirm visibility and target on the PNG. Reselect after navigation, scrolling or layout changes.
+In Standard use screen points or current element references. Map displayed image pixels to `screen_points`. AX `@x,y,w,h` gives left, top, width and height in absolute points. `clip=` gives exposed rectangles. `refs=current_geometry` on partial AX means a reference with usable bounds can address the current screen. Choose coordinates when the tree omits the intended control.
 
-Keep default guards. For `screen_changed`, `stale_observation`, continuous animation or dynamic taps read [screen guards](references/screen-guards.md). On `stable=false`, inspect the image. `stable_outside_before_ax_pt` and `changed_bounds_pt` describe motion before and during AX acquisition in screen points. `preview_evidence=insufficient` signals missing frame continuity. Observe again when motion or conflicting evidence obscures the target, position or result. Ignore harmless clock animations.
+Standard actions send the chosen coordinates directly. The host does not decide whether the control is suitable, still looks the same, or is enabled. Use [optional image comparisons](references/screen-guards.md) only when the task needs one. `stable=false` and `changed_bounds_pt` describe the observation. Inspect the result and use its new reference for the next action.
 
 For `outputDeferred=true` follow `nextRead` using `inspect oN --output tN --byte-offset N` on the same snapshot. Concatenate `content` fields for exact text. Use current `refs` only. Archived data never authorizes actions. `outputError` signals a delivery failure.
 
@@ -82,13 +82,11 @@ For `outputDeferred=true` follow `nextRead` using `inspect oN --output tN --byte
 
 Read [Runner editing](references/runner-actions.md) for replace, append, clear, selection or keys. Runner has no implicit replace or append. `textMethods: ["touch-paste"]` lists an optional method. Use [touch paste](references/touch-paste.md) only when explicitly requested or direct input is incompatible or lacks a usable AX target. Language, emoji and length alone do not justify fallback.
 
-**Standard** — Read [native text](references/native-text.md) before typing. In portrait with `focused_native_editor`, complete AX and one confirmed focused editor, prefer `type oN` without rectangles or keyboard preparation. Before `replace`, verify contents and permission to overwrite the entire field. Neither focus nor visual checks guarantee unchanged text.
+**Standard** — Read [native text](references/native-text.md) before typing. With `system_keyboard` support use `type oN` or `press oN` in either orientation. The keyboard is prepared automatically. AX focus flags are hints even when `ax=partial`. `ax=unavailable` does not prevent sending input to the active keyboard.
 
-To focus and type in one call in portrait, use `type oN:eN` without rectangles when the session supports `native_editor_reference`, AX is complete and confirms the intended native editor is visible, and the PNG shows the entire field unobstructed. The host checks the target, taps if needed and confirms focus before typing. Inspect the returned observation.
+Standard `type oN` and `press oN` take the current observation ID alone and never tap a field. Check the destination and permission to overwrite before requesting replacement.
 
-With `ax=partial` and `focused_insert=eN` in the current header, confirm the intended focused field is visible and unobstructed in the PNG. For nonempty `insert` only, use `type oN` without rectangles or keyboard preparation. The node stays inspect-only. Otherwise, for AX-based edits, observe again on `ax=partial`, `ax=unavailable`, `refs=inspect_only` or `truncated=true`. `keyboard_focus_at_capture` alone never enables input.
-
-To clear a whole Standard field after those checks, prefer one `type` call with `mode="replace"` and `text=""`. Verify the field is empty in the returned observation. Preserve other text for partial edits. Read [wheels](references/wheels.md) only for picker wheels.
+To clear an authorized whole field, use `mode="replace"` and `text=""`. Verify the field is empty in the result. Use `insert` at the selection or `append` at document end. Clipboard input replaces the device clipboard by default. Never repeat an uncertain edit.
 
 ## Evidence and finish
 

@@ -51,12 +51,6 @@ final class NativeTextPasteboard {
     var available: Bool { finished || (closed == nil && !writeUncertain) }
     var finished: Bool { closed?["pasteboardRestoreAcknowledged"] as? Bool == true }
 
-    func stagedTransaction(for observation: String) -> String? {
-        guard closed == nil, hasAttemptedWrite, !writeUncertain, owned != nil,
-              sourceObservationID == observation, preparationPhase == "ready" else { return nil }
-        return transactionID
-    }
-
     // The manager outlives a completed transaction. Preserve its status for
     // session diagnostics, but never attach an earlier, acknowledged paste
     // to a later input refusal as if it had written the clipboard.
@@ -90,10 +84,6 @@ final class NativeTextPasteboard {
             try checkLifetime()
             return try pasteboardIO.read()
         }
-    }
-
-    var readingOriginal: Bool {
-        preparationPhase == "read_original" && !hasAttemptedWrite && !writeUncertain && owned == nil && original == nil
     }
 
     private func backup(resolveAgain: Bool, beforeWrite: () throws -> Void,
@@ -171,11 +161,11 @@ final class NativeTextPasteboard {
         preparationPhase = "ready"
     }
 
-    func endInputAttempt(awaitingTouch: Bool = false) {
+    func endInputAttempt() {
         confirmationAfter = ProcessInfo.processInfo.systemUptime
-        // A pending menu tap still needs the staged payload for ownership checks.
-        // A keyboard paste needs no further device request in replace mode.
-        if policy == .replace, !awaitingTouch, !writeUncertain { _ = close() }
+        // A standalone tap has no clipboard semantics. Release the payload
+        // after staging unless restoration or an uncertain write still owns it.
+        if policy == .replace, !writeUncertain { _ = close() }
     }
 
     func finish(transaction: String, observedAt: TimeInterval) throws -> [String: Any] {
@@ -196,16 +186,14 @@ final class NativeTextPasteboard {
         return result
     }
 
-    // The clipboard can change while a live editor or the display is being checked.
-    func validateForPaste<T>(_ checkTarget: () throws -> T) throws -> T {
-        let target = try checkTarget()
+    // Verify the payload at the point of issuing the paste shortcut.
+    func validateForPaste() throws {
         do {
             try checkOwnership()
         } catch let conflict as IPhoneUseError where conflict.code == "native_pasteboard_changed" {
             throw ActionFailure(code: conflict.code, description: conflict.description,
                                 possiblyExecuted: false, requiresObservation: true)
         }
-        return target
     }
 
     func checkOwnership() throws {

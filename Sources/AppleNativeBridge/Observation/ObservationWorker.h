@@ -5,11 +5,7 @@
 - (instancetype)initWithGeneration:(NSString *)generation deferAXSubscription:(BOOL)deferAXSubscription;
 @property(nonatomic, readonly) BOOL deferAXSubscription;
 - (BOOL)canStartScreenshotAt:(NSTimeInterval)uptime;
-@property(nonatomic, readonly) NSValue *focusPoint;
-@property(nonatomic, readonly) NSValue *tapPoint;
 @property(nonatomic, readonly) BOOL inputState;
-- (void)awaitFocusFrame;
-@property(nonatomic, readonly) BOOL confirmEditor;
 @property(nonatomic, readonly) NSString *axDemand;
 - (void)ready;
 - (void)readyWithInputStateAvailable:(BOOL)available;

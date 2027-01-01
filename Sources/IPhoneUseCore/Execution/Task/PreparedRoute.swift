@@ -10,6 +10,7 @@ final class PlannerJob<Value> {
     private var result: Result<Value, Error>?
     private let stop: () -> Void
     private let output: PlannerOutput?
+    private(set) var prefersPointFrame = false
 
     init(stop: @escaping () -> Void, output: PlannerOutput? = nil, prepare: @escaping () throws -> Value) {
         self.stop = stop
@@ -45,6 +46,8 @@ final class PlannerJob<Value> {
         if let output, let overlap, !ready(after: 0) {
             output.wait()
             if !ready(after: 0) {
+                // The hint is immutable after the observer wake-up.
+                prefersPointFrame = output.pointHint
                 let began = ProcessInfo.processInfo.systemUptime
                 attempted = Result(catching: overlap)
                 interval = (began, ProcessInfo.processInfo.systemUptime)
@@ -75,7 +78,7 @@ extension PlannerJob where Value == TaskRoute {
 
 extension TaskController {
     /// An invalid intent costs a turn, not the whole delegation. Every
-    /// attempt shares the review budget and the original thread.
+    /// attempt shares the original thread and task deadline.
     func intent(_ job: PreparedRoute, overlap: (() throws -> Void)? = nil,
                 repair: () throws -> PreparedRoute) throws -> TaskRoute {
         var attempt = job
@@ -84,9 +87,6 @@ extension TaskController {
                 let first = attempt === job
                 return try take(attempt, phase: first ? "intent" : "correction", overlap: first ? overlap : nil)
             } catch let error as IPhoneUseError where error.code == "invalid_task" {
-                guard plannerTiming.count < Self.turnLimit else {
-                    throw IPhoneUseError("task_limit", "Reached the planner turn limit while planning")
-                }
                 attempt = try repair()
                 routeReady = attempt
             }
@@ -107,18 +107,22 @@ extension TaskRoute {
     If an initial condition needs your own visual judgment first, leave all steps empty for review.
     route=ordered UI menu labels, excluding app, current page, requested values and search entry.
     afterSelection runs route inside the chosen result. Opening a picker is navigation. Never confirm.
-    queries=exact goal phrases in order. Each opens search, types, submits, saves results. Flags:
-    live for filter-as-you-type or picker, idle for required empty search, literalInput for required
-    typing or forbidden suggestions/history. Within an open named object set route=[], scopeTitle=
+    queries=search phrases in order. For optional lookup set lookupIfMissing and pair the query with
+    its named selection even when later reading media. Open a visible match directly. Flags: live
+    for filter-as-you-type or picker, idle for required empty search, literalInput for required
+    search/input or forbidden suggestions/history. Within an open named object set route=[], scopeTitle=
     exact name, scopeType=singular English container noun, searchLabel=Search plus noun. Else scope=null.
     selection=null unless opening a result. named: exact target and same-row qualifiers. first only if
     permitted. First relevant non-video article: article, literal subject, first=true, short document scan.
-    For visual choice use review or images, target=null, qualifiers=[], first=false. Include gallery
-    scan for reading multiple pictures. scan=null for visible facts. limit=1-12, 11 for deep or absence.
+    For details or comparisons requiring entry visits, selection={"entries":N} where N is the
+    requested count (0 if unspecified), scan=null. Choose on the list later. Each opening reads
+    the entry locally. Do not extract fields or predict titles. For list-only review use review,
+    target=null, qualifiers=[], first=false. For visual media use images with the same defaults. Include gallery
+    scan for reading multiple pictures. scan=null for visible facts. Use a positive limit, e.g. 11 for deep or absence.
     gallery: N-1 moves for first N images. opening: first prose/intro, no terms. document: exact final
     labels as terms. For a section set section=true, terms=heading and aliases, fields=child labels only,
     disclosure=one permitted inline expansion label from fields (never toggle). Else false, [], null.
-    minimum=1 unless 2-8 rows share a literal term. cues=answer-specific evidence, never query words.
+    minimum=1 unless multiple rows share a literal term. cues=answer-specific evidence, never query words.
     """
 
     // Only the private planner protocol groups optional decisions. The
@@ -129,7 +133,7 @@ extension TaskRoute {
         "scan": ["terms", "limit", "minimum", "section", "fields", "disclosure"]
     ]
 
-    private static let flags = ["idle", "literalInput", "live", "afterSelection"]
+    private static let flags = ["idle", "literalInput", "live", "afterSelection", "lookupIfMissing"]
     private static let scanFields = groups["scan", default: []].union(["reading", "cues"])
 
     static var schema: TaskReply {
@@ -149,8 +153,14 @@ extension TaskRoute {
             let properties = fields.filter { names.contains($0.key) }
             for name in names { fields.removeValue(forKey: name) }
             let object: TaskReply = ["type": "object", "properties": properties,
-                                     "required": names.sorted(), "additionalProperties": false]
-            fields[group] = ["anyOf": [object, ["type": "null"]]]
+                                     "required": properties.keys.sorted(), "additionalProperties": false]
+            var shapes: [TaskReply] = [object, ["type": "null"]]
+            if group == "selection" {
+                // Unknown titles need no guesses or generated field descriptions.
+                shapes.insert(["type": "object", "additionalProperties": false, "required": ["entries"],
+                               "properties": ["entries": ["type": "integer"]]], at: 0)
+            }
+            fields[group] = ["anyOf": shapes]
         }
         return ["type": "object", "properties": fields, "required": fields.keys.sorted(), "additionalProperties": false]
     }
@@ -198,7 +208,7 @@ extension CodexTaskPlanner {
         if correcting {
             context["obstacle"] = """
             The previous intent was invalid. No proposed step ran. Provide one corrected intent.
-            Up to 6 menu labels, 4 distinct literal queries, 6 qualifiers, 10 evidence terms.
+            Use only the known route and literal queries. For entry visits use selection={"entries":N}, scan=null.
             Use exact substrings of the goal for queries and target. If the target is not explicit
             use null, first=false and qualifiers=[]. Use minimum=1 and section=false unless needed.
             Preserve required scope. Leave steps empty if you need initial visual review.
@@ -215,22 +225,26 @@ extension CodexTaskPlanner {
 extension TaskRoute {
     static func decode(_ raw: String, goal: String, bounds: String?) throws -> TaskRoute {
         guard raw.utf8.count <= 65_536 else { throw TaskPlan.invalid }
-        let input = try jsonObject(Data(raw.utf8))
+        var input = try jsonObject(Data(raw.utf8))
+        let entries = unpackSelection(&input)
         var fields = try unpack(input)
         let opening = input["flags"] != nil && fields["reading"] as? String == "opening"
         if opening { fields["reading"] = "document" }
         let afterSelection = input["flags"] != nil && fields.removeValue(forKey: "afterSelection") as? Bool == true
         guard isJSONBool(fields["inspectFirst"]), let inspect = fields.removeValue(forKey: "inspectFirst") as? Bool
         else { throw TaskPlan.invalid }
+        let lookup = fields.removeValue(forKey: "lookupIfMissing") as? Bool == true
         var checks = try TaskCriteria(removing: &fields, goal: goal, bounds: bounds)
         var intent = try TaskRoute(fields)
+        intent.itemCount = entries.count
+        intent.itemFields = entries.fields
+        intent.readEntries = entries.read
         intent.openingPassage = opening
         intent.routeAfterSelection = afterSelection
+        intent.lookupIfMissing = lookup
         if intent.section { checks.headings = intent.terms }
         intent.inspectFirst = inspect
         intent.criteria = checks
-        guard intent.queries.allSatisfy({ TaskString.contains(goal, $0) }),
-              intent.target.map({ TaskString.contains(goal, $0) }) ?? true else { throw TaskPlan.invalid }
         return intent
     }
 }

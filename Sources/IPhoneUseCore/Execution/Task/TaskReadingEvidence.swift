@@ -8,7 +8,10 @@ extension TaskExecution {
         let anchor = first || found.adjoinsOpening || !identifiers.isEmpty || found.reason != nil
         controller?.preserve(page, anchor: anchor, opening: found.isOpening)
         guard let reason = found.reason else { return nil }
-        if reason.hasPrefix("short_scroll") && pending.count > 1 { throw Self.reviewBoundary }
+        if pending.count > 1, reason.hasPrefix("short_scroll") || reason == "stationary_body" {
+            controller?.browse.pause(reason, page: page, image: image, step: found.step)
+            return page
+        }
         if reason == "disclosure" || reason == "section_review" {
             return try expandIfNeeded(found.step, on: page, found: &found)
         }
@@ -21,10 +24,9 @@ extension TaskExecution {
     func resumeReading(after failure: IPhoneUseError, on page: TaskPage, gallery: Bool) -> TaskPage? {
         let available = lastFacts["controlAvailable"] as? Bool != false && lastFacts["sessionClosing"] as? Bool != true
         guard available || current?.controlRestoredAfter == .refused,
-              canRecover(failure, from: page), let live = current, !live.frame.hasKeys else { return nil }
+              canRecover(failure, from: page), let live = current else { return nil }
         if gallery {
             live.galleryReview = TaskGalleryIndex.review(from: page, to: live)
-            guard case .confirmed = live.galleryReview else { return nil }
             trace[trace.count - 1]["progress"] = "gallery_rebound_after_refusal"
             return live
         }
@@ -118,11 +120,11 @@ struct TaskReadingEvidence {
     mutating func scanAX(_ page: TaskPage, openingList: Bool = false) -> [TaskReadIdentity] {
         guard step.kind == .read, !step.section, !step.terms.isEmpty, !page.frame.visual else { return [] }
         if step.minimum > 1 {
-            guard page.delegated else { return [] }
+            guard page.continuous else { return [] }
             condition.recordRows(on: page)
             if condition.ready {
                 reason = "terms"
-            } else if openingList, condition.hasListPreview(on: page) {
+            } else if openingList, page.delegated, condition.hasListPreview(on: page) {
                 reason = "list_preview"
             }
             if reason != nil { observations.append(page.frame.observation) }

@@ -13,7 +13,7 @@ final class TaskCorrectionTests: XCTestCase {
     }
 
     private func act(_ operation: TaskReply) throws -> TaskDecision {
-        TaskDecision(steps: [try TaskStep(operation, continuous: true, selection: true)],
+        TaskDecision(steps: [try TaskStep(operation, continuous: true)],
                      note: "Inspect", outcome: .act)
     }
 
@@ -49,7 +49,8 @@ final class TaskCorrectionTests: XCTestCase {
         let controller = try inspect(["route": ["Guides"]])
         let planner = TaskPlannerStub()
         planner.decisions = [
-            try act(["op": "refresh"]),
+            try TaskDecision(steps: [TaskStep(["op": "refresh"])], note: "",
+                             outcome: .act, replace: .insert),
             TaskDecision(steps: [], note: "", outcome: .proceed, sources: ["o2"]),
             TaskDecision(steps: [], note: "Evergreen", outcome: .answer, sources: ["o3"])
         ]
@@ -68,24 +69,22 @@ final class TaskCorrectionTests: XCTestCase {
         XCTAssertNil(planner.contexts[2]["decisionFeedback"])
     }
 
-    func testAnIntentIsNotACompletionGateOrPermissionForUnrelatedInput() throws {
-        for answer in [false, true] {
-            let host = try TaskHarness()
-            let controller = try inspect(["queries": ["guide", "atlas"]])
-            let planner = TaskPlannerStub()
-            let bad = try act(["op": "query", "text": "private"])
-            let visible = TaskDecision(steps: [], note: "Catalog", outcome: .answer, sources: ["o1"])
-            planner.decisions = [answer ? visible : bad,
-                                 TaskDecision(steps: [], note: "Not the authorized library", outcome: .blocked)]
-            host.replies = [try host.reply(host.frame(1, [TaskHarness.row("Catalog", 160)]))]
-            let result = try host.continuous(controller, planner: planner)
-            XCTAssertEqual(result["ok"] as? Bool, answer)
-            XCTAssertEqual(host.calls, ["batch-inspect"])
-            XCTAssertEqual(planner.contexts.count, answer ? 1 : 2)
-            XCTAssertEqual(controller.rejectedPlans, answer ? [] : ["queries"])
-            XCTAssertEqual(planner.contexts.last?["remainingQueries"] as? [String], ["guide", "atlas"])
-            XCTAssertEqual(planner.contexts.last?["decisionFeedback"] == nil, answer)
-        }
+    func testPlannerCanSupplyANewQueryOutsideTheOpeningProposal() throws {
+        let host = try TaskHarness(), planner = TaskPlannerStub()
+        let controller = try inspect(["queries": ["guide", "atlas"]])
+        let bar = TaskHarness.row("Search", 65, role: "search_field", value: "", focused: true)
+        planner.decisions = [
+            try act(["op": "query", "text": "changed", "submit": false]),
+            TaskDecision(steps: [], note: "Catalog", outcome: .answer, sources: ["o2"])
+        ]
+        host.replies = try [host.reply(host.frame(1, [bar])),
+                            host.reply(host.frame(2, [bar]), source: "o1", facts: ["keyboardReleaseQueued": true])]
+        let result = try host.continuous(controller, planner: planner)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type"])
+        XCTAssertEqual(host.fields.last?["text"] as? String, "changed")
+        XCTAssertTrue(controller.rejectedPlans.isEmpty)
+        XCTAssertNil(planner.contexts.last?["decisionFeedback"])
     }
 
     func testInvalidReferenceAllowsOneNewDecisionWithOnlyCurrentEvidence() throws {
@@ -105,7 +104,8 @@ final class TaskCorrectionTests: XCTestCase {
         let result = try host.continuous(controller, planner: planner)
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "tap"])
-        XCTAssertEqual(controller.rejectedPlans, ["selection"])
+        XCTAssertTrue(controller.rejectedPlans.isEmpty)
+        XCTAssertEqual(planner.contexts[1]["obstacleCode"] as? String, "task_target_missing")
         XCTAssertEqual(planner.images, [Data([1]), Data([1]), Data([2])])
     }
 
@@ -115,16 +115,27 @@ final class TaskCorrectionTests: XCTestCase {
             let controller = try inspect(["route": ["Articles"]])
             let planner = TaskPlannerStub()
             let step = try refresh ? act(["op": "refresh"]) : act(["op": "select", "text": "o1:e9"])
-            let last = refresh ? "o3" : "o1"
+            let last = refresh ? "o3" : "o2"
             planner.decisions = [step, step, TaskDecision(steps: [], note: "Articles", outcome: .answer,
                                                           sources: [last])]
-            host.replies = try [host.reply(host.frame(1)), host.reply(host.frame(2)), host.reply(host.frame(3))]
+            let missing: TaskReply = [
+                "ok": false, "outcome": "not_dispatched", "error": ["code": "node_not_captured"],
+                "result": ["sourceObservationID": "o1", "controlAvailable": true, "sessionClosing": false]
+            ]
+            host.replies = try [host.reply(host.frame(1)), refresh ? host.reply(host.frame(2)) : missing,
+                                host.reply(host.frame(refresh ? 3 : 2))]
             let result = try host.continuous(controller, planner: planner)
             XCTAssertEqual(result["ok"] as? Bool, true)
-            XCTAssertEqual(host.calls, refresh ? ["batch-inspect", "observe", "observe"] : ["batch-inspect"])
+            XCTAssertEqual(host.calls,
+                           refresh ? ["batch-inspect", "observe", "observe"] : ["batch-inspect", "tap", "observe"])
             XCTAssertEqual(planner.contexts.count, 3)
             XCTAssertEqual(planner.contexts.last?["observation"] as? String, last)
-            XCTAssertNotNil(planner.contexts.last?["decisionFeedback"])
+            if refresh {
+                XCTAssertNil(planner.contexts.last?["proposedSteps"], "replace=all clears the prior proposal")
+                XCTAssertNil(planner.contexts.last?["decisionFeedback"])
+            } else {
+                XCTAssertNotNil(planner.contexts.last?["obstacleCode"])
+            }
         }
     }
 

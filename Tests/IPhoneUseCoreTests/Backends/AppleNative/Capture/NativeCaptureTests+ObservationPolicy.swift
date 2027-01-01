@@ -162,7 +162,7 @@ extension NativeCaptureTests {
         XCTAssertThrowsError(try NativeInputPreflight.check(
             guard: guardValue, displayID: display.id, displayRotation: display.rotation,
             captureSource: "instruments_screenshot", deadline: budget.requestDeadline,
-            maximumCaptures: 1, budget: budget, capture: { try cli.capture(generation: "test", budget: budget) })) {
+            budget: budget, capture: { try cli.capture(generation: "test", budget: budget) })) {
             let failure = $0 as? ActionFailure
             XCTAssertEqual(failure?.possiblyExecuted, false)
             XCTAssertEqual(failure?.rejectedCapture?.screenshot, black)

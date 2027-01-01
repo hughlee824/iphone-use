@@ -57,7 +57,7 @@ extension TaskPage {
               let box = hint.clear, let image = try? ScreenImage(png: png()),
               (try? TaskSearchAccessory.hasCross(image, box: box, screen: frame.screen)) == true else { return nil }
         let point = CGPoint(x: box.cgRect.midX, y: box.cgRect.midY)
-        guard clear(point) else { return nil }
+        guard frame.bounds.contains(point) else { return nil }
         return TaskTarget(point: point, source: "ime_clear", label: "")
     }
 }

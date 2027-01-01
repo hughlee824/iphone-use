@@ -89,7 +89,7 @@ iphone-use --session "$SESSION" disconnect
 
 如需浏览器预览，运行 `iphone-use --session "$SESSION" preview`。显式启动后预览独立于会话，原会话的自动窗口退出。看完用 `iphone-use --session "$SESSION" preview --stop` 停止自己启动的预览。详见源码仓库的 `docs/local-preview.md`。
 
-标准模式在预览就绪时可以用全尺寸新帧观察，未就绪时直接请求原生截图。动作前须从原观察的图源重新取图核对。脚本可用 `connect --prewarm-preview` 显式启用预热。详见[本地预览](local-preview.md)和[动作前截图来源](screen-guard.md#标准模式的动作前截图来源)。
+标准模式在预览就绪时可以用全尺寸新帧观察，未就绪时直接请求原生截图。显式请求图像比较时才从原观察的图源重新取图。脚本可用 `connect --prewarm-preview` 显式启用预热。详见[本地预览](local-preview.md)和[动作前截图来源](screen-guard.md#标准模式的动作前截图来源)。
 
 触控与键盘注册均无需视频流。预览或录屏时若遇到 `native_media_busy`，请检查 Device Hub 等客户端是否占用媒体流。释放自己占用的资源后，按返回的 `recovery` 处理；需要重连时只断开自己的会话，不关闭他人的全部媒体会话，也不自动重放原动作。解锁、信任和系统授权仍需用户在设备上完成。
 

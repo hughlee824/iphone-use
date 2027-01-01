@@ -76,7 +76,7 @@ final class NativePinchTests: XCTestCase {
     func testBothPathsGuardedAndMappedInThreeOrientations() throws {
         for rotation in ["rot0", "rot90", "rot270"] {
             let gesture = try gesture(rotation: rotation),
-                plan = try NativePinchPlan(gesture: gesture, rotation: rotation)
+                plan = try NativePinchPlan(resolved: GestureGeometry(gesture), rotation: rotation)
             for index in 0..<2 {
                 let point = gesture.pinch!.points(center: gesture.start, ending: false)[index]
                 let mapped = try NativeCoordinateMapper.map(
@@ -99,7 +99,7 @@ final class NativePinchTests: XCTestCase {
         let gesture = try gesture()
         let invalid = CoordinateGesture(
             start: CGPoint(x: 5, y: 200), end: nil, screenGuard: gesture.screenGuard, pinch: gesture.pinch)
-        XCTAssertThrowsError(try NativePinchPlan(gesture: invalid, rotation: "rot0"))
+        XCTAssertThrowsError(try NativePinchPlan(resolved: GestureGeometry(invalid), rotation: "rot0"))
         var wrong = gesture; wrong.pinch = PinchMotion(fromDistance: 80, toDistance: 300, duration: 0.2)
         XCTAssertThrowsError(try wrong.validate(kind: "pinch")) // Different corridor cannot reuse protection.
     }
@@ -115,12 +115,17 @@ final class NativePinchTests: XCTestCase {
             ], screenshot: try screenPNG())
         _ = try cache.store(capture)
         let valid = try action()
-        let resolved = try XCTUnwrap(cache.resolveTarget(for: valid).gesture)
-        try resolved.validate(kind: "pinch")
-        XCTAssertEqual(resolved.screenGuard.regions.count, 2)
-        XCTAssertThrowsError(try cache.resolveTarget(for: action(["x": 30])))
-        XCTAssertThrowsError(
-            try cache.resolveTarget(for: action(["toDistance": Double.greatestFiniteMagnitude])))
+        let resolved = try XCTUnwrap(cache.resolveTarget(for: valid).directGesture)
+        _ = try NativePinchPlan(resolved: resolved, rotation: "rot0")
+        XCTAssertEqual(resolved.regions.count, 2)
+        // Resolve the caller's center unchanged. Only the HID mapper
+        // knows whether both touch contacts can be encoded on this display.
+        for options in [["x": 30.0], ["toDistance": Double.greatestFiniteMagnitude]] {
+            let target = try XCTUnwrap(cache.resolveTarget(for: action(options)).directGesture)
+            XCTAssertThrowsError(try NativePinchPlan(resolved: target, rotation: "rot0")) {
+                XCTAssertEqual(($0 as? IPhoneUseError)?.code, "invalid_screen_point")
+            }
+        }
         _ = try cache.store(capture)
         XCTAssertThrowsError(try cache.resolveTarget(for: valid))
     }
@@ -132,7 +137,7 @@ final class NativePinchTests: XCTestCase {
         try hid.prepare()
         var contacts = 0
         let result = try hid.pinch(
-            NativePinchPlan(gesture: gesture(), rotation: "rot0"),
+            NativePinchPlan(resolved: GestureGeometry(gesture()), rotation: "rot0"),
             onContact: {
                 contacts += 1; XCTAssertEqual(transport.reports.count, 1); XCTAssertEqual(now, 10)
             })
@@ -151,7 +156,7 @@ final class NativePinchTests: XCTestCase {
         XCTAssertTrue(hid.isAvailable)
     }
     func testCancelOrFailedSendReleasesBothAndNeverReplays() throws {
-        let plan = try NativePinchPlan(gesture: gesture(), rotation: "rot0")
+        let plan = try NativePinchPlan(resolved: GestureGeometry(gesture()), rotation: "rot0")
         for mode in ["cancel", "send", "media", "deadline"] {
             for phase in [0, 1, 4] {
                 let transport = PinchTransport(), cancel = NativeCancellation(); var now = 0.0
@@ -187,7 +192,7 @@ final class NativePinchTests: XCTestCase {
         }
     }
     func testFailedReleaseRemainsUncertainAndSlowSendsSkipSamples() throws {
-        let plan = try NativePinchPlan(gesture: gesture(), rotation: "rot0")
+        let plan = try NativePinchPlan(resolved: GestureGeometry(gesture()), rotation: "rot0")
         let transport = PinchTransport(); var now = 0.0
         let hid = NativeHIDAdapter(
             transport: transport, cancellation: NativeCancellation(), wait: { now += $0 }, uptime: { now })

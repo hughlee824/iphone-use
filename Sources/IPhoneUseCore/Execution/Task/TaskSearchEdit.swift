@@ -17,7 +17,6 @@ struct TaskSearchEdit {
     private let before: String
     private let text: String
     private var releasedEdit = false
-    private var directInsert = false
 
     init(source: TaskPage, field: TaskElement, before: String, text: String) {
         observation = source.frame.observation
@@ -40,7 +39,6 @@ struct TaskSearchEdit {
             && facts["sourceObservationID"] as? String == observation
             && facts["keyboardReleaseQueued"] as? Bool == true
             && facts["writeUncertain"] as? Bool != true && facts["cleanup"] == nil
-            && focusedBefore && !before.utf8.elementsEqual(text.utf8)
         guard let raw = facts["pasteboard"] else {
             let typed = keystrokes ?? text
             let method = facts["textInputMethod"] as? String
@@ -48,12 +46,12 @@ struct TaskSearchEdit {
                 && facts["charactersQueued"] as? Int == typed.utf8.count
             let composed = method == "ime-hid" && keystrokes == nil && (facts["charactersQueued"] as? Int ?? 0) > 0
                 && (facts["composition"] as? [String: Int])?["segments"] ?? 0 > 0
-            releasedEdit = released && (ascii || composed)
+            let replaced = method == "ax-retype-hid" && facts["axValueSent"] as? Bool == true
+                && facts["axSelectionSent"] as? Bool == true && facts["charactersQueued"] as? Int == 1
+            releasedEdit = released && (ascii || composed || replaced)
                 && facts["pasteShortcutQueued"] == nil
-                && (before.isEmpty || facts["editingShortcutQueued"] as? Bool == true)
+                && (before.isEmpty || replaced || facts["editingShortcutQueued"] as? Bool == true)
                 && facts["textMode"] as? String == (before.isEmpty ? "insert" : "replace")
-            directInsert = releasedEdit && before.isEmpty && facts["editingShortcutQueued"] as? Bool != true
-                && facts["focusTapQueued"] as? Bool != true
             return nil
         }
         guard let paste = raw as? TaskReply, let receipt = KeyboardPasteReceipt(paste, source: observation) else {
@@ -76,13 +74,13 @@ struct TaskSearchEdit {
                   identity != nil, rect.matches(item.rect), identifier == item.identifier,
                   frame.bounds.contains(item.center), !frame.partial else { return false }
         }
-        guard let identity else { return page.canEditSearch(item) }
+        guard let identity else { return item.isEditor }
         return item.identity == identity
     }
 
-    func echo(on page: TaskPage, delegated: Bool = true) -> TaskElement? {
-        if !delegated {
-            guard let live = try? page.searchField(), live.focused, page.canEditSearch(live), matches(live)
+    func echo(on page: TaskPage, continuous: Bool = true) -> TaskElement? {
+        if !continuous {
+            guard let live = try? page.searchField(), live.focused, live.isEditor, matches(live)
             else { return nil }
             return live
         }
@@ -109,22 +107,56 @@ struct TaskSearchEdit {
     }
 
     func markedEditor(on page: TaskPage) -> TaskElement? {
-        guard releasedEdit, identity != nil,
-              let item = page.frame.searchEcho?.responder ?? (try? page.searchField()),
-              sameEditor(item, on: page), item.state == "nonempty" else { return nil }
+        guard releasedEdit, let item = page.frame.searchEcho?.responder ?? (try? page.searchField()),
+              item.state == "nonempty" else { return nil }
+        // Only bind an unfinished IME transaction to its own responder.
+        // A new command never depends on this optional evidence.
+        if lease == page.frame.axLease, let identity, let other = item.identity, identity != other { return nil }
         return item
-    }
-
-    func joinedEcho(on page: TaskPage) -> TaskElement? {
-        guard directInsert, role == "search_field", identity != nil,
-              let live = try? page.searchField(), sameEditor(live, on: page),
-              live.state == "nonempty", let value = live.value,
-              TaskSearchPhrase.joined(value, matches: text) else { return nil }
-        return live
     }
 
     private func matches(_ item: TaskElement) -> Bool {
         item.state == "nonempty" && item.value?.utf8.elementsEqual(text.utf8) == true
+    }
+
+    /// A short spelling cannot resume the full candidate selection. When
+    /// the same live editor shows the partial effect, the planner can choose
+    /// an independent action. The original receipt stays uncertain.
+    func observedClipping(_ facts: TaskReply, on page: TaskPage) -> Bool {
+        guard let hint = facts["possibleClipping"] as? [String: Int],
+              let committed = hint["committedCharacters"], let letters = hint["retainedLetters"],
+              facts["sourceObservationID"] as? String == observation,
+              facts["afterObservationID"] as? String == page.frame.observation,
+              facts["keyboardReleaseQueued"] as? Bool == true, facts["controlAvailable"] as? Bool == true,
+              facts["sessionClosing"] as? Bool == false, facts["cleanup"] == nil, facts["pasteboard"] == nil,
+              facts["writeUncertain"] as? Bool != true,
+              let item = page.frame.searchEcho?.responder ?? (try? page.searchField()),
+              sameEditor(item, on: page), let visible = item.value, visible != before,
+              committed >= 0, letters > 0, visible.hasPrefix(text.prefix(committed)) else { return false }
+        let marked = visible.dropFirst(committed).filter { $0.isASCII || !$0.isWhitespace }
+        return marked.count == letters && marked.allSatisfy { $0.isASCII && $0.isLetter }
+    }
+
+    /// A native composition can stop while looking for a candidate, after
+    /// all keys were released. Recover the visible spelling only. Neither
+    /// the raw receipt nor this evidence asserts conversion or submission.
+    mutating func interrupted(_ step: TaskStep, facts: TaskReply, on page: TaskPage) -> TaskPendingComposition? {
+        let spelling = TaskSearchKeys.singleWord(text) ? text : TaskSearchKeys.transcription(text)
+        guard let spelling, before.isEmpty, focusedBefore,
+              facts["textInputMethod"] as? String == "ime-hid", facts["textMode"] as? String == "insert",
+              facts["sourceObservationID"] as? String == observation,
+              facts["keyboardReleaseQueued"] as? Bool == true, facts["charactersQueued"] as? Int == spelling.utf8.count,
+              facts["controlAvailable"] as? Bool == true, facts["sessionClosing"] as? Bool == false,
+              facts["writeUncertain"] as? Bool != true, facts["cleanup"] == nil, facts["pasteboard"] == nil,
+              facts["editingShortcutQueued"] as? Bool != true, facts["pasteShortcutQueued"] as? Bool != true,
+              let progress = facts["composition"] as? [String: Int],
+              progress["segments"] == 0, progress["selections"] == 0,
+              progress["touches"] == 0 || facts["contactReleaseQueued"] as? Bool == true else { return nil }
+        releasedEdit = true
+        var input = TaskPendingComposition(step: step, edit: self, spelling: spelling)
+        guard let editor = markedEditor(on: page), input.remaining(in: editor) != nil else { return nil }
+        input.pages = KeyboardPages(expanded: (progress["expansions"] ?? 0) > 0)
+        return input
     }
 
     func delayed(on page: TaskPage) -> Bool {
@@ -137,14 +169,17 @@ struct TaskSearchEdit {
 }
 
 extension TaskExecution {
-    func confirmEdit(_ edit: TaskSearchEdit, on initial: TaskPage, allowReadback: Bool) throws -> TaskPage {
+    func confirmEdit(_ edit: TaskSearchEdit, on initial: TaskPage) throws -> TaskPage {
         var page = initial
         for attempt in 0...1 {
-            if edit.echo(on: page, delegated: controller?.entry == .delegated) != nil {
+            if edit.echo(on: page, continuous: controller != nil) != nil {
                 lastInputUnresolved = false
                 return page
             }
-            guard allowReadback, attempt == 0, edit.delayed(on: page) else { break }
+            // A release on this command is sufficient to continue. Do not
+            // require AX to echo the new value or the old editor identity.
+            if consumeRelease(on: page) || !lastInputUnresolved { return page }
+            guard attempt == 0, edit.delayed(on: page) else { break }
             page = try refresh(page)
         }
         throw IPhoneUseError("task_query_unconfirmed", "Inspect the editor and input receipt. Do not retype.")

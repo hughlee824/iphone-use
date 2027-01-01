@@ -11,33 +11,40 @@ extension TaskExecution {
                 (pending.count == 1 || controller?.review?.steps.count == 1)
             return try refresh(page, for: picture ? .reviewImage : .current)
         case .select, .point:
-            guard let controller else { throw TaskPlan.invalid }
-            let target = try step.locator?.locate(on: page, decision: controller.decisionFrame)
-                ?? page.selection(step, decision: controller.decisionFrame)
-            let after = try tap(target, on: page)
-            return try confirmTransition(from: page, to: after, target: target)
-        case .query: return try query(step, on: full(page))
+            // A private reading image has no address in the input cache.
+            let source = try page.frame.visual ? full(page) : page
+            if step.kind == .select, try ObservationReference(step.text).observation == source.frame.observation {
+                return try tapReference(step, on: source)
+            }
+            let target = try step.locator?.locate(on: source, decision: step.pointSource ?? page)
+                ?? source.selection(step, decision: step.selectedFrom ?? controller?.decisionFrame)
+            return try open(target, on: source)
+        case .query: return try query(step, on: full(page)).page
         case .navigate, .choose: return try navigate(step, on: full(page))
         case .find, .read, .gallery: return try read(step, on: page)
         }
     }
 
+    // The compact task projection is only one view of the host's current
+    // observation. Forward an exact reference even if that view omitted it.
+    private func tapReference(_ step: TaskStep, on page: TaskPage) throws -> TaskPage {
+        let index = trace.count
+        let next = try send("tap", ["reference": step.text], from: page)
+        trace[index]["selection"] = "current_selection"
+        if consumeRelease(on: next) { return next }
+        // A partial receipt can still be explained by the following image.
+        // Never try a second tap or a replacement target.
+        guard let target = try? page.selection(step, decision: nil) else { return next }
+        return try confirmTransition(from: page, to: next, target: target)
+    }
+
     func tap(_ target: TaskTarget, on page: TaskPage) throws -> TaskPage {
         let point = target.point
-        guard !page.frame.visual, page.frame.bounds.contains(point) else { throw Self.noFrame }
-        if let sent = releasedTap, sent.image == page.frame.digest,
-           abs(sent.point.x - point.x) <= 4, abs(sent.point.y - point.y) <= 4 {
-            // This *proposal* sent nothing. Keep the original receipt and
-            // exclude only that tap, so another route remains possible.
-            throw IPhoneUseError("task_navigation_unconfirmed", "Already tapped here. Inspect the view without replay.")
-        }
+        guard !page.frame.visual else { throw Self.noFrame }
         let index = trace.count
         let result = try send("tap", ["x": point.x, "y": point.y], from: page)
         trace[index]["selection"] = target.source
         _ = consumeRelease(on: result)
-        if page.delegated, trace[index]["outcome"] as? String == "unknown", result.frame.digest == page.frame.digest {
-            releasedTap = (page.frame.digest, point)
-        }
         return result
     }
 
@@ -45,14 +52,13 @@ extension TaskExecution {
         var page = source
         // A pending typeahead row can have the same name as the item
         // about to load. Resolve the actual item on the result page.
-        let resultsOnly = page.delegated && step.kind == .choose
+        let resultsOnly = controller != nil && step.kind == .choose
         var target = try resolved ?? page.target(step, resultsOnly: resultsOnly)
         // Fetch only if essential information was absent during a transition.
-        if target == nil && needsResultRead(step, page: page) {
-            let prior = page
+        for attempt in 0..<2 where target == nil {
+            guard needsResultRead(step, page: page, first: attempt == 0) else { break }
             page = try refresh(page, for: step.kind == .choose && submitted != nil ? .searchResult : .current)
-            try checkResultScope(step, from: prior, to: page)
-            if let controller, page.delegated, step.kind == .choose {
+            if let controller, step.kind == .choose {
                 try remember(page, controller: controller)
             }
             target = try page.target(step, resultsOnly: resultsOnly)
@@ -63,49 +69,34 @@ extension TaskExecution {
         }
         guard let target else { throw TaskTarget.missing }
         do {
-            return try open(target, for: step, on: page)
+            return try open(target, on: page)
         } catch let failure as IPhoneUseError {
             // A local seek or results read can change the page before
             // dispatch. Recover against the actual tap source once.
-            guard let controller, controller.entry == .delegated,
-                  canRecover(failure, from: page), let fresh = current else { throw failure }
-            try checkResultScope(step, from: page, to: fresh)
+            guard let controller, canRecover(failure, from: page), let fresh = current else { throw failure }
             try remember(fresh, controller: controller)
-            if step.kind == .navigate, fresh.showsTitle(step.text) { return fresh }
             guard let live = try fresh.target(step, resultsOnly: resultsOnly) else { throw TaskTarget.missing }
-            return try open(live, for: step, on: fresh)
+            return try open(live, on: fresh)
         }
     }
 
-    private func checkResultScope(_ step: TaskStep, from prior: TaskPage, to page: TaskPage) throws {
-        if page.delegated { return }
-        if step.kind == .choose, let submitted, controller?.issued.contains(submitted) == true,
-           prior.showsQuery(submitted), !page.showsQuery(submitted) {
-            throw IPhoneUseError("task_query_changed", "Confirm the results before choosing a row")
-        }
-    }
-
-    private func open(_ target: TaskTarget, for step: TaskStep, on page: TaskPage) throws -> TaskPage {
-        if controller != nil, !page.delegated, step.kind == .navigate, TaskTarget.isSearch(step.text),
-           pending.dropFirst().first?.kind == .query {
-            try page.checkScope(of: target)
-        }
+    private func open(_ target: TaskTarget, on page: TaskPage) throws -> TaskPage {
         let next = try tap(target, on: page)
         return try confirmTransition(from: page, to: next, target: target)
     }
 
-    private func needsResultRead(_ step: TaskStep, page: TaskPage) -> Bool {
-        if step.kind == .choose, controller?.entry == .delegated,
-           let submitted, page.showsQuery(submitted), !page.waitingForBody(of: submitted) {
-            // Review this actual result set. Reading it again cannot resolve
-            // semantic ranking or choose between two plausible candidates.
-            return page.frame.elements.contains { ["progress_indicator", "activity_indicator"].contains($0.role) }
+    private func needsResultRead(_ step: TaskStep, page: TaskPage, first: Bool) -> Bool {
+        if step.kind == .choose, let submitted {
+            if page.waitingForBody(of: submitted) { return true }
+            if first, page.frame.elements.contains(where: { $0.searchCaption != nil }) { return true }
         }
-        return page.frame.partial || !page.frame.stable || step.kind == .choose
+        return first && (!page.frame.stable || page.frame.elements.contains {
+            ["progress_indicator", "activity_indicator"].contains($0.role)
+        })
     }
 
     func confirmTransition(from page: TaskPage, to next: TaskPage, target: TaskTarget) throws -> TaskPage {
-        if page.delegated, !lastInputUnresolved { return next }
+        if !lastInputUnresolved { return next }
         var result = next
         for attempt in 0...1 {
             let old = page.frame
@@ -129,14 +120,17 @@ extension TaskExecution {
     /// the next, distinct operation. Keep the device's unknown outcome intact.
     /// A lost connection or missing receipt still needs recovery evidence.
     func consumeRelease(on page: TaskPage) -> Bool {
-        guard page.delegated, page.controlRestoredAfter == nil,
-              lastFacts["afterObservationID"] as? String == page.frame.observation,
-              lastFacts["cleanup"] == nil, lastFacts["transportStatus"] as? String == "sent",
-              lastFacts["writeUncertain"] as? Bool != true,
-              lastFacts["contactReleaseQueued"] as? Bool == true || lastFacts["keyboardReleaseQueued"] as? Bool == true
-        else { return false }
+        guard releasedInput(on: page) else { return false }
         lastInputUnresolved = false
         return true
+    }
+
+    func releasedInput(on page: TaskPage) -> Bool {
+        page.controlRestoredAfter == nil && lastFacts["afterObservationID"] as? String == page.frame.observation
+            && lastFacts["cleanup"] == nil && lastFacts["transportStatus"] as? String == "sent"
+            && lastFacts["writeUncertain"] as? Bool != true
+            && (lastFacts["contactReleaseQueued"] as? Bool == true
+                || lastFacts["keyboardReleaseQueued"] as? Bool == true)
     }
 
     // A selected tab may remain on screen. A newly visible destination can
@@ -178,12 +172,11 @@ extension TaskExecution {
     }
 
     static func canReobserve(_ failure: IPhoneUseError) -> Bool {
-        ["native_keyboard_focus_unverified", "screen_changed", "target_region_changed", "stale_observation"]
-            .contains(failure.code)
+        ["screen_changed", "target_region_changed", "stale_observation"].contains(failure.code)
     }
 
     /// Re-resolve only after a positively refused preflight. In particular,
-    /// a queued focus tap, paste, press or transport timeout is never repeated.
+    /// a queued tap, paste, press or transport timeout is never repeated.
     func canRecover(_ failure: IPhoneUseError, from page: TaskPage) -> Bool {
         let refused = trace.last { $0["op"] as? String != "observe" }
         let restored = current?.controlRestoredAfter == .refused && refused?["taskControlLoss"] as? String == "refused"
@@ -191,7 +184,7 @@ extension TaskExecution {
         let tied = source == page.frame.observation || (source == nil &&
             refused?["rejectedObservationID"] as? String == current?.frame.observation)
         guard (Self.canReobserve(failure) && tied) || restored, refused?["outcome"] as? String == "not_dispatched",
-            !lastInputUnresolved, lastFacts["focusTapQueued"] as? Bool != true,
+            !lastInputUnresolved,
             lastFacts["pasteboard"] == nil, lastFacts["transportStatus"] as? String != "sent",
             let fresh = current, fresh !== page, fresh.frame.display == page.frame.display,
             fresh.frame.bundle == scope, !fresh.frame.visual, !fresh.frame.interrupted else { return false }

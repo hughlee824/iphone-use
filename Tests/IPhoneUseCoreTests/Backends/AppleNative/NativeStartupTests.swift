@@ -46,6 +46,24 @@ final class NativeStartupTests: XCTestCase {
         for _ in 0...1 { XCTAssertEqual(finished.wait(timeout: .now()), .success) }
     }
 
+    func testLaunchCanUseUnownedPixelsWithoutClaimingAnApplicationMatch() {
+        let meta: TaskReply = ["axScope": "application", "scope": "screen", "axStatus": "unavailable"]
+        func shot(_ more: TaskReply = [:]) -> CapturedObservation {
+            CapturedObservation(nodes: [], metadata: meta.merging(more) { _, new in new }, screenshot: Data([1]))
+        }
+        XCTAssertFalse(LaunchObservation.matches(shot(), bundle: "target"))
+        XCTAssertTrue(LaunchObservation.usable(shot(), for: "target"))
+        let plain = CapturedObservation(nodes: [], metadata: ["scope": "screen",
+            "observationAcquisition": ["strategy": "single_screenshot"]], screenshot: Data([1]))
+        XCTAssertTrue(LaunchObservation.usable(plain, for: "target"))
+        let guardImage = CapturedObservation(nodes: [], metadata: ["scope": "screen"], screenshot: Data([1]))
+        XCTAssertFalse(LaunchObservation.usable(guardImage, for: "target"))
+        for extra: TaskReply in [["foregroundBundleId": "other"], ["sourceBundleId": "other"],
+                                 ["scope": "window"], ["readingLease": "borrowed"], ["reviewLease": "image"]] {
+            XCTAssertFalse(LaunchObservation.usable(shot(extra), for: "target"))
+        }
+    }
+
     func testDelayedPreviewCannotMaskFailedNativeReadOrClaimWrongApp() throws {
         let gate = DispatchSemaphore(value: 0)
         let metadata: TaskReply = ["axScope": "application", "axApplicationBundleId": "target",

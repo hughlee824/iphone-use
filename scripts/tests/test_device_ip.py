@@ -54,6 +54,9 @@ class DeviceIPTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("wire_checksum", result.stderr)
 
+    def test_unreadable_ax_notifications_do_not_consume_a_reply(self):
+        subprocess.run([str(self.deadlines), "notifications"], check=True, timeout=8)
+
     def test_production_ax_call_and_read_deadlines(self):
         for mode in ("recovered", "call-timeout", "read-timeout"):
             with self.subTest(mode=mode):

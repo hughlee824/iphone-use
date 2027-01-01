@@ -5,8 +5,7 @@ extension TaskPage {
     /// supplies both its identity and its kind. Mere image thumbnails do
     /// not distinguish a video from a document.
     func rankedResult(_ step: TaskStep) throws -> TaskTarget? {
-        guard step.resultKind == .article, step.first, !frame.interrupted,
-              delegated || (!frame.hasKeys && !frame.partial) else { throw TaskTarget.ambiguous }
+        guard step.resultKind == .article, step.first else { throw TaskTarget.ambiguous }
         let matches = frame.elements.filter { row in
             !row.isEditor && !row.header(in: frame.bounds) && row.box.midY > frame.bounds.height * 0.12
                 && TaskString.contains(row.label, step.text)
@@ -16,9 +15,6 @@ extension TaskPage {
             ($0.box.minY, $0.box.minX) < ($1.box.minY, $1.box.minX)
         }
         for item in preferredResults(ordered, step: step, label: \.label, box: \.box) {
-            guard frame.bounds.contains(item.box), !item.changesState,
-                  item.box.height < frame.bounds.height * 0.6 else { throw TaskTarget.ambiguous }
-            if sponsored(item.box) { continue }
             switch Self.documentType(item) {
             case .skip: continue
             case .unknown: throw TaskTarget.ambiguous

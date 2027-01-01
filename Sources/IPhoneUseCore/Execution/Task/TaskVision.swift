@@ -106,7 +106,8 @@ struct TaskVision {
     static func bodySample(_ image: ScreenImage, screen: ScreenRect) throws -> Data {
         let crop = CGRect(x: 0.04 * screen.width, y: 0.17 * screen.height,
                           width: 0.92 * screen.width, height: 0.66 * screen.height)
-        return try image.rgb(rect: ScreenRect(crop), screen: screen, columns: 72, rows: 120)
+        return try image.rgb(rect: ScreenRect(crop), screen: screen,
+                             columns: TaskArrival.width, rows: TaskArrival.height)
     }
 
     static func sample(_ image: ScreenImage, screen: ScreenRect, lines: [TaskLine]?) throws -> Self {
@@ -170,6 +171,7 @@ final class TaskPage {
     }
     private let reader: Reader
     let delegated: Bool
+    let continuous: Bool
     private let cache: TaskRecognitionCache?
     private lazy var image: Result<Data, Error> = Result {
         guard let path = result["screenshot"] as? String else {
@@ -199,17 +201,15 @@ final class TaskPage {
     private var recognized: TaskVision?
     var latinDocument = false
     var readingSample: TaskVision?
+    var bodyUpdated = false
     var lookupSupplemented = false
     var galleryReview: TaskGalleryIndex.Review?
     var priorGalleryBody: Data?
-    // A hardware keyboard can hide the software keys after an edit. Only a
-    // matching input receipt may attach the resulting value for submission.
+    // Soft keys can disappear before the first character when HID attaches.
+    // Both projections describe the same editable search surface.
     var confirmedEcho: TaskSearchAccessory?
-    var refinement: TaskSearchAccessory?
-    var editingHint: TaskSearchAccessory? { frame.searchHint ?? refinement }
-    var verifiedSearchButton: CGRect?
+    var editingHint: TaskSearchAccessory? { frame.searchHint ?? frame.searchEcho }
     var enteredSearch: TaskElement?
-    var reviewedNavigation: TaskNavigationDecision?
     lazy var nativeSearch = Result { try resolveSearchField() }
     var controlRestoredAfter: TaskControlLoss?
     private var waited: UInt64 = 0
@@ -283,13 +283,14 @@ final class TaskPage {
     init(_ frame: TaskFrame, result: [String: Any], controller: TaskController? = nil,
          reader: @escaping Reader = TaskVision.read) {
         var snapshot = frame
-        if controller?.entry == .delegated, snapshot.applicationSheet == true, snapshot.bundle != nil {
+        if controller != nil, snapshot.applicationSheet == true, snapshot.bundle != nil {
             snapshot.interrupted = false
         }
         self.frame = snapshot
         self.result = result
         self.delegated = controller?.entry == .delegated
-        self.cache = delegated ? controller?.recognition : nil
+        self.continuous = controller != nil
+        self.cache = controller?.recognition
         self.reader = reader
     }
 

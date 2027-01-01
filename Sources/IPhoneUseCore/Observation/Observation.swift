@@ -24,6 +24,7 @@ struct AXNode {
 // Only known reasons may appear in compact output or session diagnostics.
 enum PartialAXReason: String {
     case visualReview = "visual_review"
+    case visualPoint = "visual_point"
     case applicationOnly = "application_only"
     case missing = "candidate_result_missing"
     case duplicate = "candidate_identity_duplicate"
@@ -85,10 +86,12 @@ struct ObservationReference {
     let observation: String
     let node: Int?
 
-    init(_ value: String) throws {
-        guard value.range(of: "^o[1-9][0-9]*(?::e[1-9][0-9]*)?$", options: .regularExpression) != nil else {
-            throw IPhoneUseError(
-                "invalid_reference", "Use an observation or element reference, such as o1 or o1:e2")
+    init(_ value: String, observationOnly: Bool = false) throws {
+        let format = observationOnly ? #"^o[1-9][0-9]*\z"# : #"^o[1-9][0-9]*(?::e[1-9][0-9]*)?$"#
+        guard value.range(of: format, options: .regularExpression) != nil else {
+            throw IPhoneUseError("invalid_reference", observationOnly
+                ? "Use the current observation oN. Send a separate tap to change focus."
+                : "Use an observation or element reference, such as o1 or o1:e2")
         }
         let parts = value.split(separator: ":")
         observation = String(parts[0])

@@ -9,10 +9,15 @@ struct KeyboardPages {
         case scroll(ScreenRect)
     }
 
-    private var expanded = false
+    private var expanded: Bool
     private var visited = Set<[String]>()
 
-    mutating func next(in keyboard: SystemKeyboard) -> Movement? {
+    init(expanded: Bool = false) { self.expanded = expanded }
+
+    mutating func next(in keyboard: SystemKeyboard, literal: Bool) -> Movement? {
+        // The original Latin spelling may be clipped in the strip. A single
+        // expansion can reveal it. Later pages are phonetic conversions.
+        if literal && (expanded || keyboard.grid != nil || !keyboard.numbered) { return nil }
         if let grid = keyboard.grid, let cells = keyboard.cells, !cells.isEmpty {
             guard visited.count < 8, visited.insert(cells.map(\.word)).inserted else { return nil }
             return .scroll(grid)

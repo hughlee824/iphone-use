@@ -32,42 +32,14 @@ final class NativeGallerySurfaceTests: XCTestCase {
         ], screenshot: try screenPNG(patches: patches))
     }
 
-    private func check(_ change: String, source: String = "", task: Bool = true,
-                       options: TaskReply = [:]) throws -> ScreenGuard.Check {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let cache = ObservationCache(directory: url)
-        _ = try cache.store(frame(change: source))
-        let args: TaskReply = ["reference": "o1", "fromX": 290, "fromY": 358, "toX": 110, "toY": 358]
-        let action = try DeviceAction(operation: "swipe", request: args.merging(options) { $1 }, allowScreenText: true)
-        let target = try cache.resolveTarget(for: action, readingLease: task ? UUID().uuidString : nil)
-        let gesture = try XCTUnwrap(target.gesture)
-        let validation = try NativeGestureValidation(action: action, gesture: gesture, gallery: target.gallerySurface)
-        let guardValue = gesture.screenGuard
-        let image = try ScreenImage(png: frame(change: change).screenshot)
-        var check = try guardValue.check(image: image, context: screenTestContext())
-        validation.apply(to: &check, baseline: guardValue, image: image)
-        return check
-    }
-
-    func testMovingImageUsesItsSurroundingsOnlyForTaskReading() throws {
-        let moved = try check("moving")
-        XCTAssertTrue(moved.accepted)
-        XCTAssertGreaterThan(moved.regionChanges[0], 0.05)
-        XCTAssertEqual(moved.diagnosticOnlyRegions.sorted(), [0, 1])
-        XCTAssertFalse(try check("moving", task: false).accepted)
-        XCTAssertFalse(try check("moving", options: ["maxRegionChange": 0.0]).accepted)
-        XCTAssertFalse(try check("moving", options: ["maxScreenChange": 0.1]).accepted)
-        XCTAssertFalse(try check("moving", options: ["velocity": 500]).accepted)
-        for change in ["replace", "header", "footer"] {
-            XCTAssertFalse(try check(change).accepted, change)
-        }
-    }
-
-    func testBlockedOriginAndMissingContextKeepTheOriginalGuard() throws {
-        XCTAssertFalse(try check("moving", source: "blank").accepted)
-        for kind in ["sheet", "alert", "key", "button", "slider", "text_view", "partial"] {
-            XCTAssertFalse(try check("", source: kind).accepted, kind)
+    func testMovingContentCanBeTrackedWithoutGatingGestures() throws {
+        let original = try frame()
+        let bounds = screenTestContext().screen
+        let pane = try XCTUnwrap(NativeGallerySurface.pane(original, bounds: bounds.cgRect))
+        let gallery = NativeGallerySurface(pane: pane, bounds: bounds.cgRect, source: original.screenshot)
+        for change in ["moving", "replace", "header", "footer"] {
+            let image = try ScreenImage(png: frame(change: change).screenshot)
+            XCTAssertEqual(gallery.matches(image, screen: bounds), change == "moving", change)
         }
     }
 }

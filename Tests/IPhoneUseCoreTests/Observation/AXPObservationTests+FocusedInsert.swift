@@ -81,25 +81,26 @@ extension AXPObservationTests {
         let cache = insertCache()
         let receipt = try cache.store(source)
         let text = try XCTUnwrap(receipt["text"] as? String)
-        for field in ["ax=partial", "refs=inspect_only", "truncated=true",
+        for field in ["ax=partial", "refs=current_geometry", "truncated=true",
                       "keyboard_focus_at_capture=e4", "focused_insert=e4"] {
             XCTAssertTrue(text.contains(field), field)
         }
         XCTAssertNil(NativeTextResponder(source))
         let target = try cache.resolveTarget(for: insertAction())
         let editor = try XCTUnwrap(target.textEditor)
-        XCTAssertNotNil(target.focusedTextContext)
+        XCTAssertNil(target.geometry)
+        XCTAssertNotNil(target.keyboardContext)
         XCTAssertNil(target.textGuard)
         let live = try AXPSnapshot.decode(insertPayload(lease, shifted: true), device: "device")
-        XCTAssertTrue(editor.matchesFocus(live, source: target.context, screen: live.screen))
+        XCTAssertTrue(editor.resolvesCandidate(live, source: target.context, screen: live.screen))
         let unique = try AXPSnapshot.decode(insertPayload(lease, unique: true), device: "device")
-        XCTAssertTrue(editor.matchesFocus(unique, source: target.context, screen: unique.screen))
+        XCTAssertTrue(editor.resolvesCandidate(unique, source: target.context, screen: unique.screen))
         var lostFocus = insertPayload(lease)
         lostFocus.removeValue(forKey: "textResponder")
         for value in [lostFocus, insertPayload(UUID().uuidString), insertPayload(lease, editorID: "9"),
                       insertPayload(lease, window: 8)] {
             let changed = try AXPSnapshot.decode(value, device: "device")
-            XCTAssertFalse(editor.matchesFocus(changed, source: target.context, screen: changed.screen))
+            XCTAssertFalse(editor.resolvesCandidate(changed, source: target.context, screen: changed.screen))
         }
         _ = try cache.store(source)
         XCTAssertThrowsError(try cache.resolveTarget(for: insertAction()))
@@ -115,21 +116,18 @@ extension AXPObservationTests {
         let live = try AXPSnapshot.decode(value, device: "device")
         XCTAssertTrue(live.hasPartialCandidates)
         XCTAssertNil(live.collection["responderAliases"])
-        XCTAssertTrue(editor.matchesFocus(live, source: target.context, screen: live.screen))
+        XCTAssertTrue(editor.resolvesCandidate(live, source: target.context, screen: live.screen))
         var lostFocus = value
         lostFocus.removeValue(forKey: "textResponder")
         for changed in [lostFocus, insertPayload(lease, editorID: "9", unique: true, repeatedButton: true),
                         insertPayload(lease, visible: false, unique: true, repeatedButton: true)] {
             let snapshot = try AXPSnapshot.decode(changed, device: "device")
-            XCTAssertFalse(editor.matchesFocus(snapshot, source: target.context, screen: live.screen))
+            XCTAssertFalse(editor.resolvesCandidate(snapshot, source: target.context, screen: live.screen))
         }
 
-        // Live evidence for a previously admitted insert cannot grant a new insert on its own.
         let receipt = try cache.store(insertObservation(value))
         XCTAssertFalse(try XCTUnwrap(receipt["text"] as? String).contains("focused_insert="))
-        XCTAssertThrowsError(try cache.resolveTarget(for: insertAction(["reference": "o2"]))) {
-            XCTAssertEqual(($0 as? ActionFailure)?.code, "native_keyboard_focus_unverified")
-        }
+        XCTAssertNotNil(try cache.resolveTarget(for: insertAction(["reference": "o2"])).keyboardContext)
     }
 
     func testHiddenNoncandidateParentVetoesInsertWithoutHidingOtherCandidates() throws {
@@ -149,30 +147,30 @@ extension AXPObservationTests {
             let live = try AXPSnapshot.decode(value, device: "device")
             XCTAssertEqual(live.collection["candidateCount"] as? Int, 2)
             XCTAssertEqual(live.collection["unknownVisibilityCandidateCount"] as? Int, 0)
-            XCTAssertFalse(editor.matchesFocus(live, source: source.metadata, screen: live.screen))
+            XCTAssertFalse(editor.resolvesCandidate(live, source: source.metadata, screen: live.screen))
         }
     }
 
-    func testFocusedInsertDoesNotExpandOtherActionsOrBypassExplicitFieldChecks() throws {
+    func testAliasesDoNotGateOtherEditsOrRemoveRequestedComparisons() throws {
         let source = try insertObservation(insertPayload(UUID().uuidString))
         let cache = insertCache()
         _ = try cache.store(source)
         XCTAssertFalse(try insertAction(["textMethod": "touch-paste"]).isKeyboardTextEdit)
         for options in [["mode": "replace"], ["mode": "replace", "text": ""], ["mode": "append"]] {
             let target = try cache.resolveTarget(for: insertAction(options))
-            XCTAssertNil(target.textEditor)
-            XCTAssertNil(target.focusedTextContext)
+            XCTAssertNotNil(target.keyboardContext)
+            XCTAssertNil(target.geometry)
         }
         let backspace = try DeviceAction(operation: "press", request: ["reference": "o1", "key": "backspace"],
                                          allowScreenText: true)
         let deletion = try cache.resolveTarget(for: backspace)
-        XCTAssertNil(deletion.textEditor)
-        XCTAssertNotNil(deletion.textFieldGuard)
+        XCTAssertNil(deletion.geometry)
+        XCTAssertNil(deletion.textFieldGuard)
         let visual = try cache.resolveTarget(for: insertAction(["fieldRect": "8,10,310,36"]))
-        XCTAssertNil(visual.textEditor)
+        XCTAssertNotNil(visual.keyboardContext)
         XCTAssertNotNil(visual.textFieldGuard)
         for ref in ["o1:e4", "o1:e6"] {
-            XCTAssertThrowsError(try cache.resolveTarget(for: insertAction(["reference": ref])))
+            XCTAssertThrowsError(try insertAction(["reference": ref]))
         }
     }
 
@@ -204,7 +202,7 @@ extension AXPObservationTests {
             let reference = try XCTUnwrap(output["observation"] as? String)
             XCTAssertNil(try cache.resolveTarget(for: insertAction(["reference": reference])).textEditor)
             let live = try AXPSnapshot.decode(value, device: "device")
-            XCTAssertFalse(editor.matchesFocus(live, source: target.context, screen: live.screen))
+            XCTAssertFalse(editor.resolvesCandidate(live, source: target.context, screen: live.screen))
         }
     }
 }

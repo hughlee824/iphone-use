@@ -105,8 +105,10 @@ final class TaskPlannerStub: TaskPlanner {
     var images: [Data] = []
     var decisions: [TaskDecision] = []
     var closed = false
+    var onDecision: (() -> Void)?
 
     func decide(_ context: TaskReply, png: Data) throws -> TaskDecision {
+        onDecision?()
         contexts.append(context)
         images.append(png)
         return try XCTUnwrap(decisions.isEmpty ? nil : decisions.removeFirst())

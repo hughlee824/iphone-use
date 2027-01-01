@@ -28,24 +28,23 @@ extension AppleDeviceBackend {
 
     private func resultPixels(_ frame: CapturedObservation, source: ScreenContext?,
                               deadline: TimeInterval) throws -> CapturedObservation {
-        guard let source, Self.bareResult(frame, on: source) else { return frame }
-        // The existing single loading-page refresh is picture-only too.
-        // Losing that optional sample cannot erase the first receipt.
-        do {
-            let later = try capture(textOptions: nil, budget: .init(
-                requestDeadline: deadline, purpose: .observation))
-            try cancellation.check()
-            return later
-        } catch {
-            try cancellation.check()
-            return frame
-        }
-    }
-
-    private static func bareResult(_ frame: CapturedObservation, on source: ScreenContext) -> Bool {
-        guard let image = try? ScreenImage(png: frame.screenshot),
-              let body = try? TaskVision.bodySample(image, screen: source.screen) else { return false }
-        return TaskVision.unpaintedResult(in: body)
+        guard let source else { return frame }
+        let end = min(deadline, ProcessInfo.processInfo.systemUptime + TaskArrival.publicationWindow)
+        let arrival = TaskArrival(screen: source.screen, choosing: true)
+        return try TaskArrival.followNative(frame, hint: arrival.hint, check: cancellation.check, preview: { first in
+            // Rediscovery can complete during fallback. Acquire the current
+            // owner each time and verify it after the last sample.
+            guard let prepared = tapWarmup?.frameForTap(), let cli,
+                  ProcessInfo.processInfo.systemUptime < end else { return nil }
+            let binding = try prepared.observationBinding(identity: (cli.device, generation), deadline: end)
+            let next = try prepared.updatedBody(first, binding: binding, for: arrival,
+                                                deadline: end, check: cancellation.check)
+            guard next.metadata["previewGeneration"] != nil else { return nil }
+            try prepared.verifyObservation(binding, frame: next, deadline: end)
+            return tapWarmup?.frameForTap()?.state === prepared.state ? next : nil
+        }, native: {
+            try capture(textOptions: nil, budget: .init(requestDeadline: end, purpose: .observation))
+        })
     }
 
     private func resultFrame(_ view: TaskResultView, source: ScreenContext?, device: String) throws
@@ -67,7 +66,9 @@ extension AppleDeviceBackend {
                 let image = try prepared.exportSettled(selection, context: request.context, identity: identity)
                 try self.cancellation.check()
                 let receipt = try view.capture(pixels: {
-                    try self.resultPixels(image, source: request.context, deadline: deadline)
+                    let arrival = TaskArrival(screen: request.context.screen, choosing: true)
+                    return try prepared.updatedBody(image, binding: binding, for: arrival,
+                                                    deadline: deadline, check: self.cancellation.check)
                 }, controls: {
                     try prepared.verifyObservation(binding, frame: image, deadline: deadline)
                     return try self.captureAXP(selected: image, textOptions: nil, deadline: deadline,

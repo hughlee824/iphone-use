@@ -2,27 +2,11 @@ import Foundation
 import IPhoneUseRunnerSupport
 
 /// For an interior page turn the target is the media pane. Its pixels may
-/// animate. Use fixed content above and below it as the visual guard.
+/// animate. Use surrounding content to track a local gallery reading.
 struct NativeGallerySurface {
     private let source: Data
     private let anchors: [ScreenRect]
     private let panel: ScreenRect
-
-    init?(_ capture: CapturedObservation, action: DeviceAction, gesture: CoordinateGesture) {
-        let context = gesture.screenGuard.context
-        let bounds = context.screen.cgRect
-        guard action.kind == "swipe", action.usesDefaultSwipeMotion,
-              !action.explicitGlobalGuard, !action.explicitRegionGuard, action.dynamicRects == nil,
-              action.ignoredScreenRect == nil, action.protectedReferences.isEmpty,
-              context.scope == context.screen, context.keyboardCount == 0,
-              let end = gesture.end, abs(end.y - gesture.start.y) <= 1,
-              abs(end.x - gesture.start.x) >= bounds.width * 0.35,
-              gesture.motion?.holdDuration == 0, gesture.motion?.pressDuration == 0,
-              let origin = gesture.screenGuard.regions.first?.rect.cgRect,
-              let pane = Self.pane(capture, bounds: bounds, path: origin.union(CGRect(origin: end, size: .zero)))
-        else { return nil }
-        self.init(pane: pane, bounds: bounds, source: capture.screenshot)
-    }
 
     init(pane: CGRect, bounds: CGRect, source: Data) {
         let upper = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: pane.minY - bounds.minY)
@@ -81,11 +65,6 @@ struct NativeGallerySurface {
             below = below || rect.minY >= pane.maxY
         }
         return above && below
-    }
-
-    func matches(_ check: ScreenGuard.Check, _ baseline: ScreenGuard, _ image: ScreenImage) -> Bool {
-        baseline.regions.count == 2 && check.regionChanges.count == 2 && baseline.ignoredRect == nil
-            && matches(image, screen: baseline.context.screen)
     }
 
     func matches(_ image: ScreenImage, screen: ScreenRect) -> Bool {

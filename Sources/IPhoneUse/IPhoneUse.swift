@@ -28,7 +28,7 @@ struct IPhoneUse: ParsableCommand {
             DelegateCodex.self,
             Press.self, RecordStart.self, RecordStop.self, Preview.self, Viewer.self, Disconnect.self, Host.self,
             SessionCacheGuardCommand.self, AuthorizationMonitor.self, AXPObserveHost.self, ObservationWorkerHost.self,
-            AXAutomationCommand.self,
+            AXAutomationCommand.self, AXTextCommand.self,
             PreviewServiceHost.self, PreviewCaptureHostCommand.self, ViewerCommand.self,
             PreviewRevoke.self, PreviewServiceStop.self
         ])

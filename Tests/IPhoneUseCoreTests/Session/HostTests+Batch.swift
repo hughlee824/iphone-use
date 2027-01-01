@@ -36,12 +36,12 @@ extension HostTests {
         let raw = try XCTUnwrap(reply["batchFrame"] as? [String: Any])
         let frame = try JSONDecoder().decode(BatchFrame.self, from: jsonData(raw))
         XCTAssertEqual(frame.observation, "o2")
-        XCTAssertEqual(frame.elements.first?.value, "")
+        XCTAssertEqual(frame.elements.first?.label, "Name")
         XCTAssertEqual(backend.observeCount, 2)
         backend.captureOverride = try snapshot([field()], status: "partial")
         let partial = try call(running.paths, session: running.session, op: "observe", fields: request)
         XCTAssertEqual(partial["ok"] as? Bool, true)
-        XCTAssertNil(partial["batchFrame"])
+        XCTAssertNotNil(partial["batchFrame"])
         XCTAssertEqual(backend.observeCount, 3)
         XCTAssertEqual(backend.inputCount, 0)
     }
@@ -54,9 +54,9 @@ extension HostTests {
         let request = BatchExecution(session: running.session) { opName, fields in
             try self.call(running.paths, session: running.session, op: opName, fields: fields)
         }
-        let result = request.run(.watch(tap: nil, labels: ["Name"]), reference: "o1")
+        let result = request.run(try BatchPlan(Data(#"[{"op":"wait","label":"Name"}]"#.utf8)), reference: "o1")
         XCTAssertEqual(result["ok"] as? Bool, true)
-        XCTAssertEqual(request.initial?.elements.first?.value, "")
+        XCTAssertEqual(request.initial?.elements.first?.label, "Name")
         XCTAssertNotNil(request.initial?.elements.first?.identity)
         XCTAssertNotNil(result["observation"])
         XCTAssertNil(result["frame"])
@@ -70,23 +70,32 @@ extension HostTests {
         wait(for: [running.finished], timeout: 3)
     }
 
-    func testBatchRequiresTrustedCompleteSnapshotAndUnambiguousIdentity() throws {
+    func testBatchKeepsPartialFieldsAndIdentifiesAliasesOfOneObject() throws {
         let repeated = try snapshot([field(), field(index: 1)])
         let projected = try BatchFrame.project(repeated, observation: "o1")
-        XCTAssertTrue(projected.elements.allSatisfy { $0.identity == nil && !$0.focused })
-        XCTAssertThrowsError(try BatchFrame.project(snapshot([field()], status: "partial"), observation: "o1"))
-        let unknown = try BatchFrame.project(snapshot([field(state: "unknown")]), observation: "o2")
-        XCTAssertNil(unknown.elements.first?.value)
+        let identity = try XCTUnwrap(projected.elements.first?.identity)
+        XCTAssertTrue(projected.elements.allSatisfy { $0.identity == identity })
+        let source = try snapshot([field("private", state: "nonempty")], status: "partial")
+        let partial = try BatchFrame.project(source, observation: "o1")
+        XCTAssertEqual(partial.elements.first?.label, "Name")
+        let projection = try XCTUnwrap(String(data: JSONEncoder().encode(partial), encoding: .utf8))
+        XCTAssertFalse(projection.contains("private"))
+        XCTAssertFalse(projection.contains("focused"))
+        let keyboard = try BatchFrame.project(source, observation: "o2", keyboardOnly: true)
+        XCTAssertTrue(keyboard.elements.isEmpty)
+        XCTAssertEqual(keyboard.observation, "o2")
+        XCTAssertEqual(keyboard.context, partial.context)
+        XCTAssertEqual(keyboard.screen, partial.screen)
     }
 
     func testLiveConfirmationChecksUniqueFocusedValueAndDistinguishesPlaceholder() {
-        XCTAssertTrue(BatchFrame.matchesExpectedText(nil, in: []))
-        XCTAssertTrue(BatchFrame.matchesExpectedText("", in: [field()]))
-        XCTAssertFalse(BatchFrame.matchesExpectedText("Placeholder", in: [field()]))
-        XCTAssertFalse(BatchFrame.matchesExpectedText("", in: [field("", state: "unknown")]))
-        XCTAssertFalse(BatchFrame.matchesExpectedText("", in: [field(), field(index: 1)]))
-        XCTAssertFalse(BatchFrame.matchesExpectedText("", in: [field("Ada", state: "nonempty")]))
-        XCTAssertTrue(BatchFrame.matchesExpectedText("Ada", in: [field("Ada", state: "nonempty")]))
-        XCTAssertFalse(BatchFrame.matchesExpectedText("Ada", in: [field("ada", state: "nonempty")]))
+        XCTAssertTrue(ActionObservationPlan.matchesExpectedText(nil, in: []))
+        XCTAssertTrue(ActionObservationPlan.matchesExpectedText("", in: [field()]))
+        XCTAssertFalse(ActionObservationPlan.matchesExpectedText("Placeholder", in: [field()]))
+        XCTAssertFalse(ActionObservationPlan.matchesExpectedText("", in: [field("", state: "unknown")]))
+        XCTAssertFalse(ActionObservationPlan.matchesExpectedText("", in: [field(), field(index: 1)]))
+        XCTAssertFalse(ActionObservationPlan.matchesExpectedText("", in: [field("Ada", state: "nonempty")]))
+        XCTAssertTrue(ActionObservationPlan.matchesExpectedText("Ada", in: [field("Ada", state: "nonempty")]))
+        XCTAssertFalse(ActionObservationPlan.matchesExpectedText("Ada", in: [field("ada", state: "nonempty")]))
     }
 }

@@ -16,8 +16,7 @@ NSDictionary *ASRunAXObservation(NSString *device, ASObservationCommands *comman
         NSDictionary *last = ASAXReadTreeLoop(fd, commands.deferAXSubscription, ^{
             NSError *displayError; NSDictionary *display = ASAXDisplayGeometry(ASReadDisplayInfo(info), &displayError);
             if (!display) ASAXFail(displayError.localizedDescription); return display;
-        }, ^{ return commands.focusPoint; }, ^{ return commands.tapPoint; },
-        ^BOOL{ [commands awaitFocusFrame]; return commands.confirmEditor; }, ^{ return commands.axDemand; },
+        }, ^{ return commands.axDemand; },
         ^(void (^check)(void)){
             if (first) { [commands ready]; first = NO; }
             return [commands nextWithHealthCheck:check];

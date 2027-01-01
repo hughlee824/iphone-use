@@ -56,7 +56,56 @@ private final class RegistrationTransport: NativeTransport {
     func cancel() { closed = true }
 }
 
+extension NativeEditorClipboardTests {
+    func testFirstEditRegistersOnceWithoutFocusReadsForKeysOrPaste() throws {
+        for paste in [false, true] {
+            let transport = RegistrationTransport()
+            transport.services = KeyboardTransport().services
+            let clipboard = TouchPasteTestIO()
+            let worker = try editorWorker(search: true)
+            let host = try makeHost(worker, clipboard: clipboard, transport: transport, policy: .replace)
+            let backend = try XCTUnwrap(host.backend as? AppleDeviceBackend)
+            let hid = try XCTUnwrap(backend.hid)
+            hid.registeredKeyboard = RegisteredKeyboard(transport: transport)
+            let source = try host.backend.observe()
+            let ref = try XCTUnwrap(host.observations.store(source)["observation"] as? String)
+            let reply = try issue(host, "type-with-method", [
+                "reference": ref, "mode": "insert", "text": "abc", "textMethod": paste ? "paste" : "keys"
+            ])
+            let facts = try XCTUnwrap(reply["result"] as? TaskReply)
+            let reads = try XCTUnwrap(facts["preInputChecks"] as? [TaskReply])
+            XCTAssertEqual(transport.creations, 1)
+            XCTAssertTrue(reads.isEmpty)
+            XCTAssertEqual(facts["keyboardReleaseQueued"] as? Bool, true)
+            XCTAssertEqual(clipboard.writes, paste ? 1 : 0)
+        }
+    }
+}
+
 final class RegisteredKeyboardTests: XCTestCase {
+    func testRegistrationIsColdUntilARealKeyAndIsReusedAcrossPreparations() throws {
+        let transport = RegistrationTransport()
+        transport.services = KeyboardTransport().services
+        let hid = NativeHIDAdapter(transport: transport, cancellation: NativeCancellation())
+        try hid.prepare()
+        hid.registeredKeyboard = RegisteredKeyboard(transport: transport)
+        try hid.prepareKeyboard()
+        try hid.prepareKeyboard()
+        XCTAssertFalse(hid.keyboardUsed)
+        XCTAssertTrue(transport.reports.isEmpty)
+        try hid.sendKeys([0xe0])
+        try hid.sendKeys([])
+        XCTAssertFalse(hid.keyboardUsed)
+        _ = try hid.type([[0x04]])
+        try hid.prepareKeyboard()
+        XCTAssertTrue(hid.keyboardUsed)
+        XCTAssertEqual(transport.creations, 1)
+        XCTAssertEqual(transport.reports.count, 4)
+        _ = hid.closeKeyboard()
+        XCTAssertFalse(hid.keyboardUsed)
+        XCTAssertEqual(transport.removals, 1)
+    }
+
     private func prepared(_ old: RegistrationTransport) throws -> NativeHIDAdapter {
         old.services = KeyboardTransport().services
         let input = NativeHIDAdapter(transport: old, cancellation: NativeCancellation())

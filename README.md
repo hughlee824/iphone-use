@@ -102,7 +102,7 @@ export SESSION="SESSION_FROM_CONNECT"
 iphone-use --session "$SESSION" observe
 ```
 
-Open the returned PNG with an image tool. Standard mode returns a screenshot observation ID such as `o1`, with available AX references for inspection only. Select a visible button using **screen-point coordinates** from the observation. Map original PNG pixels into the reported `screen_points` rectangle; do not pass screenshot pixels or resized-preview coordinates directly. Replace every placeholder below:
+Open the returned PNG with an image tool. Standard mode returns a screenshot observation ID such as `o1`, with available AX references for inspection and element targeting. Select a visible button using **screen-point coordinates** from the observation. Map original PNG pixels into the reported `screen_points` rectangle; do not pass screenshot pixels or resized-preview coordinates directly. Replace every placeholder below:
 
 ```sh
 iphone-use --session "$SESSION" tap OBSERVATION_ID --x POINT_X --y POINT_Y --observe
@@ -147,13 +147,13 @@ Use `iphone-use --help` or `iphone-use <command> --help` for all options. Sessio
 | `inspect REF [--query TEXT]` | Read or search a cached observation or subtree. |
 | `tap REF` | Tap an element, or use an observation ID with `--x X --y Y`. |
 | `swipe REF --direction up` | Swipe an element; explicit endpoints, velocity, and hold durations are also supported. |
-| `focus REF --observe` / `type REF --text TEXT --observe` | Runner: explicit focus, then insertion; [replacement/append workflows](docs/runner-actions.md). Standard keeps its native modes. |
-| `press REF --key KEY` | Send an editing key to an already focused text input; see [supported keys](docs/runner-editing-keys.md). |
+| `type oN --text TEXT` / `press oN --key KEY` | Standard sends to the current keyboard focus. Use [batch](skills/iphone-use/references/batch.md) to tap and type in one call. |
+| `focus REF` / `type REF --text TEXT` / `press REF --key KEY` | Runner uses explicit focus and element references. See [editing workflows](docs/runner-actions.md) and [keys](docs/runner-editing-keys.md). |
 | `disconnect` | Finish accepted commands and clean up the session. |
 
 Both modes also support `type oN --mode insert --method touch-paste --text TEXT`: stage the clipboard without keyboard events, touch the visible Paste menu, verify, then `text-finish`. See [the workflow](docs/actions.md#纯剪贴板与触摸粘贴两种模式).
 
-Automatic typing prefers the virtual keyboard. Unsupported text can trigger clipboard fallback. **Pasting replaces the iPhone clipboard by default.** See [clipboard privacy and optional preservation](docs/privacy.md).
+Automatic typing prefers the virtual keyboard and can switch between available US English and Pinyin layouts. Whole-field replacement can use [AX and a keystroke](docs/apple-native-backend.md#keyboard-and-clipboard) with limited undo. Unsupported text can trigger clipboard fallback. **Pasting replaces the iPhone clipboard by default.** See [clipboard privacy and optional preservation](docs/privacy.md).
 
 Coordinates use **screen points**, not screenshot pixels. Swipe direction describes finger movement. Text input does not submit automatically; use a separate `press` when appropriate. See [actions](docs/actions.md) for text limits, dragging, and examples.
 

@@ -6,6 +6,7 @@ import Foundation
 final class CodexTaskPlanner: TaskPlanner {
     typealias Cancel = () -> Bool
     private let cancelled: Cancel
+    private let timing: TaskTiming
     private let interruption = NativeCancellation()
     private var model: String?
     private var effort = "low"
@@ -16,12 +17,14 @@ final class CodexTaskPlanner: TaskPlanner {
     private var turns = Set<String>()
     private var reviewDelivered = false
 
-    init(cancelled: @escaping Cancel) {
-        self.cancelled = { [interruption] in interruption.isCancelled || cancelled() }
+    init(timing: TaskTiming, cancelled: @escaping Cancel) {
+        self.timing = timing
+        let stopped = timing.interrupt(cancelled)
+        self.cancelled = { [interruption] in interruption.isCancelled || stopped() }
     }
 
-    convenience init(options: TaskReply, cancelled: @escaping Cancel) throws {
-        self.init(cancelled: cancelled)
+    convenience init(options: TaskReply, timing: TaskTiming, cancelled: @escaping Cancel) throws {
+        self.init(timing: timing, cancelled: cancelled)
         guard let effort = (options["effort"] ?? "medium") as? String,
               ["low", "medium", "high"].contains(effort) else { throw TaskPlan.invalid }
         self.effort = effort
@@ -113,7 +116,8 @@ final class CodexTaskPlanner: TaskPlanner {
                 }
             }
         }
-        let answer = try complete(connection, thread: id, turn: key, until: submitted + 60, output: output)
+        let answer = try complete(connection, thread: id, turn: key,
+                                  until: CodexPipe.now + timing.remaining, output: output)
         if review { reviewDelivered = true }
         return answer
     }

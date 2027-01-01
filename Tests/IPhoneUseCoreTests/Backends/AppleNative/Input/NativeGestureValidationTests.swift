@@ -21,7 +21,7 @@ final class NativeGestureValidationTests: XCTestCase {
             request = ["reference": "o1", "fromX": 100, "fromY": 700, "toX": 100, "toY": 200]
         }
         if kind == "long-press" { request["duration"] = 0.5 }
-        if strict { request["maxScreenChange"] = 0.01 }
+        if strict { request["maxScreenChange"] = 0.01 } else { request["maxRegionChange"] = 0 }
         let action = try DeviceAction(operation: kind, request: request, allowScreenText: true)
         let target = try cache.resolveTarget(for: action)
         _ = try cache.store(frame())
@@ -39,12 +39,12 @@ final class NativeGestureValidationTests: XCTestCase {
         defer { XCTAssertEqual(captures, 1) }
         return try NativeInputPreflight.check(
             guard: gesture.screenGuard, displayID: 1, displayRotation: "rot0", displayUniqueID: "display",
-            captureSource: "coredevice_screenshot", deadline: 8, maximumCaptures: 1,
-            gestureValidation: scoped ? NativeGestureValidation(action: action, gesture: gesture) : nil,
-            now: now, capture: { captures += 1; return current }).0
+            captureSource: "coredevice_screenshot", deadline: 8,
+            gestureValidation: scoped ? NativeGestureValidation(action: action) : nil,
+            now: now, capture: { captures += 1; return current })
     }
 
-    func testNativeClicksIgnoreUnrelatedGlobalChangeButRetainActualMeasurements() throws {
+    func testRequestedLocalComparisonIgnoresUnrelatedGlobalChange() throws {
         let current = try frame(patches: [(CGRect(x: 200, y: 150, width: 160, height: 400), [0, 0, 0])])
         for kind in ["tap", "double-tap", "long-press"] {
             let (gesture, action) = try gesture(kind)

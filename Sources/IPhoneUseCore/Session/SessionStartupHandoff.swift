@@ -51,14 +51,17 @@ enum SessionStartupHandoff {
         }
     }
 
-    static func waitForReady(_ handle: FileHandle, deadline: TimeInterval) -> Bool {
+    static func waitForReady(_ handle: FileHandle, deadline: TimeInterval,
+                             stop: (() -> IPhoneUseError?)? = nil) -> Bool {
         var descriptor = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
         var byte: UInt8 = 0
         while true {
             let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            guard remaining > 0 else { return false }
-            let timeout = Int32(min(Double(Int32.max), ceil(remaining * 1000)))
+            guard remaining > 0, stop?() == nil else { return false }
+            let interval = stop == nil ? Double(Int32.max) : 100
+            let timeout = Int32(min(interval, ceil(remaining * 1000)))
             let result = Darwin.poll(&descriptor, 1, timeout)
+            if result == 0 { continue }
             if result < 0 && errno == EINTR { continue }
             guard result > 0, descriptor.revents & Int16(POLLIN) != 0 else { return false }
             let count = Darwin.recv(handle.fileDescriptor, &byte, 1, MSG_DONTWAIT)

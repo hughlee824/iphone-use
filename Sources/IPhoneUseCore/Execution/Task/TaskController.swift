@@ -5,7 +5,6 @@ import Foundation
 public enum TaskEntry: String { case local = "run-local", resume = "resume-local", delegated = "delegate-codex" }
 
 final class TaskController {
-    static let turnLimit = 8
     let entry: TaskEntry
     let recognition = TaskRecognitionCache()
     let plan: TaskPlan
@@ -15,14 +14,14 @@ final class TaskController {
     let revisions: Int
     var archive = TaskPictures()
     var pictures: [TaskPictures.Picture] { archive.pictures }
-    private(set) var attempted = Set<String>()
     var routeReady: PreparedRoute?
     var preparing: PlannerJob<Void>?
     var criteria = TaskCriteria()
     var reading: [TaskReply] = []
     var expansions = Set<String>()
     var openedMenu = false
-    var galleryAfterChoice: TaskStep?
+    // An explicit dependency on a choice the planner has not supplied yet.
+    var afterSelection: [TaskStep] = []
     var start: TaskStart?
     var initialContext: TaskReply?
     /// Held outside the executable queue until the planner has seen the
@@ -38,15 +37,16 @@ final class TaskController {
     var queryViews: [(query: String, observation: String)] = []
     var gate: [String] = []
     var issued = Set<String>()
+    var bypassedLookups = Set<String>()
     var edits: [String: TaskSearchEdit] = [:]
     var composition: TaskPendingComposition?
-    var suggestedQueries = Set<String>()
     var review: TaskDecision?
     private(set) var plannerTiming: [TaskReply] = []
     var decisionFrame: TaskFrame?
     var delivered = Set<String>()
     var history = TaskReviewHistory()
     var reviews = TaskReviewMemory()
+    let browse = TaskBrowseProgress()
     var deliveredImages = Set<String>()
     var shareHistory = false
     var standalone = false
@@ -60,36 +60,37 @@ final class TaskController {
         options = entry == .delegated ? fields : [:]
         if entry == .resume {
             // A ticket can only be consumed once. Parse the correction before requesting it.
-            let correction = try TaskCorrection(fields)
+            var changes = fields
+            let timing = try TaskTiming(delegated: false, requested: changes.removeValue(forKey: "timeoutSeconds"))
+            let correction = try TaskCorrection(changes)
             let checkpoint = try loadCheckpoint(correction.ticket)
             self.checkpoint = checkpoint
             guard let goal = TaskPlan.descriptionText(checkpoint["goal"]),
-                  let prior = checkpoint["operations"] as? Int, (0..<48).contains(prior),
-                  let count = checkpoint["revisions"] as? Int, (0..<4).contains(count) else {
+                  let prior = checkpoint["operations"] as? Int, prior >= 0,
+                  let count = checkpoint["revisions"] as? Int, count >= 0 else {
                 throw TaskCheckpoint.expired
             }
             plan = try TaskPlan(goal: goal, app: nil, delegated: false,
-                                steps: correction.applying(to: checkpoint))
+                                steps: correction.applying(to: checkpoint), timing: timing)
             priorOperations = prior
             revisions = count + 1
             issued = Set(checkpoint["issued"] as? [String] ?? [])
-            guard !plan.steps.contains(where: { $0.kind == .query && issued.contains($0.text) }) else {
-                throw TaskPlan.invalid
-            }
             return
         }
         checkpoint = nil
-        let shared: Set<String> = ["goal", "app", "require"]
-        let keys = entry == .local ? shared.union(TaskRoute.keys) : shared.union(["model", "effort", "bounds"])
+        let shared: Set<String> = ["goal", "app", "require", "timeoutSeconds"]
+        let extra: Set<String> = entry == .local ? TaskRoute.keys : ["model", "effort", "bounds"]
+        let keys = shared.union(extra)
         guard Set(fields.keys).isSubset(of: keys), let goal = TaskPlan.descriptionText(fields["goal"]),
               fields["bounds"] == nil || TaskPlan.descriptionText(fields["bounds"]) != nil,
               fields["app"] == nil || TaskPlan.text(fields["app"], max: 255) != nil,
-              let gate = (fields["require"] ?? []) as? [String], gate.count <= 6,
+              let gate = (fields["require"] ?? []) as? [String],
               gate.allSatisfy({ TaskPlan.text($0) != nil }) else { throw TaskPlan.invalid }
         self.gate = gate
         let route = entry == .local ? try TaskRoute(fields.filter { TaskRoute.keys.contains($0.key) }) : nil
         plan = try TaskPlan(goal: goal, app: fields["app"] as? String, delegated: entry == .delegated,
-                            steps: route?.compile() ?? [])
+                            steps: route?.compile() ?? [],
+                            timing: TaskTiming(delegated: entry == .delegated, requested: fields["timeoutSeconds"]))
         priorOperations = 0
         revisions = 0
     }
@@ -150,20 +151,6 @@ final class TaskController {
             else { return nil }
             available -= png.count
             return ["observation": image.id, "png": png.base64EncodedString()]
-        }
-    }
-
-    func record(_ step: TaskStep, on page: TaskPage) throws {
-        guard [.query, .choose, .navigate, .select, .point].contains(step.kind) else { return }
-        guard step.kind != .query || !issued.contains(step.text) else {
-            throw IPhoneUseError("task_repeat", "This search was already issued. Inspect its result.")
-        }
-        if entry == .delegated { return }
-        // Suppress a true planning loop, not a more precise request for
-        // the same title, scope or caption after a failed lookup.
-        let signature = quoted([page.frame.observation, step.resultKind.rawValue, step.value] as [Any])
-        guard attempted.insert(signature).inserted else {
-            throw IPhoneUseError("task_repeat", "Choose a different action on this page")
         }
     }
 }

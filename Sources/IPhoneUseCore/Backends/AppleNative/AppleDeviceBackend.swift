@@ -20,6 +20,7 @@ final class AppleDeviceBackend: SessionBackend {
     var pasteboardTransport: NativeTransport?
     var pasteboard: NativeTextPasteboard?
     var pasteboardError: String?
+    var textInsertion: NativeTextInsertion?
     var buttonTransport: NativeTransport?
     var buttonError: NativeHomeServiceFailure?
     private var hidTransport: NativeTransport?
@@ -205,6 +206,8 @@ extension AppleDeviceBackend {
             "textInputMethods": [
                 "asciiHID": control.available,
                 "imeHID": control.available,
+                "inputSourceSwitch": control.available && axpReader != nil,
+                "axRetype": control.available && axpReader != nil && deviceLock != nil,
                 "unicodePasteboard": control.available && pasteboardError == nil
                     && (pasteboard?.available ?? true)
             ], "textMethodSelection": ["auto", "keys", "paste"], "textModes": ["insert", "replace", "append"],

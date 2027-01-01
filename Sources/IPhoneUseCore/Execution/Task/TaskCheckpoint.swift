@@ -25,20 +25,18 @@ struct TaskCorrection {
     init(_ fields: TaskReply) throws {
         guard let ticket = fields["ticket"] as? String, UUID(uuidString: ticket) != nil,
               Set(fields.keys).isSubset(of: ["ticket", "steps", "replace"]),
-              let steps = fields["steps"] as? [TaskReply], (1...8).contains(steps.count),
+              let steps = fields["steps"] as? [TaskReply], !steps.isEmpty,
               let choice = (fields["replace"] ?? "first") as? String,
               let replacement = TaskReview.Replacement(rawValue: choice) else { throw TaskPlan.invalid }
         self.ticket = ticket
         self.replacement = replacement
-        changes = try steps.enumerated().map { try TaskStep($1, continuous: true, selection: $0 == 0) }
+        changes = try steps.map { try TaskStep($0, continuous: true) }
     }
 
     func applying(to checkpoint: TaskReply) throws -> [TaskStep] {
         guard let remaining = checkpoint["remaining"] as? [TaskReply] else { throw TaskPlan.invalid }
         let keep = try replacement.retained(from: remaining).map { try TaskStep($0, continuous: true) }
-        let steps = changes + keep
-        guard steps.count <= 16 else { throw TaskPlan.invalid }
-        return steps
+        return changes + keep
     }
 }
 
@@ -62,13 +60,14 @@ extension ObservationCache {
 extension TaskExecution {
     func suspend(on page: TaskPage) throws -> String {
         try validate(page)
-        guard !page.frame.visual, !lastInputUnresolved, let scope, plan.provider == .agent,
-              let controller, controller.revisions < 4 else { throw TaskCheckpoint.expired }
+        guard !page.frame.visual, !lastInputUnresolved, plan.provider == .agent,
+              let controller else { throw TaskCheckpoint.expired }
         var state: TaskReply = [
-            "goal": plan.goal, "bundle": scope, "display": page.frame.display, "revisions": controller.revisions,
+            "goal": plan.goal, "display": page.frame.display, "revisions": controller.revisions,
             "completed": completed, "remaining": pending.map(\.value),
-            "truncated": memory.truncated, "operations": controller.priorOperations + trace.count
+            "truncated": memory.truncated, "operations": controller.priorOperations + deviceActions
         ]
+        state["bundle"] = scope
         state["submitted"] = submitted
         state["issued"] = controller.issued.sorted()
         var retained = memory.pages
@@ -87,11 +86,16 @@ extension TaskExecution {
     }
 
     func restore(_ state: TaskReply, on page: TaskPage) throws {
-        guard state["bundle"] as? String == page.frame.bundle, state["display"] as? String == page.frame.display,
+        let expected = state["bundle"] as? String
+        guard expected == page.frame.bundle || page.frame.hasScreen(for: expected),
+              state["display"] as? String == page.frame.display,
               let progress = state["completed"] as? [TaskReply], let pages = state["pages"] as? [TaskReply],
-              pages.count <= 16, progress.count <= 16, let truncated = state["truncated"] as? Bool else {
+              let truncated = state["truncated"] as? Bool else {
             throw TaskCheckpoint.expired
         }
+        // The ticket already pins the same live observation. A requested
+        // scope can survive handoff even when the image has no AX identity.
+        scope = expected ?? scope
         memory.restore(pages, truncated: truncated)
         completed = progress
         submitted = state["submitted"] as? String

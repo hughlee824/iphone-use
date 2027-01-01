@@ -8,7 +8,7 @@ final class TaskLiveProposalTests: XCTestCase {
         return editor
     }
 
-    func testNewResultSkipsSubmissionAfterClipboardRestoration() throws {
+    func testNewResultCannotSuppressSubmissionAfterClipboardRestoration() throws {
         for old in [false, true] {
             let host = try TaskHarness()
             let planner = TaskPlannerStub()
@@ -28,14 +28,12 @@ final class TaskLiveProposalTests: XCTestCase {
             host.replies = try [
                 host.reply(origin), host.reply(host.frame(2, typed), source: "o1", facts: ["pasteboard": paste]), done
             ]
-            if old {
-                let result = TaskHarness.row("Search", 70, role: "search_field", value: "moss")
-                host.replies.append(try host.reply(host.frame(4, [result, marker]), source: "o3"))
-            }
+            let result = TaskHarness.row("Search", 70, role: "search_field", value: "moss")
+            host.replies.append(try host.reply(host.frame(4, [result, marker]), source: "o3"))
             planner.decisions = [TaskDecision(steps: [], note: "Reviewed", outcome: .answer)]
             let reply = try host.continuous(controller, planner: planner)
             XCTAssertEqual(reply["ok"] as? Bool, true)
-            XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish"] + (old ? ["press"] : []))
+            XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish", "press"])
             XCTAssertEqual(controller.issued, ["moss"])
         }
     }
@@ -55,10 +53,10 @@ final class TaskLiveProposalTests: XCTestCase {
         XCTAssertFalse(TaskLiveResults.appeared(since: result, on: result, query: "moss"))
     }
 
-    func testDirectEditWithNewResultDoesNotPressReturnOrRunOCR() throws {
+    func testExplicitLiveQueryDoesNotPressReturnOrRunOCR() throws {
         let host = try TaskHarness(), planner = TaskPlannerStub()
         let controller = try TaskController(entry: .delegated, fields: ["goal": "Find moss"])
-        controller.routeReady = PreparedRoute(stop: {}, prepare: { try TaskRoute(["queries": ["moss"]]) })
+        controller.routeReady = PreparedRoute(stop: {}, prepare: { try TaskRoute(["queries": ["moss"], "live": true]) })
         let marker = TaskHarness.row("No matches", 270, role: "text", ref: "e2")
         let typed = host.frame(2, [field("moss"), marker])
         host.replies = try [host.reply(host.frame(1, [field("")])), host.reply(typed, source: "o1")]
@@ -70,7 +68,7 @@ final class TaskLiveProposalTests: XCTestCase {
         XCTAssertEqual(controller.issued, ["moss"])
     }
 
-    func testResultArrivingDuringRestoreDoesNotNeedReturn() throws {
+    func testResultArrivingDuringRestoreIsEvidenceOnly() throws {
         for mode in ["arrived", "other", "loading", "stale", "unstable", "wrong", "noPixels"] {
             let host = try TaskHarness()
             let planner = TaskPlannerStub()
@@ -96,19 +94,15 @@ final class TaskLiveProposalTests: XCTestCase {
             host.replies = try [
                 host.reply(origin), host.reply(entered, source: "o1", facts: ["pasteboard": paste]), restored
             ]
+            host.replies.append(try host.reply(host.frame(4), source: "o3", facts: ["keyboardReleaseQueued": true]))
             let live = ["arrived", "unstable", "noPixels"].contains(mode)
             planner.decisions = [TaskDecision(steps: [], note: "Reviewed", outcome: live ? .answer : .blocked)]
             let result = try host.continuous(controller, planner: planner)
             let steps = try XCTUnwrap(result["steps"] as? [TaskReply])
             XCTAssertEqual(steps.contains { $0["progress"] as? String == "live_search_result" }, live, mode)
-            if live {
-                XCTAssertEqual(result["ok"] as? Bool, true)
-                XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish"])
-            } else if ["other", "wrong"].contains(mode) {
-                XCTAssertFalse(host.calls.contains("press"))
-            } else {
-                XCTAssertEqual(host.calls.last, "press", mode)
-            }
+            XCTAssertEqual(result["ok"] as? Bool, live, mode)
+            XCTAssertEqual(host.calls, ["batch-inspect", "type", "text-finish", "press"], mode)
+            XCTAssertEqual(host.fields.last?["reference"] as? String, "o3", mode)
         }
     }
 
@@ -155,6 +149,22 @@ final class TaskLiveProposalTests: XCTestCase {
         try history.update(&late)
         XCTAssertEqual((late["evidence"] as? [TaskReply])?.count, 1)
         XCTAssertTrue(try XCTUnwrap(late["actions"] as? [TaskReply]).isEmpty)
+    }
+
+    func testLongReviewsAppendOnlyNewRecordsAndKeepTheWholePendingPlan() throws {
+        var history = TaskReviewHistory()
+        let plan = [["op": "read"], ["op": "navigate"]]
+        let records = (1...60).map { ["observation": "o\($0)"] }
+        var first: TaskReply = ["completed": records, "reading": records, "remaining": plan]
+        try history.update(&first)
+        var next: TaskReply = ["completed": records + [["observation": "o61"]], "reading": records,
+                               "remaining": plan]
+        try history.update(&next)
+        XCTAssertEqual(next["priorCompletedCount"] as? Int, 60)
+        XCTAssertEqual(next["priorReadingCount"] as? Int, 60)
+        XCTAssertEqual(next["completed"] as? [[String: String]], [["observation": "o61"]])
+        XCTAssertEqual(next["remaining"] as? [[String: String]], plan)
+        XCTAssertTrue(try XCTUnwrap(next["reading"] as? [TaskReply]).isEmpty)
     }
 
     func testLateEvidenceKeepsItsSourceWithoutGrowingCheckpointBudget() throws {

@@ -5,7 +5,7 @@ import Foundation
 /// retain their own live AX projection, even when the pixels look the same.
 struct TaskReviewHistory {
     private var sent: [String: Data] = [:]
-    private var actionCount = 0
+    private var counts: [String: Int] = [:]
     private var pictures: [Data: String] = [:]
 
     func previousImage(_ digest: Data) -> String? { pictures[digest] }
@@ -18,7 +18,6 @@ struct TaskReviewHistory {
 
     mutating func update(_ context: inout TaskReply) throws {
         let pages = context["evidence"] as? [TaskReply] ?? []
-        let actions = context["actions"] as? [TaskReply] ?? []
         let prior = Set(sent.keys)
         var additions: [TaskReply] = []
         for var page in pages {
@@ -40,10 +39,38 @@ struct TaskReviewHistory {
             }
         }
         context["evidence"] = additions
-        context["actions"] = Array(actions.dropFirst(actionCount))
+        appendVisits(to: &context)
         if !prior.isEmpty { context["priorEvidence"] = prior.sorted() }
-        if actionCount > 0 { context["priorActionCount"] = actionCount }
-        actionCount = actions.count
+        for (key, field) in [("actions", "priorActionCount"), ("reading", "priorReadingCount"),
+                             ("completed", "priorCompletedCount")] {
+            guard let entries = context[key] as? [TaskReply] else { continue }
+            if let count = counts[key], count > 0 {
+                context[field] = count
+                context[key] = Array(entries.dropFirst(count))
+            }
+            counts[key] = entries.count
+        }
+    }
+
+    /// These lists are append-only for one intent and one thread. Retain
+    /// the current item and the request on every turn, including a correction.
+    private mutating func appendVisits(to context: inout TaskReply) {
+        guard var items = context["items"] as? TaskReply,
+              let visits = items["visits"] as? [TaskReply] else { return }
+        if let list = items["listViews"] as? [String] {
+            items["listViews"] = Array(list.dropFirst(counts["listViews", default: 0]))
+            counts["listViews"] = list.count
+        }
+        items["visits"] = visits.compactMap { entry -> TaskReply? in
+            guard let item = entry["item"] as? Int,
+                  let ids = entry["observations"] as? [String] else { return entry }
+            let key = "visit-\(item)"
+            let prior = counts.updateValue(ids.count, forKey: key)
+            guard let prior else { return entry }
+            if prior == ids.count { return nil }
+            return ["item": item, "observations": Array(ids.dropFirst(prior))]
+        }
+        context["items"] = items
     }
 }
 

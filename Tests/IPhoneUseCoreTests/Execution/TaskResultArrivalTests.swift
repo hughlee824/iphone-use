@@ -31,7 +31,7 @@ final class TaskResultArrivalTests: XCTestCase {
         XCTAssertEqual(control.issued, ["path"])
     }
 
-    func testEmptyPreviewPrefersOneNativeResultReadOnStandaloneDelegation() throws {
+    func testEmptyPreviewPrefersOneNativeResultReadRegardlessOfOwnership() throws {
         for mode in ["preview", "native", "borrowed", "populated"] {
             let host = try TaskHarness(), planner = TaskPlannerStub()
             let control = try TaskController(entry: .delegated, fields: ["goal": "Search for path"])
@@ -50,7 +50,8 @@ final class TaskResultArrivalTests: XCTestCase {
             let result = try host.continuous(control, planner: planner)
             XCTAssertEqual(result["ok"] as? Bool, true, mode)
             XCTAssertEqual(host.calls, ["batch-inspect", "press"] + (mode == "populated" ? [] : ["observe"]))
-            XCTAssertEqual(host.fields.last?["taskSearchResult"] as? Bool, mode == "preview" ? true : nil)
+            let usesPreview = ["preview", "borrowed"].contains(mode)
+            XCTAssertEqual(host.fields.last?["taskSearchResult"] as? Bool, usesPreview ? true : nil)
             XCTAssertEqual(planner.contexts.first?["submitted"] as? String, "path")
             let evidence = try XCTUnwrap(planner.contexts.first?["searchEvidence"] as? TaskReply)
             XCTAssertEqual(evidence["live"] as? Bool, false)
@@ -114,7 +115,7 @@ final class TaskResultArrivalTests: XCTestCase {
         XCTAssertEqual((result["completed"] as? [TaskReply])?.first?["observation"] as? String, "o3")
     }
 
-    func testDoesNotIssueQueryAgainOrTapIfQueryChanges() throws {
+    func testChoosesTheRequestedRowEvenIfTheQueryLabelChanges() throws {
         let host = try TaskHarness()
         let field = bar("path")
         let foreign = [bar("river"), TaskHarness.row("Hill", 340, ref: "e5")]
@@ -123,11 +124,11 @@ final class TaskResultArrivalTests: XCTestCase {
             host.reply(host.frame(2, [field]), source: "o1"),
             host.reply(host.frame(3, [field])),
             host.reply(host.frame(4, foreign)),
-            ["ok": true, "ticket": UUID().uuidString]
+            host.reply(host.frame(5), source: "o4", facts: ["contactReleaseQueued": true])
         ]
         let result = try host.continuous(task())
-        XCTAssertEqual(result["ok"] as? Bool, false)
-        XCTAssertEqual(host.calls, ["batch-inspect", "press", "observe", "observe", "batch-inspect"])
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "press", "observe", "observe", "tap"])
     }
 
     func testVisibleEmptyMessageIsContentAndNotAPendingTransition() throws {

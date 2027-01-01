@@ -19,10 +19,11 @@ public enum ControlMode: String, Codable {
                 "operations": common + ["text-prepare", "text-finish"],
                 "observationSources": ["screenshot", "available_elements"],
                 "actionTargets": [
-                    "tap": ["screen_point"], "swipe": ["screen_path"],
-                    "type": ["focused_native_editor", "native_editor_reference",
-                             "visually_focused_input", "touch_paste_staging"],
-                    "press": ["visually_focused_input"]
+                    "tap": ["screen_point", "element"], "swipe": ["screen_path", "element"],
+                    "double-tap": ["screen_point", "element"], "long-press": ["screen_point", "element"],
+                    "pinch": ["screen_point"],
+                    "type": ["visually_focused_input", "touch_paste_staging", "system_keyboard"],
+                    "press": ["visually_focused_input", "system_keyboard"]
                 ],
                 "textModes": ["insert", "replace", "append"],
                 "textMethods": ["auto", "keys", "paste", "touch-paste"],

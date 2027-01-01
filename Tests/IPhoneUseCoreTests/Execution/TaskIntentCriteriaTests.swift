@@ -13,18 +13,20 @@ final class TaskIntentCriteriaTests: XCTestCase {
         return try TaskRoute.decode(body, goal: "Search for moss in project North only", bounds: nil)
     }
 
-    func testPlannerFieldsNarrowTheIntentWithoutExtendingCallerSurface() throws {
+    func testIntentAcceptsThePlannersOwnWordsAndKeepsTheWireTypes() throws {
         let route = try intent()
         XCTAssertEqual(route.criteria.searchScopes, ["project"])
         XCTAssertEqual(try route.compile().map(\.kind), [.query])
-        for fields: TaskReply in [["scopeTitle": "South"], ["idle": 1], ["searchLabel": "Delete"],
-                                  ["resultKind": 3], ["resultKind": "arbitrary"], ["target": "salmon"],
-                                  ["cues": Array(repeating: "moss", count: 9)], ["queries": ["new"]]] {
+        for fields: TaskReply in [["scopeTitle": "South"], ["searchLabel": "Delete"],
+                                  ["target": "salmon"], ["queries": ["new"]]] {
+            XCTAssertNoThrow(try intent(fields))
+        }
+        for fields: TaskReply in [["idle": 1], ["resultKind": 3], ["resultKind": "arbitrary"]] {
             XCTAssertThrowsError(try intent(fields))
         }
         XCTAssertThrowsError(try TaskRoute(["scopeType": "project"]))
         XCTAssertThrowsError(try TaskController(entry: .delegated, fields: ["goal": "read", "cues": ["word"]]))
-        XCTAssertNil(try intent(["fields": ["Price"], "disclosure": "Get"]).criteria.disclosure)
+        XCTAssertEqual(try intent(["fields": ["Price"], "disclosure": "Get"]).criteria.disclosure, "Get")
     }
 
     func testOpeningPlanWarmsThePlannerOnlyWhenAnImageIsNeeded() throws {
@@ -55,12 +57,8 @@ final class TaskIntentCriteriaTests: XCTestCase {
         XCTAssertNil(menu.scopeMenu(checks))
         XCTAssertEqual(try menu.scopedEntry(checks)?.point, search.center)
         let chain = try intent(["route": ["North", "Search project"]]).compile()
-        XCTAssertEqual(page.scopedSteps(chain, criteria: checks).map(\.kind), [.query])
-        XCTAssertEqual(menu.scopedSteps(chain, criteria: checks).map(\.kind), [.query])
-        let different = try intent(["route": ["North", "Search all"]]).compile()
-        XCTAssertEqual(page.scopedSteps(different, criteria: checks).count, 3)
+        XCTAssertEqual(chain.map(\.kind), [.navigate, .navigate, .query])
         let conflict = TaskPage(host.frame(3, [title, search, other]), result: [:])
-        XCTAssertEqual(conflict.scopedSteps(chain, criteria: checks).count, 3)
         XCTAssertThrowsError(try conflict.scopedEntry(checks))
         var ambiguous = title
         ambiguous.identity = "twin"
@@ -99,10 +97,11 @@ final class TaskIntentCriteriaTests: XCTestCase {
         var checks = try intent().criteria
         checks.searchLabel = nil
         checks.scopeType = nil
+        XCTAssertEqual(try menu.scopedEntry(checks)?.point, generic.center)
+        XCTAssertNil(try other.scopedEntry(checks))
         for prefix in [["North", "Search"], ["Search"]] {
             let chain = try intent(["route": prefix]).compile()
-            XCTAssertEqual(menu.scopedSteps(chain, criteria: checks).map(\.kind), [.query])
-            XCTAssertEqual(other.scopedSteps(chain, criteria: checks).count, chain.count)
+            XCTAssertEqual(chain.map(\.text), prefix + ["moss"])
         }
     }
 
@@ -124,7 +123,7 @@ final class TaskIntentCriteriaTests: XCTestCase {
         XCTAssertEqual(try menu.scopedEntry(checks)?.point, search.center)
         let other = TaskHarness.row("Delete", 310, role: "button", ref: "e6")
         let blocked = TaskPage(host.frame(3, [title, search, alias, other]), result: [:])
-        XCTAssertThrowsError(try blocked.scopedEntry(checks))
+        XCTAssertEqual(try blocked.scopedEntry(checks)?.point, search.center)
     }
 
     func testScopedSearchAfterRefusalStartsFromTheActualMenu() throws {

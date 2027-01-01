@@ -18,7 +18,7 @@ extension AXPSnapshot {
             nodes.allSatisfy({ $0.attributes["visible"] == nil && $0.attributes["candidateVisibilityUnknown"] == nil })
         else { throw invalid() }
         if reason == .applicationOnly {
-            guard nodes.count == 1, payload["textResponder"] == nil, payload["focusHit"] == nil else { throw invalid() }
+            guard nodes.count == 1, payload["textResponder"] == nil else { throw invalid() }
         }
         return ["strategy": "full_tree_candidate_visibility_keyboard_batch_v1",
                 "visibilityCoverage": "unavailable", "reason": reason.rawValue,
@@ -44,6 +44,7 @@ extension AXPSnapshot {
         else { throw invalid() }
         var collection: [String: Any] = ["strategy": strategy, "visibilityCoverage": coverage,
                                          "candidateCount": candidates, "keyboardBatchedCandidateCount": batched]
+        collection["remoteCandidateCount"] = integer(payload["remoteCandidateCount"], maximum: 256 - candidates)
         try appendGroupCounts(payload, to: &collection, maximum: candidates - supplements.count)
         if coverage == "deduplicated_candidates" {
             guard PartialAXReason(payload) == .duplicate, candidates > 0,

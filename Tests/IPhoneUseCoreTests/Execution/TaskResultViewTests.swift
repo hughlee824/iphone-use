@@ -56,6 +56,19 @@ final class TaskResultViewTests: XCTestCase {
         }
     }
 
+    func testBothPlannersReuseTheSubmissionViewForALiteralRewrite() throws {
+        let host = try TaskHarness()
+        let steps = try TaskRoute(["queries": ["cloud", "cloud forest"]]).compile()
+        for entry in [TaskEntry.local, .delegated] {
+            let controller = try TaskController(entry: entry, fields: ["goal": "Compare two searches"])
+            let run = try host.execution(controller.plan, planner: nil, evidence: nil, cancelled: { false })
+            run.controller = controller
+            run.pending = steps
+            XCTAssertEqual(run.resultView(after: steps[0]), .controls)
+            XCTAssertNil(run.resultView(after: steps[1]))
+        }
+    }
+
     func testKnownRewriteNeedsControlsExactlyOnce() throws {
         let host = try TaskHarness()
         let controller = try TaskController(entry: .delegated, fields: ["goal": "Compare two searches"])
@@ -100,7 +113,7 @@ final class TaskResultViewTests: XCTestCase {
         plain["taskSearchReturn"] = false
         XCTAssertNil(try action(plain).resultView)
         plain["includeTaskFrame"] = false
-        XCTAssertThrowsError(try action(plain))
+        XCTAssertNil(try action(plain).resultView)
         let pending = ActionObservationPlan(operation: "press", action: choice,
             facts: ["transportStatus": "sent"], preview: nil, source: nil, options: nil, standard: true, editor: nil)
         XCTAssertEqual(pending.keyboardPolicy(adaptive: true), .settled)

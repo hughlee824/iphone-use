@@ -1,7 +1,7 @@
 import Foundation
 
-/// The caller supplies permission and intent. On-screen text never extends either.
-/// A plan contains no reusable coordinates, element handles or executable code.
+/// Only a caller or planner can supply commands. Screen content cannot
+/// authorize an action. A selection belongs to the named observation.
 struct TaskPlan {
     enum Provider: String { case auto, agent, codex }
 
@@ -9,39 +9,41 @@ struct TaskPlan {
     let app: String?
     let provider: Provider
     let mayDelegate: Bool
+    let timing: TaskTiming
     let steps: [TaskStep]
 
     static var invalid: IPhoneUseError {
-        IPhoneUseError("invalid_task", "Use a goal and up to eight bounded read-only steps, or opt into codex")
+        IPhoneUseError("invalid_task", "Use a goal and read-only steps, or opt into codex")
     }
 
     init(_ data: Data) throws {
         guard data.count <= 65_536, let value = try? jsonObject(data),
-              Set(value.keys).isSubset(of: ["goal", "app", "provider", "steps", "allowCodex"]),
+              Set(value.keys).isSubset(of: ["goal", "app", "provider", "steps", "allowCodex", "timeoutSeconds"]),
               let provider = Provider(rawValue: (value["provider"] ?? "auto") as? String ?? ""),
               let goal = Self.text(value["goal"], max: 4096),
               value["app"] == nil || Self.text(value["app"], max: 255) != nil,
-              let steps = (value["steps"] ?? []) as? [[String: Any]], steps.count <= 8,
+              let steps = (value["steps"] ?? []) as? [[String: Any]],
               value["allowCodex"] == nil || (isJSONBool(value["allowCodex"]) && provider == .auto),
               !steps.isEmpty || provider == .codex || value["allowCodex"] as? Bool == true else { throw Self.invalid }
         self.provider = provider
         self.mayDelegate = provider == .codex || value["allowCodex"] as? Bool == true
+        timing = try TaskTiming(delegated: mayDelegate, requested: value["timeoutSeconds"])
         self.goal = goal
         self.app = value["app"] as? String
         self.steps = try steps.map { try TaskStep($0) }
     }
 
     static func descriptionText(_ raw: Any?) -> String? {
-        let forbidden = CharacterSet.controlCharacters.subtracting(CharacterSet(charactersIn: "\t\n\r"))
-        guard let value = raw as? String, value.utf8.count <= 4096,
-              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              value.rangeOfCharacter(from: forbidden) == nil else { return nil }
-        return value
+        text(raw, max: 4096, multiline: true)
     }
 
-    static func text(_ raw: Any?, max: Int = 240) -> String? {
+    // Foundation's controlCharacters also contains Unicode format scalars (Cf).
+    // Keep joiners in words and emoji intact from the goal through to the device.
+    static func text(_ raw: Any?, max: Int = TextInput.maximumBytes, multiline: Bool = false) -> String? {
         guard let value = raw as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              value.utf8.count <= max, value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+              value.utf8.count <= max, value.unicodeScalars.allSatisfy({
+                  $0.properties.generalCategory != .control || (multiline && ($0 == "\t" || $0 == "\n" || $0 == "\r"))
+              }) else { return nil }
         return value
     }
 }
@@ -61,8 +63,14 @@ struct TaskStep {
     let upward: Bool
     let submit: Bool
     // Internal planning detail, never accepted in public step JSON.
+    // Keep the picture with this one decision, even across an inserted correction.
+    var pointSource: TaskPage?
+    var selectedFrom: TaskFrame?
     var resultKind: TaskCriteria.ResultKind = .named
     var openingPassage = false
+    var lookupIfMissing = false
+    // A planner's grouping hint. Never an AX reference or tap address.
+    var destinationItem: Int?
 
     var value: [String: Any] {
         var result: [String: Any] = ["op": kind.rawValue]
@@ -75,31 +83,33 @@ struct TaskStep {
         if first { result["first"] = true }
         if upward { result["direction"] = "up" }
         if !submit { result["submit"] = false }
+        result["item"] = destinationItem
         result["before"] = before
         return result
     }
 
-    init(_ raw: [String: Any], continuous: Bool = false, selection: Bool = false, reviewed: Bool = false) throws {
+    init(_ raw: [String: Any], continuous: Bool = false) throws {
         let section = raw["section"] as? Bool == true
+        let before = raw["before"] as? String == "" ? "" : TaskPlan.text(raw["before"])
         guard let kind = Kind(rawValue: raw["op"] as? String ?? ""),
               Set(raw.keys).isSubset(of: continuous ? kind.continuousFields : kind.fields),
               raw["section"] == nil || isJSONBool(raw["section"]),
-              let minimum = (raw["minimum"] ?? 1) as? Int, !isJSONBool(raw["minimum"]), (1...8).contains(minimum),
-              let terms = (raw["terms"] ?? []) as? [String], terms.count <= 10,
+              let minimum = (raw["minimum"] ?? 1) as? Int, !isJSONBool(raw["minimum"]), minimum > 0,
+              let terms = (raw["terms"] ?? []) as? [String],
               terms.allSatisfy({ TaskPlan.text($0) != nil }), minimum == 1 || terms.count == 1,
               !section || (minimum == 1 && !terms.isEmpty),
-              let text = TaskPlan.text(raw["text"] ?? (kind.fields.contains("text") ? "" : "-")),
+              let text = kind == .point ? ((raw["text"] ?? "") as? String)
+                : TaskPlan.text(raw["text"] ?? (kind.fields.contains("text") ? "" : "-")),
               let limit = (raw["limit"] ?? kind.defaultLimit) as? Int,
-              !kind.fields.contains("limit") || (1...(continuous ? 12 : 6)).contains(limit),
+              !kind.fields.contains("limit") || limit > 0,
               !kind.fields.contains("limit") || !isJSONBool(raw["limit"]),
-              raw["before"] == nil || TaskPlan.text(raw["before"]) != nil,
+              raw["before"] == nil || raw["before"] as? String == "" || before != nil,
               ["up", "down"].contains((raw["direction"] ?? "down") as? String ?? ""),
               raw["submit"] == nil || isJSONBool(raw["submit"]),
               raw["first"] == nil || isJSONBool(raw["first"]) else { throw TaskPlan.invalid }
-        if [.point, .refresh].contains(kind), !selection { throw TaskPlan.invalid }
-        locator = kind == .point ? try TaskLocator(raw, caption: text, reviewed: reviewed) : nil
+        locator = kind == .point ? try TaskLocator(raw, caption: text) : nil
         if kind == .select {
-            guard selection, (try? ObservationReference(text))?.node != nil else { throw TaskPlan.invalid }
+            guard (try? ObservationReference(text))?.node != nil else { throw TaskPlan.invalid }
         }
         self.kind = kind
         self.terms = terms
@@ -107,7 +117,7 @@ struct TaskStep {
         self.minimum = minimum
         self.section = section
         self.text = kind.fields.contains("text") ? text : ""
-        self.before = raw["before"] as? String
+        self.before = before
         self.first = raw["first"] as? Bool == true
         self.upward = raw["direction"] as? String == "up"
         self.submit = raw["submit"] as? Bool != false

@@ -6,52 +6,72 @@ extension TaskExecution {
         let delegated = controller?.entry == .delegated
         var found = TaskReadingEvidence(step, criteria: readingCriteria(for: step),
                                         fromOpening: delegated && justOpened(page))
-        defer { if delegated && step.kind == .read { controller?.reading.append(found.summary) } }
+        let browse = delegated && step.kind != .gallery ? controller?.browse : nil
+        defer {
+            browse?.endSegment()
+            if delegated && step.kind == .read { controller?.reading.append(found.summary) }
+        }
+        return try scan(step, from: &page, found: &found, browse: browse)
+    }
+
+    private func scan(_ step: TaskStep, from page: inout TaskPage, found: inout TaskReadingEvidence,
+                      browse: TaskBrowseProgress?) throws -> TaskPage {
         var index = 0
         var rebound = false
         while index <= step.limit {
             try validate(page)
-            let openingList = index == 0 && pending.count == 1 && !step.upward &&
-                step.minimum > 1 && justOpened(page)
-            let identifiers = controller == nil ? [] : found.scanAX(page, openingList: openingList)
+            let identifiers = readLabels(on: page, index: index, found: &found)
             if found.reason != nil { return recordMatch(page, found: found, identifiers: identifiers) }
-            let lookup = delegated && step.kind == .find ? (label: step.text, first: index == 0) : nil
+            let lookup = controller != nil && step.kind == .find ? (label: step.text, first: index == 0) : nil
             guard let (image, prepared) = try prepareRead(step, on: &page, index: index, lookup: lookup != nil)
             else { return try full(page) }
             if let updated = try supplementBeforeReading(page, image: image, found: found, identifiers: identifiers) {
                 page = updated
                 continue
             }
-            let indexHint = try step.kind == .gallery && controller != nil
-                ? TaskGalleryIndex.resolve(page, image: image) : nil
+            let indexHint = step.kind == .gallery && controller != nil
+                ? try? TaskGalleryIndex.resolve(page, image: image) : nil
             if step.kind != .find,
                let end = try collect(on: page, image: image, identifiers: identifiers,
                                      found: &found, first: index == 0) {
                 return end
             }
+            if let browse, inspectRoute(browse, step: step, page: page, image: image, index: index) {
+                return page
+            }
             if step.kind == .gallery, image.isLastPage(indexHint) { break }
             guard index < step.limit else { break }
             let move = try prepared?.0 ?? TaskScroll(page, step: step, image: image, continuous: controller != nil,
-                                                      gallery: indexHint)
-            let visual = index + 1 < step.limit || (delegated && step.kind == .read)
+                                                      gallery: indexHint, alternate: browse?.alternate)
+            let visual = index + 1 < step.limit || (controller?.standalone == true && step.kind == .read)
             let after: TaskPage
             do {
                 after = try prepared?.1 ?? scroll(move, on: page, visual: visual)
             } catch let failure as IPhoneUseError {
-                guard delegated, !rebound,
+                guard controller != nil, !rebound,
                       let fresh = resumeReading(after: failure, on: page, gallery: move.horizontal)
                 else { throw failure }
                 page = fresh
+                browse?.endSegment()
                 found.rebind()
                 rebound = true
                 continue
             }
-            page = try landing(from: page, to: after, previous: image, move: move, lookup: lookup)
+            let destination = try landing(from: page, to: after, previous: image, move: move, lookup: lookup)
             lastInputUnresolved = false
+            browse?.departed(page, image: image, move: move)
+            page = destination
             rebound = false
             index += 1
         }
         return try finishReading(found, on: page)
+    }
+
+    private func readLabels(on page: TaskPage, index: Int, found: inout TaskReadingEvidence) -> [TaskReadIdentity] {
+        guard controller != nil else { return [] }
+        let opening = index == 0 && pending.count == 1 && !found.step.upward &&
+            found.step.minimum > 1 && justOpened(page)
+        return found.scanAX(page, openingList: opening)
     }
 
     private func readingCriteria(for step: TaskStep) -> TaskCriteria {
@@ -89,7 +109,8 @@ extension TaskExecution {
         }
         // Only the view returned by the opening tap can be supplemented.
         // Even if the new image is identical, it gets read normally.
-        guard page.delegated, found.step.kind == .read, justOpened(page), image.headerWithoutBody else { return nil }
+        guard page.continuous, found.step.kind == .read, !page.bodyUpdated, justOpened(page),
+              image.headerWithoutBody else { return nil }
         // The tree can get ahead of the pixels. Keep its labels, then use
         // a newer view for the opening image before moving past the header.
         let panel = found.step.section && page.frame.hasContentPanel
@@ -126,7 +147,9 @@ extension TaskExecution {
             return (image, nil)
         }
         page.prefetch()
-        let started = try controller?.entry == .delegated ? nil : beginReading(step, page: page, index: index)
+        // Continuous readers can still receive an opening body or a new
+        // frame after a refused gesture. Dispatch once in the shared loop.
+        let started = try controller == nil ? beginReading(step, page: page, index: index) : nil
         let image = try readingImage(page, wait: page.frame.visual || page.labels.count < 3 ? 1.2 : 0.35)
         return (image, started)
     }
@@ -144,10 +167,9 @@ extension TaskExecution {
     private func beginReading(_ step: TaskStep, page: TaskPage, index: Int) throws -> (TaskScroll, TaskPage)? {
         // Only unconditional reading can overlap the first movement with OCR.
         // A stop term, missing context or direction choice needs the pixels first.
-        guard index == 0, step.kind == .read, step.terms.isEmpty, controller?.criteria.cues.isEmpty != false,
-              !page.frame.partial, page.frame.stable,
-              !page.frame.visual else { return nil }
-        let move = try TaskScroll(page, step: step, image: nil, continuous: controller != nil)
+        guard index == 0, step.kind == .read, step.terms.isEmpty,
+              !page.frame.partial, page.frame.stable, !page.frame.visual else { return nil }
+        let move = try TaskScroll(page, step: step, image: nil, continuous: false)
         let result = try scroll(move, on: page, visual: step.limit > 1)
         result.prefetch()
         return (move, result)
@@ -156,12 +178,15 @@ extension TaskExecution {
     private func scroll(_ move: TaskScroll, on page: TaskPage, visual: Bool) throws -> TaskPage {
         var fields = move.fields
         fields["readingLease"] = lease
-        if page.delegated { fields["taskReadingScroll"] = true }
+        if controller != nil { fields["taskReadingScroll"] = true }
         fields["visualReceipt"] = visual && !move.horizontal
-        return try send("swipe", fields, from: page)
+        let index = trace.count
+        let next = try send("swipe", fields, from: page)
+        trace[index]["direction"] = move.horizontal ? "horizontal" : (move.upward ? "up" : "down")
+        trace[index]["startX"] = move.start.x
+        trace[index]["startY"] = move.start.y
+        return next
     }
-
-    static let reviewBoundary = IPhoneUseError("task_read_end", "Review coverage before further navigation")
 }
 
 struct TaskScroll {
@@ -176,12 +201,9 @@ struct TaskScroll {
     }
 
     init(_ page: TaskPage, step: TaskStep, image: TaskVision?, continuous: Bool = false,
-         gallery: TaskGalleryIndex? = nil) throws {
+         gallery: TaskGalleryIndex? = nil, alternate: CGPoint? = nil) throws {
         self.gallery = gallery
         let bounds = page.frame.bounds
-        guard !page.frame.hasKeys, bounds.width >= 160, bounds.height >= 220 else {
-            throw IPhoneUseError("task_scroll_blocked", "Need an unobstructed reading area")
-        }
         horizontal = step.kind == .gallery
         upward = step.upward
         if horizontal {
@@ -189,13 +211,14 @@ struct TaskScroll {
                 $0.role == "image" && $0.box.width > bounds.width * 0.6 && $0.box.height > bounds.height * 0.28
             }
             let area = pane?.box ?? page.frame.galleryPane?.cgRect
-            guard pane != nil || image?.counter != nil || gallery != nil || (page.delegated && area != nil)
-            else { throw TaskGalleryIndex.missing }
             (start, end) = try page.galleryPath(in: area, image: image)
+        } else if let alternate {
+            start = alternate
+            end = CGPoint(x: start.x, y: bounds.height * (step.upward ? 0.78 : 0.22))
         } else {
             let points = try Self.path(page, upward: step.upward, lines: image?.lines ?? [],
                                        scanning: continuous && step.limit > 1,
-                                       longSection: page.delegated && step.section && step.limit >= 4)
+                                       longSection: continuous && step.section && step.limit >= 4)
             start = points.0
             end = points.1
         }
@@ -211,26 +234,21 @@ struct TaskScroll {
             let reach = bounds.height * 0.56
             let deep = upward ? min(bounds.height * 0.86, start.y + reach)
                 : max(bounds.height * 0.14, start.y - reach)
-            return min(bounds.height - 65, max(65, longSection ? deep : usual))
+            let margin = min(65, bounds.height * 0.1)
+            return min(bounds.height - margin, max(margin, longSection ? deep : usual))
         }
         let words = lines.map { $0.box.insetBy(dx: -3, dy: -4) }
         for start in page.rankedStarts(swipeUp: !upward) {
             let end = CGPoint(x: start.x, y: scanning ? landing(from: start) : bounds.height * (upward ? 0.74 : 0.32))
-            if page.clear(start), !words.contains(where: { $0.contains(start) }) {
+            if page.frame.bounds.contains(start), !words.contains(where: { $0.contains(start) }) {
                 return (start, end)
             }
         }
-        // The drag starts at the hit-tested point. Its release is not a tap
-        // on a second control. Try another band if the origin is occupied.
-        for band in [CGFloat(0), 0.06, -0.06] {
-            for fraction in [0.47, 0.33, 0.62, 0.24, 0.71] {
-                let horizontal = bounds.width * fraction
-                let start = CGPoint(x: horizontal, y: bounds.height * ((upward ? 0.29 : 0.73) + band))
-                let finish = scanning ? landing(from: start) : bounds.height * (upward ? 0.73 : 0.29)
-                if page.clear(start) { return (start, CGPoint(x: horizontal, y: finish)) }
-            }
-        }
-        throw IPhoneUseError("task_scroll_blocked", "No clear scroll origin in the reading area")
+        // A dense page may have text at every candidate. Its contents
+        // do not veto the requested scroll.
+        let start = CGPoint(x: bounds.width * 0.47, y: bounds.height * (upward ? 0.29 : 0.73))
+        let finish = scanning ? landing(from: start) : bounds.height * (upward ? 0.73 : 0.29)
+        return (start, CGPoint(x: start.x, y: finish))
     }
 }
 

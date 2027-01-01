@@ -101,23 +101,16 @@ extension AppleDeviceBackend {
         return try captureAXP(textOptions: textOptions, deadline: deadline)
     }
 
-    func keyboardFocusFrame(image: CapturedObservation, budget: NativeCaptureBudget, hit point: CGPoint? = nil)
-        throws -> CapturedObservation {
-        let frame = try captureAXP(selected: image, textOptions: nil, deadline: budget.deadline, hit: point)
-        try budget.check()
-        return frame
-    }
-
-    func accessibilityRead(device: String, deadline: TimeInterval, hit point: CGPoint? = nil,
+    func accessibilityRead(device: String, deadline: TimeInterval,
                            demand: AXDemand = .full)
         -> (() -> Bool) throws -> [String: Any] {
         let reader = axpReader, cancellation = cancellation
-        let policy: AXDemand = adaptiveExecution && point == nil ? demand : .full
+        let policy: AXDemand = adaptiveExecution ? demand : .full
         return { cancelled in
             guard let reader else {
                 throw IPhoneUseError("axp_runtime_unavailable", "Native AXP reader unavailable; use the screenshot")
             }
-            return try reader.read(device: device, focusPoint: point, demand: policy, cancelled: {
+            return try reader.read(device: device, demand: policy, cancelled: {
                 cancelled() || cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline
             })
         }
@@ -125,13 +118,13 @@ extension AppleDeviceBackend {
 
     func captureAXP(
         previous: CapturedObservation? = nil, selected: CapturedObservation? = nil,
-        textOptions: NativeTextObservationOptions?, deadline: TimeInterval, hit point: CGPoint? = nil,
+        textOptions: NativeTextObservationOptions?, deadline: TimeInterval,
         axFirst: Bool = false, overlapEditor: Bool = false, refreshAfterReconnect: Bool = false,
         demand: AXDemand = .full
     ) throws -> CapturedObservation {
         guard let cli else { throw IPhoneUseError("backend_unavailable", "Native backend not started") }
         let cancellation = cancellation
-        let read = accessibilityRead(device: cli.device, deadline: deadline, hit: point, demand: demand)
+        let read = accessibilityRead(device: cli.device, deadline: deadline, demand: demand)
         let screen = {
             try self.capture(textOptions: textOptions,
                              budget: NativeCaptureBudget(requestDeadline: deadline, purpose: .observation))

@@ -9,6 +9,7 @@ struct TaskCommand: ParsableCommand {
         Provide {"goal":"…","app":"…","steps":[{"op":"navigate","text":"…"},{"op":"read","limit":2}]}.
         The default runs locally. Explicit provider "codex" sends the goal, progress, AX and screenshot to
         a private Codex planning thread using the existing ChatGPT login. Never repeat unresolved input.
+        Optional timeoutSeconds covers the whole task. Use Ctrl-C or SIGTERM to cancel.
         """)
     @OptionGroup var options: SessionOptions
     @OptionGroup var presentation: ActionObservationOptions

@@ -264,30 +264,54 @@ final class KeyboardCompositionTests: XCTestCase {
 }
 
 extension KeyboardCompositionTests {
-    func testExistingSelectionCanReuseWholePiecesWithoutChangingTheSpellingPlan() throws {
-        let requested = "Cloud\n北京。"
+    func testReplacementAlwaysStartsWithTheRequestedEditingShortcut() throws {
+        let requested = "北京"
         let plan = try XCTUnwrap(KeyboardTextPlan(requested, layout: layout))
-        let original = "Cloud\n北海。"
-        let edit = try XCTUnwrap(plan.edit(in: original, selection: 6..<8, requested: requested))
-        XCTAssertEqual(edit.pieces, [.convert(.init(text: "北京", keys: "beijing"))])
-        XCTAssertNil(plan.edit(in: original, selection: 7..<8, requested: requested))
-        XCTAssertNil(plan.edit(in: original, selection: 6..<7, requested: requested))
-        XCTAssertNil(plan.edit(in: original, selection: 0..<9, requested: requested))
-        XCTAssertNil(plan.edit(in: original, selection: 6..<99, requested: requested))
-        XCTAssertNil(plan.edit(in: "Cloud\n🧭。", selection: 7..<8, requested: requested))
-        let append = plan.edit(in: "Cloud\n", selection: 6..<6, requested: requested)
-        XCTAssertEqual(append?.pieces, Array(plan.pieces.suffix(2)))
-        let engine = KeyboardComposition(mode: "replace", originalValue: original, reusingSelection: true, read: {
-            XCTAssertEqual($0, "北京")
-            return self.view("Cloud\nbeijing。", ["北京"])
+        var modes = [String]()
+        let engine = KeyboardComposition(mode: "replace", originalValue: "北海", read: {
+            XCTAssertEqual(String($0), requested)
+            return self.view("beijing", [requested])
         }, send: {
             guard case .keys(_, let mode, _) = $0 else { throw NativeInputFrames.stale }
-            XCTAssertEqual(mode, "insert")
+            modes.append(mode)
             return [:]
         })
-        let facts = try engine.run(edit)
+        let facts = try engine.run(plan)
+        XCTAssertEqual(modes, ["replace", "insert"])
         XCTAssertEqual(facts["textMode"] as? String, "replace")
-        XCTAssertEqual(facts["usedExistingSelection"] as? Bool, true)
-        XCTAssertEqual(facts["editingShortcutQueued"] as? Bool, false)
+        XCTAssertNil(facts["usedExistingSelection"])
+    }
+}
+
+extension KeyboardCompositionTests {
+    func testLatinSpellingNeverSearchesPagesOfPhoneticConversions() throws {
+        let box = ScreenRect(CGRect(x: 10, y: 530, width: 304, height: 136))
+        var strip = SystemKeyboard(pinyin: true, choices: [.init(key: "1", word: "播")])
+        strip.expand = box
+        var operations = [String]()
+        var reads = 0
+        let engine = KeyboardComposition(mode: "insert", read: { _ in
+            reads += 1
+            var current = strip
+            if reads > 1 {
+                current.grid = box
+                current.cells = [.init(word: String(reads), rect: box)]
+            }
+            return View(keyboard: current, value: "bo\u{2006}ld")
+        }, send: {
+            switch $0 {
+            case .keys: operations.append("keys")
+            case .touch: operations.append("expand")
+            case .scroll: operations.append("scroll")
+            }
+            return [:]
+        })
+        let plan = try XCTUnwrap(KeyboardTextPlan("bold", layout: layout))
+        XCTAssertThrowsError(try engine.run(plan)) { error in
+            XCTAssertEqual((error as? ActionFailure)?.code, "native_ime_selection")
+            XCTAssertEqual((error as? ActionFailure)?.result?["keyboardReleaseQueued"] as? Bool, true)
+        }
+        XCTAssertEqual(operations, ["keys", "expand"])
+        XCTAssertEqual(reads, 2)
     }
 }

@@ -30,7 +30,7 @@ final class NativeInputFrames {
         }
     }
 
-    // Already focused editors never need a coordinate frame or a live preview.
+    // Keyboard input without a requested comparison needs no coordinate frame.
     init() { preview = nil }
 
     init(source: String?, prepare: () -> Preview?) throws {
@@ -71,33 +71,6 @@ final class NativeInputFrames {
         return frame
     }
 
-    // The AX worker pauses after collecting the tree and before rechecking the target.
-    // The responder check must follow this request's frame acquisition or idle proof.
-    func keyboardFocus(budget: NativeCaptureBudget, identity: (String, String),
-                       read: (@escaping () throws -> Void) throws -> [String: Any],
-                       checkCancellation: @escaping () throws -> Void) throws -> CapturedObservation {
-        try checkCancellation()
-        try budget.beginValidation(source: "preview_frame_request")
-        let started = Date().timeIntervalSince1970
-        var image: CapturedObservation?
-        let payload = try Self.focusPayload({
-            try read {
-                try checkCancellation()
-                guard image == nil else { throw Self.stale }
-                image = try self.capture(budget: budget) { throw Self.stale }
-            }
-        }, checkCancellation: checkCancellation)
-        try checkCancellation()
-        guard let image, let cutoff = payload["focusCheckUptime"] as? Double, cutoff.isFinite,
-            cutoff <= ProcessInfo.processInfo.systemUptime
-        else { throw Self.stale }
-        try checkLifetime(budget: budget, focusCutoff: cutoff)
-        let reply = AXPParallelRead.Reply(startedAt: started, finishedAt: Date().timeIntervalSince1970,
-                                          payload: .success(payload))
-        return try AXPObservation.finishSelected(image, reply: reply, identity: identity,
-            strategy: "preview_before_focus_check", checkCancellation: checkCancellation)
-    }
-
     func verify(budget: NativeCaptureBudget) throws {
         guard let preview else { return }
         guard let last else { throw Self.stale }
@@ -131,34 +104,6 @@ final class NativeInputFrames {
         }
         try budget.check()
         return ["validationScope": "native_\(kind)_display", "accepted": true, "pixelComparison": false]
-    }
-
-    func checkLifetime(budget: NativeCaptureBudget) throws {
-        try checkLifetime(budget: budget, focusCutoff: nil)
-    }
-
-    func checkLifetime(budget: NativeCaptureBudget, focusCutoff: Double?) throws {
-        guard preview != nil else { return }
-        try budget.check()
-        guard let metadata = last?.frame.metadata, let first = metadata["captureStartedUptime"] as? Double,
-            let completed = metadata["previewFrameCompletedUptime"] as? Double,
-            first > 0, first <= completed
-        else { throw Self.stale }
-        let now = ProcessInfo.processInfo.systemUptime
-        if let checked = metadata["idleTapCheckedAt"] as? Double {
-            // Only an AX-bound focus tap can use an idle proof here. Never renew a
-            // clipboard guard's age or move the original frame's acquisition time.
-            guard let focusCutoff, let start = budget.validationStartedAt,
-                completed <= checked, start <= checked, checked <= focusCutoff, checked <= now
-            else { throw Self.stale }
-            guard PreviewGuardProof.fresh(first: checked, completed: checked, now: now) else {
-                throw unavailable(PreviewInputFailure.invalidated.error)
-            }
-        } else {
-            guard completed <= (focusCutoff ?? now),
-                PreviewGuardProof.fresh(first: first, completed: completed, now: now)
-            else { throw Self.stale }
-        }
     }
 
     // A rejected frame can itself become the next observation. Never publish stale ownership on this path either.
@@ -254,7 +199,8 @@ final class NativeInputFrames {
 
     static func displayMatches(_ live: NativeDisplay, context: ScreenContext, source: [String: Any]) -> Bool {
         // Ask CoreDevice which touch display is active independently of the video stream.
-        live.context.matches(context) && live.id == source["displayID"] as? UInt64
+        live.context.screen.matches(context.screen) && live.context.orientation == context.orientation
+            && live.id == source["displayID"] as? UInt64
             && live.uniqueID == source["displayUniqueID"] as? String
             && live.rotation == source["displayRotation"] as? String
             && live.nativeRotation == source["nativeRotation"] as? String

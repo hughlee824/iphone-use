@@ -25,19 +25,19 @@ START = runpy.run_path(str(Path(__file__).resolve().parents[1] / "skills/iphone-
 PREVIEW_LINK = START["PREVIEW_LINK"]
 ELEMENT = {"type": "string", "pattern": "^e[1-9][0-9]*$"}
 NONEMPTY = {"type": "string", "minLength": 1}
-BATCH_FIELDS = {
-    "type": {"field": ELEMENT, "before": {"type": "string"},
-             "text": {**NONEMPTY, "pattern": r"^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\uf700-\uf8ff]+$"}},
-    "wait": {"label": NONEMPTY},
-    "tap": {"x": {"type": "number"}, "y": {"type": "number"}, "until": NONEMPTY},
-    "find": {"container": ELEMENT, "label": NONEMPTY},
-}
+BATCH_FIELDS = (
+    ("tap", {"target": ELEMENT, "until": NONEMPTY}),
+    ("tap", {"x": {"type": "number"}, "y": {"type": "number"}, "until": NONEMPTY}),
+    ("type", {"text": {"type": "string"}, "mode": {"type": "string", "enum": ["insert", "replace", "append"]}}),
+    ("wait", {"label": NONEMPTY}),
+    ("find", {"container": ELEMENT, "label": NONEMPTY}),
+)
+BATCH_OPTIONAL = {"until", "mode"}
 
 
-TASK_KEYS = {"app", "goal", "steps", "provider", "allow_codex"}
-LOCAL_LISTS = {"route": 6, "queries": 4, "qualifiers": 6, "terms": 10, "require": 6}
-LOCAL_SCHEMA = {key: {"type": "array", "items": NONEMPTY, "maxItems": limit}
-                for key, limit in LOCAL_LISTS.items()}
+TASK_KEYS = {"app", "goal", "steps", "provider", "allow_codex", "timeout_seconds"}
+LOCAL_LISTS = ("route", "queries", "qualifiers", "terms", "require")
+LOCAL_SCHEMA = {key: {"type": "array", "items": NONEMPTY} for key in LOCAL_LISTS}
 LOCAL_SCHEMA.update({
     "keep_open": {"type": "boolean", "description": "Keep this owned session after a successful partial route for further work."},
     "from_home": {"type": "boolean", "description": "Require current Home screen evidence before opening the app."},
@@ -46,17 +46,17 @@ LOCAL_SCHEMA.update({
     "first": {"type": "boolean", "description": "Allow the first matching title in reading order."},
     "live": {"type": "boolean", "description": "Live filter. Do not submit a key."},
     "reading": {"type": "string", "enum": ["screen", "document", "gallery"]},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 12,
-              "description": "Optional swipe cap from 1 to 12. Omit for normal reading."},
-    "minimum": {"type": "integer", "minimum": 1, "maximum": 8},
+    "limit": {"type": "integer", "minimum": 1,
+              "description": "Optional positive swipe cap. Omit for normal reading."},
+    "minimum": {"type": "integer", "minimum": 1},
     "section": {"type": "boolean", "description": "Stop on any single matching section heading."},
     "replace": {"type": "string", "enum": ["first", "all", "insert"]},
     "effort": {"type": "string", "enum": ["low", "medium", "high"]},
 })
 LOCAL_KEYS = {
-    "run_local": {"app", "goal", "target", "before", "first", "live", "reading", "limit", "minimum", "section", *LOCAL_LISTS},
-    "resume_local": {"ticket", "steps", "replace"},
-    "delegate_codex": {"app", "goal", "require", "model", "effort", "bounds"},
+    "run_local": {"app", "goal", "timeout_seconds", "target", "before", "first", "live", "reading", "limit", "minimum", "section", *LOCAL_LISTS},
+    "resume_local": {"ticket", "steps", "replace", "timeout_seconds"},
+    "delegate_codex": {"app", "goal", "require", "model", "effort", "bounds", "timeout_seconds"},
 }
 START_CHECKS = {"from_home": "fromHome", "scope_title": "scopeTitle", "idle_search": "idleSearch"}
 LOCAL_KEYS["start_local"] = LOCAL_KEYS["run_local"] | START_CHECKS.keys()
@@ -70,10 +70,11 @@ TASK_FIELDS = {
     "gallery": ("", "terms limit"),
 }
 TASK_TYPES = {
-    "limit": {"type": "integer", "minimum": 1, "maximum": 6},
+    "before": {"type": "string"},
+    "limit": {"type": "integer", "minimum": 1},
     "direction": {"type": "string", "enum": ["up", "down"]},
     "submit": {"type": "boolean"}, "first": {"type": "boolean"},
-    "terms": {"type": "array", "items": NONEMPTY, "maxItems": 10},
+    "terms": {"type": "array", "items": NONEMPTY},
 }
 
 
@@ -93,27 +94,28 @@ def task_schema(*, resume=False):
         fields["op"] = {"type": "string", "enum": [op]}
         variants.append({"type": "object", "properties": fields, "required": ["op", *needed],
                          "additionalProperties": False})
-    schema = {"type": "array", "items": {"anyOf": variants}, "maxItems": 8}
+    schema = {"type": "array", "items": {"anyOf": variants}}
+    variants.append({"type": "object", "additionalProperties": False, "required": ["op", "text"],
+                     "properties": {"op": {"type": "string", "enum": ["select"]},
+                                    "text": {"type": "string", "pattern": r"^o[1-9][0-9]*:e[1-9][0-9]*$"}}})
+    variants.append({"type": "object", "additionalProperties": False, "required": ["op", "x", "y"],
+                     "properties": {"op": {"type": "string", "enum": ["point"]}, "text": {"type": "string"},
+                                    "x": {"type": "number"}, "y": {"type": "number"}}})
+    variants.append({"type": "object", "additionalProperties": False, "required": ["op"],
+                     "properties": {"op": {"type": "string", "enum": ["refresh"]}}})
     if resume:
-        variants.append({"type": "object", "additionalProperties": False, "required": ["op", "text"],
-                         "properties": {"op": {"type": "string", "enum": ["select"]},
-                                        "text": {"type": "string", "pattern": r"^o[1-9][0-9]*:e[1-9][0-9]*$"}}})
-        variants.append({"type": "object", "additionalProperties": False, "required": ["op", "text", "x", "y"],
-                         "properties": {"op": {"type": "string", "enum": ["point"]}, "text": NONEMPTY,
-                                        "x": {"type": "number"}, "y": {"type": "number"}}})
-        variants.append({"type": "object", "additionalProperties": False, "required": ["op"],
-                         "properties": {"op": {"type": "string", "enum": ["refresh"]}}})
         schema["minItems"] = 1
     return schema
 
 
 def batch_schema():
     variants = []
-    for op, fields in BATCH_FIELDS.items():
+    for op, fields in BATCH_FIELDS:
         properties = {"op": {"type": "string", "enum": [op]}, **fields}
-        variants.append({"type": "object", "properties": properties, "required": list(properties),
+        variants.append({"type": "object", "properties": properties,
+                         "required": [key for key in properties if key not in BATCH_OPTIONAL],
                          "additionalProperties": False})
-    return {"type": "array", "minItems": 1, "maxItems": 8, "items": {"anyOf": variants}}
+    return {"type": "array", "minItems": 1, "items": {"anyOf": variants}}
 
 
 def tool(name, title, required="", optional="", *, positional=None, after=False, description=None):
@@ -123,6 +125,9 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
     for key in fields + optional.split() + ["evidence_dir"]:
         if name in LOCAL_KEYS and key in LOCAL_SCHEMA:
             schema = LOCAL_SCHEMA[key]
+        elif key == "timeout_seconds":
+            schema = {"type": "number", "exclusiveMinimum": 0,
+                      "description": "Overall task timeout in seconds. Includes model waits. Cancel via MCP cancellation."}
         elif key in NUMBERS:
             schema = {"type": "number"}
         elif key == "actions":
@@ -156,13 +161,12 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
             "changed. Check the returned observation before continuing.")
     elif "reference" in properties:
         properties["reference"]["description"] = "Current oN or oN:eN from this session's observation."
-    if name == "type":
+    if name in ("type", "press"):
         properties["reference"]["description"] = (
-            "Use the current oN or oN:eN. With Standard ax=partial and focused_insert=eN, confirm the "
-            "intended focused field is unobstructed in the screenshot. For nonempty insert only, use oN "
-            "directly without rectangles or text_prepare. The node stays inspect-only. For other AX-based "
-            "edits, observe again on ax=partial, ax=unavailable, refs=inspect_only or truncated=true. "
-            "On partial AX, keyboard_focus_at_capture or keyboard_focus=true alone is insufficient.")
+            "Standard uses oN only. Send directly to the system keyboard even without AX. "
+            "To change focus use an explicit tap first. Runner requires a focused oN:eN.")
+    if name == "type":
+        properties["reference"]["description"] += " Touch-paste uses oN in either mode."
         properties["mode"]["description"] = (
             "Standard supports insert, replace and append. Before replace, verify the contents and permission "
             'to overwrite the entire field. To clear it, prefer mode="replace" with text="" in one call. '
@@ -171,13 +175,8 @@ def tool(name, title, required="", optional="", *, positional=None, after=False,
             'Literal text. Only Standard replace accepts the empty string. Pass text="" explicitly to clear '
             'the whole field, then verify it is empty in the returned observation.')
         properties["field_rect"]["description"] = (
-            "Standard keyboard input with oN only. Required in landscape. With a prepared keyboard, visual "
-            "comparison replaces live AX focus checks and uses pixel tolerance. Neither path guarantees "
-            "unchanged text. If the keyboard is unprepared, run text_prepare first in landscape or when "
-            "the visible field cannot be matched to a unique, fully onscreen focused AX frame. Use the new "
-            "observation after preparation. Confirm focus and contents visually. Measure the complete visible "
-            "field in screen points as x,y,width,height. Avoid copying full-screen AX bounds. "
-            "Never pass rectangles with touch-paste.")
+            "Optional Standard image comparison with oN. Supply x,y,width,height in screen points. "
+            "Omit to send directly, including in landscape. Unavailable with touch-paste.")
         properties["caret_rect"]["description"] = (
             "Only with field_rect. Exclude a confirmed blinking caret at x,y,width,height in screen points.")
     definition = {"name": name, "title": title, "description": description or title + ". Follow the iPhone-use skill.",
@@ -194,7 +193,7 @@ tool("start", "Connect and observe iPhone", optional="cli_path device prewarm vi
                  "Use separate commands if the task requires individual steps. Never repeat a pending start.")
 tool("start_local", "Start a local iPhone goal", "app goal",
      "cli_path device viewer prewarm from_home idle_search scope_title keep_open require route queries live before "
-     "target qualifiers first reading terms minimum section limit",
+     "target qualifiers first reading terms minimum section limit timeout_seconds",
      description="First choice for a new authorized Standard app route unless separate startup calls are required. "
                  "Create a fresh session, check the device, observe, open one exact app name or ID and run the "
                  "known steps locally. No model. Use route for menu labels, queries for ordered literal searches, "
@@ -203,40 +202,41 @@ tool("start_local", "Start a local iPhone goal", "app goal",
                  "A completed route can auto-close. Check connection and disconnect. When open use session and current "
                  "observation. Resolve need_decision with resume_local. Never repeat a pending start.")
 tool("run_local", "Run a local iPhone goal", "reference goal",
-     "app require route queries live before target qualifiers first reading terms minimum section limit",
+     "app require route queries live before target qualifiers first reading terms minimum section limit timeout_seconds",
      positional="reference", after=True,
      description="Default Standard tool for multi-action read-only work. Give the whole known route in one call. "
                  "app is an exact name or ID. require checks initial context. route lists menu titles to open. "
-                 "queries lists literal searches or refinements in order. before authorizes replacing that exact query. "
+                 "queries lists literal searches or refinements in order. Empty before inserts, nonempty replaces. "
                  "target opens a matching result title with optional qualifiers. reading=document scans vertically, "
-                 "gallery moves horizontally, terms are evidence to collect. Omit limit or use 1 to 12. For one document "
+                 "gallery moves horizontally, terms are evidence to collect. Use limit to cap swipes. For one document "
                  "term use minimum for N distinct matching rows. Review earlier images as evidence only. No model calls. "
                  "Review the returned evidence. For need_decision use resume_local on that observation.")
-tool("resume_local", "Continue a paused iPhone goal", "reference ticket steps", "replace",
+tool("resume_local", "Continue a paused iPhone goal", "reference ticket steps", "replace timeout_seconds",
      positional="reference", after=True,
-     description="Use the current need_decision reply's ticket and oN once. Provide one to eight corrected steps. "
+     description="Use the current need_decision reply's ticket and oN once. Provide one or more corrected steps. "
                  "Replace the blocked first step (default), insert before it or replace all remaining steps. "
-                 "To disambiguate current named controls use select with text oN:eN as the first step. "
-                 "For a visible caption missing from AX, start with point and its exact text, x and y in screen "
-                 "points. Use refresh as the first step for a loading screen. Never replay unresolved input.")
-tool("delegate_codex", "Delegate one iPhone goal to Codex", "reference goal", "app require bounds model effort",
+                 "Use select with text oN:eN for current elements, point with x,y in screen points and an "
+                 "optional caption for visual targets, or refresh for a fresh view. Steps run in order. "
+                 "Never replay unresolved input.")
+tool("delegate_codex", "Delegate one iPhone goal to Codex", "reference goal", "app require bounds model effort timeout_seconds",
      positional="reference", after=True,
      description="Only for explicit Codex delegation in Standard. Sends the goal, progress, AX and authorized "
                  "screenshots to an ephemeral Codex thread using the existing ChatGPT login. No API key. "
                  "app is an exact name or ID. require checks initial context. bounds restricts scope. "
                  "Review plannerNote and evidence.")
-tool("task", "Navigate and read on iPhone", "reference goal", "app steps provider allow_codex",
+tool("task", "Navigate and read on iPhone", "reference goal", "app steps provider allow_codex timeout_seconds",
      positional="reference", after=True,
      description="Standard compatibility tool for explicit step plans. Prefer run_local for multi-step goals. "
                  "Use exact app name or ID, navigate by label, query text (before for rewrite, submit=false for "
                  "live filters), choose title with optional terms, find a label, read or gallery up to limit swipes. "
                  "Default auto uses your steps with no model calls. Explicit codex or allow_codex sends AX, PNG and "
                  "progress via the user's Codex login. Review evidence and any remaining steps. Never replay input.")
-tool("batch", "Run checked steps on iPhone", "reference actions", positional="reference", after=True,
-     description="Standard only. Approve all 1–8 steps before dispatch. Use type alone or on distinct fields "
-                 "(before is the exact existing value, text replaces it with one nonempty line), wait for exact visible labels, "
-                 "tap once in screen points until a new label appears then optionally wait, or find one exact "
-                 "label by scrolling a list downward. No submissions, sends, deletions or authorization. "
+tool("batch", "Run ordered steps on iPhone", "reference actions", positional="reference", after=True,
+     description="Standard only. Tap a target eN or x,y, then type with the active keyboard in one call. "
+                 'Example actions [{"op":"tap","target":"e3"},{"op":"type","text":"Apple"}]. '
+                 "Type alone never taps an app control. Mode defaults to insert. Use replace or append explicitly. "
+                 "Wait for an exact label with wait or tap's until, or find a label by scrolling a list downward. "
+                 "No submissions, sends, deletions or authorization. "
                  "Inspect steps, stopReason and final observation. Never replay a partial or uncertain batch.")
 tool("observe", "Observe iPhone screen",
      description="Capture a fresh screenshot and Compact AX for this session. This read-only observation "
@@ -255,21 +255,21 @@ tool("pinch", "Pinch iPhone screen", "reference x y from_distance to_distance",
      "duration " + GUARDS, positional="reference", after=True)
 tool("home", "Go to iPhone Home Screen", "reference", positional="reference", after=True)
 tool("type", "Type text on iPhone", "reference text", "mode method " + FIELD, positional="reference", after=True,
-     description="Follow the iPhone-use skill. For ordinary Standard portrait input with focused_native_editor "
-                 "support and complete AX, use oN without rectangles for the uniquely focused editor. "
-                 "This prepares the keyboard automatically. Check the returned image and AX even on unknown "
-                 "delivery. If they show the intended result, continue from that observation without replay. "
-                 "On partial AX, focused_insert=eN allows only nonempty insert via oN. "
-                 'To clear the whole field after checking contents and permission, prefer mode="replace" '
-                 'with text="". Focus checks cannot detect text changes. Direct Runner input requires a focused oN:eN.')
-tool("press", "Press iPhone key", "reference key", FIELD, positional="reference", after=True)
-tool("focus", "Focus iPhone field", "reference", positional="reference", after=True)
+     description="Standard types on the active keyboard without tapping a field. Keyboard preparation is automatic. "
+                 "Use batch for explicit tap then type in one call. "
+                 "Inspect the returned screen. Never replay uncertain input. "
+                 'To clear the entire field after verifying contents and permission use mode="replace" with text="". '
+                 "Runner insert requires a focused oN:eN.")
+tool("press", "Press iPhone key", "reference key", FIELD, positional="reference", after=True,
+     description="Send one key without a tap. Standard uses the current observation oN. "
+                 "Runner requires a focused oN:eN. Return may submit or accept a composition.")
+tool("focus", "Focus iPhone field", "reference", positional="reference", after=True,
+     description="Runner only. In Standard use tap to change focus, or batch to tap then type in one call.")
 tool("clear", "Clear selected iPhone text", "reference", positional="reference", after=True,
      description="Runner only. Delete a visually confirmed selection once. For a whole field in Standard, "
                  'verify contents and permission, then prefer type with mode="replace" and text="".')
 tool("text_prepare", "Prepare iPhone keyboard", optional="field_rect ignore_rect",
-     description="Optional visual preparation for landscape or a field without a usable native target. "
-                 "In portrait with a uniquely focused native editor and complete AX, call type directly.")
+     description="Optionally prepare the keyboard and observe its layout. Standard can type directly.")
 tool("text_finish", "Finish verified iPhone paste", "reference transaction", positional="reference")
 tool("connect", "Connect to iPhone", optional="prewarm viewer")
 tool("disconnect", "Disconnect from iPhone")
@@ -296,42 +296,43 @@ def encode_plan(data, too_large):
 
 
 def batch_payload(actions):
-    first = None
-    fields = set()
     for step in actions:
         op = step.get("op") if isinstance(step, dict) else None
-        spec = BATCH_FIELDS.get(op) if isinstance(op, str) else None
-        if not spec or step.keys() != spec.keys() | {"op"}:
+        spec = next((fields for name, fields in BATCH_FIELDS if op == name
+                     and fields.keys() - BATCH_OPTIONAL <= step.keys() <= fields.keys() | {"op"}), None)
+        if spec is None:
             raise NotDispatched("Unknown batch operation or fields")
-        if first is None:
-            first = op
-        elif op != ("type" if first == "type" else "wait") or first == "find":
-            raise NotDispatched("Use distinct field edits, waits, one tap then waits, or one find")
         for key, rule in spec.items():
+            if key not in step:
+                continue
             value = step[key]
             if rule["type"] == "number":
                 valid = valid_number(value)
             else:
                 valid = (isinstance(value, str) and "\0" not in value and len(value) >= rule.get("minLength", 0)
+                         and ("enum" not in rule or value in rule["enum"])
                          and ("pattern" not in rule or re.fullmatch(rule["pattern"], value)))
             if not valid or (key in ("until", "label") and not value.strip()):
                 raise NotDispatched(f"Invalid batch {key}")
-        if op == "type":
-            if step["text"] == step["before"] or len(step["text"].encode("utf-8")) > 4096:
-                raise NotDispatched("Each change requires a new value up to 4096 UTF-8 bytes")
-            if step["field"] in fields:
-                raise NotDispatched("Use each batch field once")
-            fields.add(step["field"])
     return encode_plan(actions, "Batch exceeds 65536 UTF-8 bytes")
 
 
-def task_text(value, maximum=240):
+def task_text(value, maximum=4096):
     return (isinstance(value, str) and value.strip() and len(value.encode("utf-8")) <= maximum
             and not re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\uf700-\uf8ff]", value))
 
 
+def apply_task_timeout(data):
+    if "timeout_seconds" in data:
+        seconds = data.pop("timeout_seconds")
+        if not valid_number(seconds) or seconds <= 0:
+            raise NotDispatched("Specify a positive timeout_seconds")
+        data["timeoutSeconds"] = seconds
+
+
 def task_payload(args):
     data = {key: args[key] for key in TASK_KEYS if key in args}
+    apply_task_timeout(data)
     provider = data.get("provider", "auto")
     if provider not in ("auto", "agent", "codex") or not task_text(data["goal"], 4096):
         raise NotDispatched("Invalid task goal or provider")
@@ -343,13 +344,27 @@ def task_payload(args):
         data["allowCodex"] = data.pop("allow_codex")
     if not data.get("steps") and provider != "codex" and not data.get("allowCodex"):
         raise NotDispatched("Provide a local plan unless Codex delegation was explicitly chosen")
-    validate_steps(data.get("steps", []), resume=False)
+    validate_steps(data.get("steps", []), reference=args["reference"], resume=False)
     return encode_plan(data, "Task plan exceeds 65536 bytes")
 
 
-def validate_steps(steps, *, resume):
+def validate_steps(steps, *, reference, resume):
     for step in steps:
-        if not isinstance(step, dict) or not isinstance(step.get("op"), str) or step["op"] not in TASK_FIELDS:
+        op = step.get("op") if isinstance(step, dict) else None
+        if op == "select":
+            if (step.keys() != {"op", "text"} or not isinstance(step["text"], str)
+                    or not re.fullmatch(reference + r":e[1-9][0-9]*", step["text"])):
+                raise NotDispatched("Select an element from this observation")
+            continue
+        if op == "point":
+            if (not {"op", "x", "y"} <= step.keys() <= {"op", "x", "y", "text"}
+                    or not isinstance(step.get("text", ""), str)
+                    or not all(valid_number(step[k]) for k in ("x", "y"))):
+                raise NotDispatched("Provide two finite coordinates and an optional caption")
+            continue
+        if step == {"op": "refresh"}:
+            continue
+        if not isinstance(op, str) or op not in TASK_FIELDS:
             raise NotDispatched("Unknown task operation")
         required, optional = step_fields(step["op"], resume)
         if not set(required) <= step.keys() <= {"op", *required, *optional}:
@@ -358,13 +373,15 @@ def validate_steps(steps, *, resume):
             if key in ("first", "submit", "section"):
                 valid = type(value) is bool
             elif key == "terms":
-                valid = isinstance(value, list) and len(value) <= 10 and all(task_text(term) for term in value)
+                valid = isinstance(value, list) and all(task_text(term) for term in value)
             elif key == "limit":
-                valid = type(value) is int and 1 <= value <= (12 if resume else 6)
+                valid = type(value) is int and value > 0
             elif key == "minimum":
-                valid = type(value) is int and 1 <= value <= 8
+                valid = type(value) is int and value > 0
             elif key == "direction":
                 valid = value in ("up", "down")
+            elif key == "before" and value == "":
+                valid = True
             else:
                 valid = task_text(value)
             if not valid:
@@ -374,40 +391,21 @@ def validate_steps(steps, *, resume):
             raise NotDispatched("Specify one term for distinct rows or at least one heading for a section")
 
 
-def validate_correction(steps, reference):
-    # Only the first correction can refer to the current screen.
-    # Validate that operation directly and keep its original payload.
-    if not steps:
-        raise NotDispatched("Provide a local plan unless Codex delegation was explicitly chosen")
-    first = steps[0]
-    op = first.get("op") if isinstance(first, dict) else None
-    if op == "select":
-        if (first.keys() != {"op", "text"} or not isinstance(first["text"], str)
-                or not re.fullmatch(reference + r":e[1-9][0-9]*", first["text"])):
-            raise NotDispatched("Select a named control from this observation")
-        if not task_text(first["text"]):
-            raise NotDispatched("Invalid task step text")
-    elif op == "point":
-        if (first.keys() != {"op", "text", "x", "y"} or not task_text(first["text"])
-                or not all(valid_number(first[k]) and 0 <= first[k] <= 4096 for k in ("x", "y"))):
-            raise NotDispatched("Identify a visible navigation caption")
-    elif first != {"op": "refresh"}:
-        return validate_steps(steps, resume=True)
-    validate_steps(steps[1:], resume=True)
-
-
 def local_payload(name, args):
     data = {key: args[key] for key in LOCAL_KEYS[name] if key in args}
+    apply_task_timeout(data)
     if name == "resume_local":
         if not re.fullmatch(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", data["ticket"]):
             raise NotDispatched("Use the ticket returned with need_decision")
-        validate_correction(data["steps"], args["reference"])
+        if not data["steps"]:
+            raise NotDispatched("Provide at least one correction step")
+        validate_steps(data["steps"], reference=args["reference"], resume=True)
     else:
         for key in ("goal", "bounds"):
             if key in data and not task_text(re.sub(r"[\t\n\r]", " ", data[key]), 4096):
                 raise NotDispatched("Invalid " + key)
-        for key, size in (("app", 255), ("target", 240), ("before", 240)):
-            if key in data and not task_text(data[key], size):
+        for key, size in (("app", 255), ("target", 4096), ("before", 4096)):
+            if key in data and not (key == "before" and data[key] == "") and not task_text(data[key], size):
                 raise NotDispatched("Invalid " + key)
         document = data.get("reading", "document") == "document"
         if data.get("section") and (not document or not data.get("terms") or data.get("minimum", 1) != 1):
@@ -440,13 +438,13 @@ def validate(name, args):
         elif kind == "number":
             valid = valid_number(value)
         elif name in LOCAL_KEYS and key in LOCAL_LISTS:
-            valid = isinstance(value, list) and len(value) <= LOCAL_LISTS[key] and all(task_text(v) for v in value)
+            valid = isinstance(value, list) and all(task_text(v) for v in value)
         elif kind == "integer":
-            valid = type(value) is int and 1 <= value <= schema["properties"][key]["maximum"]
+            valid = type(value) is int and value > 0
         elif key == "actions":
-            valid = isinstance(value, list) and 1 <= len(value) <= 8
+            valid = isinstance(value, list) and bool(value)
         elif key == "steps":
-            valid = isinstance(value, list) and len(value) <= 8
+            valid = isinstance(value, list)
         elif kind == "array":
             valid = isinstance(value, list) and len(value) <= 3 and all(
                 isinstance(ref, str) and re.fullmatch(r"o[0-9]+:e[0-9]+", ref) for ref in value)

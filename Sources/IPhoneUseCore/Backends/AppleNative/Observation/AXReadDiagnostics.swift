@@ -4,9 +4,10 @@ import Foundation
 struct AXReadDiagnostics {
     private static let stages: Set<String> = [
         "ax.service_open", "ax.dtx_open", "ax.api_version", "ax.subscribe", "ax.capture",
-        "ax.display_before", "ax.hit_before", "ax.frontmost_before", "ax.root_before",
+        "ax.display_before", "ax.frontmost_before",
         "ax.structure_read", "ax.candidates", "ax.keyboard_visibility", "ax.candidate_visibility",
-        "ax.root_after", "ax.hit_after", "ax.frontmost_after", "ax.display_after", "ax.text_responder"
+        "ax.root_after", "ax.frontmost_after", "ax.display_after", "ax.text_responder",
+        "ax.editor_confirmation"
     ]
     private var facts: [String: Any] = [:]
 
@@ -20,7 +21,7 @@ struct AXReadDiagnostics {
         guard let failure = event["axFailure"] as? [String: String] else { return [:] }
         var fields: [String: Any] = [:]
         if let stage = failure["stage"], stages.contains(stage) { fields["axStage"] = stage }
-        switch (event["errorKind"] as? String, failure["reason"] as? String) {
+        switch (event["errorKind"] as? String, failure["reason"]) {
         case ("connection", "dtx_reply_timeout"), ("connection", "semantic_reply_timeout"),
              ("semantic", "request_refused"):
             fields["axReason"] = failure["reason"]
@@ -38,7 +39,8 @@ struct AXReadDiagnostics {
         case "observation_worker_timeout": reason = "cancelled_or_expired"
         case "native_cancelled": reason = "closed_or_expired"
         case "observation_worker_closed": reason = "worker_closed"
-        case "observation_worker_invalid", "observation_worker_stale": reason = "invalid_response"
+        case "observation_worker_invalid", "observation_worker_stale", "axp_invalid_snapshot":
+            reason = "invalid_response"
         default: reason = "worker_failed"
         }
         return [

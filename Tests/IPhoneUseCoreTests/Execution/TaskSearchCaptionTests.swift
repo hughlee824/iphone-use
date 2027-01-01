@@ -33,19 +33,15 @@ final class TaskSearchCaptionTests: XCTestCase {
         XCTAssertNil(TaskSearchCaption.project(nodes)[6])
     }
 
-    func testSearchActionWithAXTitleDoesNotNeedPixelsOrUniqueReference() throws {
+    func testMultipleAliasesOfAnAutocompleteRowCannotBecomeAResult() throws {
         let host = try TaskHarness()
-        let field = editor("Green Lane")
         var option = TaskHarness.row("Green Lane", 150, ref: "e2")
         option.searchCaption = try XCTUnwrap(TaskSearchCaption.project(sample())[1])
         var alias = TaskHarness.row("Green Lane", 150, ref: "e3")
         alias.searchCaption = option.searchCaption
-        let page = TaskPage(host.frame(1, [field, option, alias]), result: [:])
-        let step = try TaskStep(["op": "query", "text": "Green Lane"])
-        var settling = false
-        let hit = try page.exactSuggestion(step, editor: field, settling: &settling)
-        XCTAssertEqual(hit?.point, CGPoint(x: 104.5, y: 170))
-        XCTAssertFalse(settling)
+        let page = TaskPage(host.frame(1, [editor("Green Lane"), option, alias]), result: [:])
+        let step = try TaskStep(["op": "choose", "text": "Green Lane"])
+        XCTAssertNil(try page.target(step, allowVision: false, resultsOnly: true))
     }
 
     func testSearchCaptionCannotAuthorizeAnUnrelatedOrHiddenAction() {
@@ -64,30 +60,27 @@ final class TaskSearchCaptionTests: XCTestCase {
         return item
     }
 
-    func testSuggestionArrivingLateRefreshesOnlyTheObservation() throws {
-        for changed in [false, true] {
+    func testReadyQueryUsesReturnWithoutChasingSuggestions() throws {
+        for suggestions in [false, true] {
             let host = try TaskHarness()
             let input = "Green Lane"
-            let text = TaskLine(text: input, box: CGRect(x: 47, y: 160, width: 120, height: 20), confidence: 0.5)
             var row = TaskHarness.row(input, 150, ref: "e2")
             row.searchCaption = TaskSearchCaption.project(sample())[1]
-            let field = editor(input, identity: changed ? "another" : "one")
+            let field = editor(input)
             let done = TaskHarness.row("All trails", 210, ref: "e3")
-            let heading = TaskHarness.row(input, 90, role: "text")
             host.replies = try [
                 host.reply(host.frame(1, [editor("")])),
-                host.reply(host.frame(2, [editor(input)], lines: [text]), source: "o1"),
-                host.reply(host.frame(3, [field, row], lines: [text])),
-                host.reply(host.frame(4, [heading, done, TaskHarness.row("Recent", 300, ref: "e5")],
-                                      lines: [TaskLine(text: input, box: heading.box)]), source: "o3")
+                host.reply(host.frame(2, suggestions ? [field, row] : [field]), source: "o1",
+                           facts: ["keyboardReleaseQueued": true]),
+                host.reply(host.frame(3, [done]), source: "o2", facts: ["keyboardReleaseQueued": true])
             ]
-            if changed { host.replies[3] = ["ok": true, "ticket": UUID().uuidString] }
             let controller = try TaskController(entry: .local, fields: ["goal": "Find trails", "queries": [input]])
             let result = try host.continuous(controller)
-            XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe"] + [changed ? "batch-inspect" : "tap"])
-            XCTAssertEqual(result["ok"] as? Bool, !changed)
-            XCTAssertEqual(host.fields.last?["reference"] as? String, "o3")
-            if changed { XCTAssertEqual(result["next"] as? String, "need_decision") }
+            XCTAssertEqual(host.calls, ["batch-inspect", "type", "press"])
+            XCTAssertEqual(result["ok"] as? Bool, true)
+            XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
+            XCTAssertEqual(host.fields.last?["key"] as? String, "return")
+            XCTAssertEqual(host.fields.last?["taskSearchReturn"] as? Bool, true)
         }
     }
 

@@ -25,7 +25,6 @@ final class HostRequestExecution {
     var backend: SessionBackend { host.backend }
     var observations: ObservationCache { host.observations }
     var touchPaste: TouchPasteSession { host.touchPaste }
-    var paths: SessionPaths { host.paths }
 
     init(host: SessionHost, admission: HostRequest) {
         self.host = host
@@ -48,12 +47,19 @@ final class HostRequestExecution {
         defer { native?.diagnosticGuardFrame = nil }
         do {
             try host.taskControl.admit(self)
-            try checkPendingPaste()
             try dispatch()
         } catch {
             recordFailure(error)
         }
         captureAfterAction()
+        if let hid = native?.hid, let hint = hid.clippedEdit {
+            let explicitText = operation == "type" && !NativeTextInput.automatic(action?.fields ?? [:])
+            if appAction || operation == "home" || explicitText
+                || observations.entries.last?.id != observations.currentID
+                || observations.entries.last.map({ hint.matches($0.capture) }) != true {
+                hid.clippedEdit = nil
+            }
+        }
         attachBatchFrame()
         attachTaskFrame()
         enrichRecovery()
@@ -61,22 +67,6 @@ final class HostRequestExecution {
         recordEvent(elapsedMs: (ProcessInfo.processInfo.systemUptime - started) * 1000, guardPNG: guardPNG)
     }
 
-    func checkPendingPaste() throws {
-        if action?.expectedText != nil, let status = (backend as? AppleDeviceBackend)?.pasteboard?.status,
-            status["restorePending"] as? Bool == true || status["writeUncertain"] as? Bool == true {
-            throw IPhoneUseError("native_pasteboard_pending", "Resolve the existing clipboard transaction first")
-        }
-        if touchPaste.pending,
-            appAction || operation == "text-prepare" || ["focus", "clear", "type", "press"].contains(operation) {
-            throw IPhoneUseError(
-                "touch_paste_pending",
-                "Inspect the pending touch-paste transaction and text-finish before another text or app action"
-            )
-        }
-        if touchPaste.pending, ["tap", "double-tap", "long-press"].contains(operation) {
-            try touchPaste.checkOwnership()
-        }
-    }
     private func dispatch() throws {
         let handlers: [String: () throws -> Void] = [
             "status": status,

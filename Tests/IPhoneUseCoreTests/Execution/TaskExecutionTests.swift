@@ -82,7 +82,7 @@ final class TaskExecutionTests: XCTestCase {
         }
     }
 
-    func testDisplaySwitchAndAlertsStopBeforeAnotherGesture() throws {
+    func testDisplaySwitchInvalidatesAddressesButAnAlertAloneDoesNot() throws {
         for change in ["display", "alert"] {
             let host = try TaskHarness()
             let start = host.frame(1, [TaskHarness.row("Catalog", 200)])
@@ -93,7 +93,11 @@ final class TaskExecutionTests: XCTestCase {
             } else { end.interrupted = true }
             host.replies = try [host.reply(start), host.reply(end, source: "o1")]
             let result = try host.run([navigate, find])
-            XCTAssertEqual(result["stopReason"] as? String, "task_context_changed")
+            if change == "display" {
+                XCTAssertEqual(result["stopReason"] as? String, "task_context_changed")
+            } else {
+                XCTAssertEqual(result["ok"] as? Bool, true)
+            }
             XCTAssertEqual(host.calls, ["batch-inspect", "tap"])
         }
     }

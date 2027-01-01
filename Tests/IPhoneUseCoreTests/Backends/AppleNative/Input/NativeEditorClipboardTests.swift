@@ -2,7 +2,7 @@ import XCTest
 @testable import IPhoneUseCore
 
 final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
-    func testDisconnectDuringFinalClipboardCheckPreventsWriteWithOrWithoutFocusTap() throws {
+    func testDisconnectDuringClipboardCheckNeverWritesOrRepeatsAPrecedingTap() throws {
         for switchEditor in [false, true] {
             let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
             let original = clipboard.items
@@ -12,7 +12,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
             }
             let reply = try paste(host, switchEditor: switchEditor)
             let facts = try XCTUnwrap(reply["result"] as? [String: Any])
-            XCTAssertEqual(reply["outcome"] as? String, switchEditor ? "unknown" : "not_dispatched")
+            XCTAssertEqual(reply["outcome"] as? String, "not_dispatched")
             XCTAssertEqual(facts["controlErrorCode"] as? String, "native_hid_disconnected")
             XCTAssertEqual(transport.destinations, switchEditor ? [987, 987] : [])
             XCTAssertEqual(clipboard.snapshots, 2)
@@ -51,13 +51,24 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         XCTAssertEqual(recovery["automaticReplayAllowed"] as? Bool, false)
     }
 
-    func testDisconnectAfterFocusTapDoesNotReportWholeActionAsUnsent() throws {
-        try checkDisconnect(afterClipboard: false)
+    func testDisconnectAfterExplicitTapPreservesTouchReceipt() throws {
+        let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
+        let host = try makeHost(editorWorker(), clipboard: clipboard, transport: transport)
+        transport.onSend = { [weak transport] in
+            if transport?.destinations.count == 2 {
+                transport?.diagnostics = ["errorCode": "native_connection_lost"]
+            }
+        }
+        let ref = try XCTUnwrap(host.observations.store(host.backend.observe())["observation"] as? String)
+        let reply = try issue(host, "tap", ["reference": ref + ":e3"])
+        XCTAssertEqual(reply["outcome"] as? String, "unknown")
+        XCTAssertEqual((reply["result"] as? TaskReply)?["contactReleaseQueued"] as? Bool, true)
+        XCTAssertEqual(transport.destinations, [987, 987])
+        XCTAssertEqual(clipboard.writes, 0)
     }
 
     func testDisconnectAfterClipboardWriteRetainsTransactionWithoutSendingKeys() throws {
-        try checkDisconnect(afterClipboard: true, switchEditor: false)
-        try checkDisconnect(afterClipboard: true)
+        for switchEditor in [false, true] { try checkDisconnectAfterWrite(switchEditor: switchEditor) }
     }
 
     func testInterruptedClearWithPartialAXDoesNotRepeatDelete() throws {
@@ -92,43 +103,32 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
                        expected.map { Array(NativeKeyboard.report($0, timestamp: 0).prefix(31)) })
     }
 
-    private func checkDisconnect(afterClipboard: Bool, switchEditor: Bool = true) throws {
+    private func checkDisconnectAfterWrite(switchEditor: Bool) throws {
         let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
         let host = try makeHost(editorWorker(), clipboard: clipboard, transport: transport)
-        if afterClipboard {
-            clipboard.onRead = { [weak clipboard, weak transport] in
-                if clipboard?.writes == 1 { transport?.diagnostics = ["errorCode": "native_connection_lost"] }
-            }
-        } else {
-            transport.onSend = { [weak transport] in
-                if transport?.destinations.count == 2 {
-                    transport?.diagnostics = ["errorCode": "native_connection_lost"]
-                }
-            }
+        clipboard.onRead = { [weak clipboard, weak transport] in
+            if clipboard?.writes == 1 { transport?.diagnostics = ["errorCode": "native_connection_lost"] }
         }
         let reply = try paste(host, switchEditor: switchEditor)
         let facts = try XCTUnwrap(reply["result"] as? [String: Any])
-        XCTAssertEqual(reply["outcome"] as? String, switchEditor ? "unknown" : "not_dispatched")
+        XCTAssertEqual(reply["outcome"] as? String, "not_dispatched")
         XCTAssertEqual(reply["requiresObservation"] as? Bool, true)
-        XCTAssertEqual(facts["focusTapQueued"] as? Bool == true, switchEditor)
         XCTAssertEqual(facts["controlErrorCode"] as? String, "native_hid_disconnected")
         XCTAssertEqual(transport.destinations, switchEditor ? [987, 987] : [])
-        XCTAssertEqual(clipboard.writes, afterClipboard ? 1 : 0)
-        if afterClipboard {
-            let error = try XCTUnwrap(reply["error"] as? [String: Any])
-            XCTAssertEqual(error["code"] as? String, "native_keyboard_unavailable")
-            XCTAssertEqual(error["message"] as? String, facts["controlError"] as? String)
-            let recovery = try XCTUnwrap(facts["recovery"] as? [String: Any])
-            XCTAssertEqual(recovery["nextAction"] as? String, "reconnect_and_observe")
-            XCTAssertEqual(recovery["automaticReplayAllowed"] as? Bool, false)
-            let pending = try XCTUnwrap(facts["pasteboard"] as? [String: Any])
-            XCTAssertEqual(pending["restorePending"] as? Bool, true)
-            XCTAssertNotNil(pending["transactionID"] as? String)
-            XCTAssertEqual(facts["pasteShortcutQueued"] as? Bool, false)
-        }
+        XCTAssertEqual(clipboard.writes, 1)
+        let error = try XCTUnwrap(reply["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? String, "native_keyboard_unavailable")
+        XCTAssertEqual(error["message"] as? String, facts["controlError"] as? String)
+        let recovery = try XCTUnwrap(facts["recovery"] as? [String: Any])
+        XCTAssertEqual(recovery["nextAction"] as? String, "reconnect_and_observe")
+        XCTAssertEqual(recovery["automaticReplayAllowed"] as? Bool, false)
+        let pending = try XCTUnwrap(facts["pasteboard"] as? [String: Any])
+        XCTAssertEqual(pending["restorePending"] as? Bool, true)
+        XCTAssertNotNil(pending["transactionID"] as? String)
+        XCTAssertEqual(facts["pasteShortcutQueued"] as? Bool, false)
     }
 
-    func testRecordChangeAfterClipboardWriteStopsPasteAndRetainsFocusTap() throws {
+    func testRecordChangeAfterClipboardWriteDoesNotCancelPasteOrRepeatTap() throws {
         let reader = try editorWorker()
         let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
         let staged = try XCTUnwrap(reader.arguments.last) + ".staged"
@@ -141,17 +141,11 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         let reply = try paste(host)
         XCTAssertEqual(reply["outcome"] as? String, "unknown")
         XCTAssertEqual(reply["requiresObservation"] as? Bool, true)
-        XCTAssertEqual((reply["error"] as? [String: Any])?["code"] as? String, "native_keyboard_focus_unverified")
-        let facts = try XCTUnwrap(reply["result"] as? [String: Any])
-        XCTAssertEqual(facts["focusTapQueued"] as? Bool, true)
-        XCTAssertEqual(transport.destinations, [987, 987]) // Touch down and up only, no keyboard reports.
-        let checks = try XCTUnwrap(facts["preInputChecks"] as? [[String: Any]])
-        XCTAssertEqual(checks.compactMap { $0["stage"] as? String },
-                       ["before_focus_tap", "before_clipboard", "after_clipboard"])
-        XCTAssertEqual(checks.compactMap { $0["sameTextResponderConfirmed"] as? Bool }, [true, true])
-        let contexts = checks.compactMap { $0["editorContext"] as? [String: Any] }
-        XCTAssertEqual(contexts.compactMap { $0["changed"] as? Int }, [0, 0, 1])
-        XCTAssertEqual(contexts.compactMap { $0["accepted"] as? Bool }, [true, true, false])
+        XCTAssertEqual((reply["error"] as? TaskReply)?["code"] as? String, "native_input_unacknowledged")
+        let facts = try XCTUnwrap(reply["result"] as? TaskReply)
+        XCTAssertEqual(facts["pasteShortcutQueued"] as? Bool, true)
+        XCTAssertEqual(transport.destinations.filter { $0 == 987 }.count, 2)
+        XCTAssertEqual(facts["preInputCaptures"] as? Int, 0)
         XCTAssertEqual(clipboard.writes, 1)
         let pending = try XCTUnwrap(facts["pasteboard"] as? [String: Any])
         XCTAssertEqual(pending["restorePending"] as? Bool, true)
@@ -162,9 +156,17 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
     private func paste(_ host: SessionHost, switchEditor: Bool = true) throws -> [String: Any] {
         let capture = try host.backend.observe()
         let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
+        let current = try switchEditor ? tap(host, ref + ":e3") : ref
         return try issue(host, "type-with-method", [
-            "reference": switchEditor ? ref + ":e3" : ref, "mode": "insert", "text": "测试", "textMethod": "paste"
+            "reference": current, "mode": "insert", "text": "测试", "textMethod": "paste"
         ])
+    }
+
+    func tap(_ host: SessionHost, _ target: String) throws -> String {
+        let reply = try issue(host, "tap", ["reference": target])
+        let facts = try XCTUnwrap(reply["result"] as? TaskReply)
+        XCTAssertEqual(facts["contactReleaseQueued"] as? Bool, true)
+        return try XCTUnwrap(facts["afterObservationID"] as? String)
     }
 
     func issue(_ host: SessionHost, _ operation: String, _ fields: [String: Any]) throws -> [String: Any] {
@@ -180,7 +182,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
     }
 
     func makeHost(_ reader: NativeObservationWorker, clipboard: TouchPasteTestIO,
-                  transport: KeyboardTransport, policy: NativeTextPasteboard.Policy = .preserve,
+                  transport: NativeTransport, policy: NativeTextPasteboard.Policy = .preserve,
                   screenshot: (() -> Data)? = nil) throws -> SessionHost {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try SessionPaths.secureDirectory(root)
@@ -212,7 +214,7 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
         return SessionHost(config: config, paths: paths, backend: backend)
     }
 
-    func editorWorker(search: Bool = false, keyboard: String = "", afterFocus: String = "pass") throws
+    func editorWorker(search: Bool = false, keyboard: String = "") throws
         -> NativeObservationWorker {
         // Keep both editors and the title's identity fixed. Only the staged write changes the title.
         try worker(startup: "responder = '1'", behavior: """
@@ -245,15 +247,6 @@ final class NativeEditorClipboardTests: XCTestCase, ObservationWorkerFixture {
                 for child in children: child['attributes'].pop('2025', None)
                 value.update(visibilityCoverage='unavailable', candidateCount=None,
                              reason='candidate_identity_duplicate')
-            if command.get('focusPoint'):
-                value['focusHit'] = dict(pid=4, objectID='2', **command['focusPoint'])
-                responder = '2'
-            if command.get('focusFrame'):
-                emit({'event':'focusFrame', 'id':command['id']})
-                assert json.loads(sys.stdin.readline())['op'] == 'focusReady'
-                value['focusCheckUptime'] = time.clock_gettime(time.CLOCK_UPTIME_RAW)
-                value['editorConfirmed'] = command.get('confirmEditor', False)
-                \(afterFocus)
             emit({'event':'result','id':command['id'],'value':value})
             continue
             """.replacingOccurrences(of: "\n", with: "\n    "))

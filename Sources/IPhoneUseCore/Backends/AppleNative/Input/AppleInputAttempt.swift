@@ -12,48 +12,35 @@ final class AppleInputAttempt {
     let hid: NativeHIDAdapter
     let screenContext: ScreenContext
     let inputFrames: NativeInputFrames
-    var visualGuard: ScreenGuard?
-    func requireVisualGuard() throws -> ScreenGuard {
-        guard let visualGuard else { throw ScreenGuard.Failure.invalidGuard }
-        return visualGuard
-    }
-    var attachment: NativeKeyboardAttachment?
+    let visualGuard: ScreenGuard?
     let rotation: String
     let swipe: NativeSwipePlan?
     let pinch: NativePinchPlan?
     var timing: NativeInputTiming
-    var keyboardAction: Bool {
-        action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
-    }
-    var pressing: Bool { action.kind == "press" && action.reference.node == nil }
-    var usesGestureDisplay = false
-    var validatesTextResponder: Bool {
-        action.textRegion == nil && (textInput != nil || target.textEditor != nil)
-    }
+    var keyboardAction: Bool { action.kind == "type" || pressing }
+    var pressing: Bool { action.kind == "press" }
     lazy var checkEditorDisplay = NativeInputFrames.displayCheck(
         backend: backend, context: screenContext, source: target.context)
-    var registeredKeyboardDuringInput = false
-    var focusTapQueued = false
-    var editorContext: NativeEditorContext?
-    var valueBeforeComposition: String?
-    var selectionBeforeComposition: Range<Int>?
     var captures = 0
     var preInputChecks: [[String: Any]] = []
     var inputBudget: NativeCaptureBudget?
+    var keyboardSession: NativeKeyboardSession?
+    var keyboardEditor: NativeTextResponder?
+    var textDeadline: TimeInterval {
+        timing.dispatchDeadline + TextInput.commandTimeout(for: "type", fields: action.fields) - 50
+    }
 
     init(
         backend: AppleDeviceBackend, action: DeviceAction, target: ObservedTarget, textInput: NativeTextInput?
     ) throws {
         self.backend = backend; self.action = action; self.target = target; self.textInput = textInput
-        let keyboardAction = action.kind == "type" || (action.kind == "press" && action.reference.node == nil)
+        let keyboardAction = action.kind == "type" || action.kind == "press"
         let hid = try backend.requireHID()
         let visualGuard = keyboardAction ? target.textGuard : target.gesture?.screenGuard
-        let needsEditor = action.isKeyboardTextEdit || action.searchSubmission
-        let focusedContext = needsEditor && action.textRegion == nil ? target.focusedTextContext : nil
         guard target.context["deviceID"] as? String == backend.cli?.device,
             target.context["sessionGeneration"] as? String == backend.generation,
             let captured = target.context["captureStartedUptime"] as? Double,
-            let screenContext = visualGuard?.context ?? focusedContext
+            let screenContext = target.directGesture?.context ?? visualGuard?.context ?? target.keyboardContext
         else {
             throw ActionFailure(
                 code: "stale_observation", description: "Observe this device/session again before input",
@@ -70,14 +57,13 @@ final class AppleInputAttempt {
                 "native_orientation_unsupported",
                 "Native HID requires a known orientation on a native-portrait display")
         }
-        if let gesture = target.gesture { try gesture.validate(kind: action.kind) }
         let swipe = action.kind == "swipe" ? try NativeSwipePlan(
-            gesture: target.gesture!, rotation: rotation, reading: target.readingMotion
+            resolved: target.geometry!, rotation: rotation, reading: target.readingMotion
         ) : nil
         let pinch =
-            action.kind == "pinch" ? try NativePinchPlan(gesture: target.gesture!, rotation: rotation) : nil
+            action.kind == "pinch" ? try NativePinchPlan(resolved: target.geometry!, rotation: rotation) : nil
         self.hid = hid; self.visualGuard = visualGuard; self.screenContext = screenContext; self.timing = timing
-        if focusedContext != nil, target.textEditor != nil {
+        if keyboardAction && visualGuard == nil {
             inputFrames = NativeInputFrames()
         } else {
             inputFrames = try NativeInputFrames.prepare(
@@ -87,19 +73,63 @@ final class AppleInputAttempt {
         self.rotation = rotation; self.swipe = swipe; self.pinch = pinch
     }
 
-    func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
-        if textInput != nil && validatesTextResponder { try prepareSemanticFocus(onInputStarted: onInputStarted) }
-        try prepareControls()
-        if let plan = keyboardTextPlan() { textInput = .composition(plan) }
-        let check = try checkBeforeInput()
+    func run(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         do {
-            return inputReceipt(try dispatch(onInputStarted: onInputStarted), check: check)
-        } catch let failure as ActionFailure where check["tapRecheck"] != nil {
-            throw ActionFailure(
-                code: failure.code, description: failure.description, possiblyExecuted: failure.possiblyExecuted,
-                requiresObservation: failure.requiresObservation,
-                result: inputReceipt(failure.result ?? [:], check: check), rejectedCapture: failure.rejectedCapture)
+            var facts = try perform(onInputStarted: onInputStarted)
+            if let keyboardSession {
+                facts["inputSource"] = keyboardSession.finish(canSend: hid.isAvailable)
+            }
+            return facts
+        } catch {
+            let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
+            guard keyboardSession != nil || (failure != nil && inputFrames.reads.attempts > 0) else {
+                throw failure ?? error
+            }
+            var facts = failure?.result ?? [:]
+            if let keyboardSession {
+                // Candidate exhaustion leaves text unresolved but has no
+                // outstanding key. Restoring the layout never replays text.
+                let released = failure?.code == "native_ime_selection"
+                    && facts["keyboardReleaseQueued"] as? Bool == true
+                let safeToSwitch = hid.isAvailable && (failure?.possiblyExecuted != true || released)
+                facts["inputSource"] = keyboardSession.finish(canSend: safeToSwitch)
+            }
+            inputFrames.reads.record(in: &facts)
+            throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
+                                description: String(describing: error),
+                                possiblyExecuted: failure?.possiblyExecuted == true,
+                                requiresObservation: failure?.requiresObservation == true,
+                                result: facts, rejectedCapture: failure?.rejectedCapture)
         }
+    }
+
+    private func perform(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
+        var comparison: [String: Any]?
+        if keyboardAction {
+            let preparation = try backend.prepareText()
+            if let textInput, NativeTextInput.automatic(action.fields) {
+                // An explicitly requested comparison belongs to the caller's
+                // original field, before Control-Space can move its keyboard.
+                if visualGuard != nil { comparison = try prepareDispatch(planning: true) }
+                let attached = preparation["alreadyPrepared"] as? Bool == false && hid.registeredKeyboard != nil
+                self.textInput = try planInput(fallback: textInput, attached: attached)
+            }
+        } else {
+            try prepareTouchSurface()
+        }
+        var check: [String: Any]
+        if let comparison, textInput?.usesPasteboard != true {
+            check = comparison
+        } else {
+            check = try prepareDispatch(compared: comparison != nil)
+        }
+        if case .retype(let anchor) = textInput, let text = action.fields["text"] as? String,
+           try !replaceValue(text, anchor: anchor) {
+            // Only a known pre-write capability miss can change transport.
+            textInput = .pasteboard(text)
+            check = try prepareDispatch(compared: true)
+        }
+        return inputReceipt(try dispatch(onInputStarted: onInputStarted), check: check)
     }
 
     private func inputReceipt(_ facts: [String: Any], check: [String: Any]) -> [String: Any] {
@@ -112,14 +142,12 @@ final class AppleInputAttempt {
             result["hidSurfaceID"] = hid.surface
             result["hidDisplayUniqueID"] = hid.surfaceDisplayUniqueID
         }
-        if validatesTextResponder {
-            result["textTargetValidation"] = check
-            result["focusTapQueued"] = focusTapQueued
-        } else { result["screenGuard"] = check }
+        if visualGuard != nil { result["screenGuard"] = check }
+        result["dispatchBasis"] = visualGuard == nil ? "direct" : "requested_comparison"
         result["preInputCaptures"] = captures
         result["preInputChecks"] = preInputChecks
         inputFrames.reads.record(in: &result)
-        if keyboardAction && !validatesTextResponder, let rect = visualGuard?.regions.first?.rect {
+        if keyboardAction, let rect = action.textRegion {
             result["textFieldRect"] = [
                 "x": rect.originX, "y": rect.originY, "width": rect.width, "height": rect.height
             ]
@@ -127,35 +155,19 @@ final class AppleInputAttempt {
         return result
     }
 
-    private func prepareControls() throws {
-        if !keyboardAction {
-            // Bind to the observed screen. Check its live geometry before dispatch.
-            try prepareTouchSurface()
-        }
-        if keyboardAction {
-            try prepareKeyboardForInput()
-        }
-    }
-    private func checkBeforeInput() throws -> [String: Any] {
+    private func prepareDispatch(compared: Bool = false, planning: Bool = false) throws -> [String: Any] {
         var check: [String: Any]
         do {
-            check = try preflight(
-                stage: textInput?.usesPasteboard == true ? "before_clipboard" : "before_input")
-            if case .pasteboard(let text) = textInput {
-                if !validatesTextResponder, let inputBudget { try inputFrames.verify(budget: inputBudget) }
-                let renew = focusedTaskSearch && canStartSearchPaste
-                if let keys = try stageClipboard(text, search: renew) {
-                    textInput = keys
-                    check = try preflight(stage: "before_input")
-                    try checkInputControl()
-                    check["searchInputFallback"] = "unresolved_clipboard_before_write"
-                } else {
-                    check = try checkStagedPaste(renew: renew)
-                }
-            } else {
-                try checkInputControl()
+            let paste = !planning && textInput?.usesPasteboard == true
+            if paste, case .pasteboard(let text) = textInput {
+                if visualGuard != nil, !compared { _ = try preflight(stage: "before_clipboard") }
+                try stageClipboard(text)
             }
-            check = try finalInputCheck(check)
+            check = try preflight(stage: paste ? "after_clipboard" : "before_input")
+            if paste { try backend.pasteboard?.validateForPaste() }
+            try backend.checkInputAvailability(budget: inputBudget)
+            if visualGuard != nil, let inputBudget { try inputFrames.verify(budget: inputBudget) }
+            try timing.checkBeforeDispatch(now: ProcessInfo.processInfo.systemUptime)
         } catch let failure as ActionFailure {
             var result = failure.result ?? [:]
             result["inputTiming"] = timing.result
@@ -197,40 +209,24 @@ final class AppleInputAttempt {
         return board
     }
 
-    private func stageClipboard(_ text: String, search: Bool) throws -> NativeTextInput? {
-        var guardError: Error?
+    private func stageClipboard(_ text: String) throws {
+        var controlError: Error?
         do {
             let board = try prepareClipboard()
-            try backend.cancellation.check()
-            func checked(_ check: (NativeCaptureBudget) throws -> Void) throws {
+            let budget = NativeCaptureBudget(requestDeadline: timing.dispatchDeadline)
+            func checkControl() throws {
                 do {
-                    guard let inputBudget else { throw NativeInputFrames.stale }
-                    try backend.cancellation.check()
-                    try check(inputBudget)
-                } catch { guardError = error; throw error }
+                    try backend.checkInputAvailability(budget: budget)
+                    _ = try backend.requireHID()
+                } catch { controlError = error; throw error }
             }
             try board.stage(text, sourceObservationID: action.reference.observation,
-                            resolveAgain: search, beforeWrite: {
-                try checked(validatesTextResponder ? checkEditorDisplay : inputFrames.verify)
-            }, checkLifetime: {
-                try checked { budget in
-                    // The final clipboard identity read can outlive the shared HID connection.
-                    _ = try backend.requireHID()
-                    if validatesTextResponder { return try budget.check() }
-                    try inputFrames.checkLifetime(budget: budget)
-                }
-            })
-            return nil
+                            resolveAgain: action.taskSearchEdit, beforeWrite: {
+                try checkControl()
+                try self.checkEditorDisplay(budget)
+            }, checkLifetime: checkControl)
         } catch {
-            if let guardError { throw guardError }
-            // Pick a transport before dispatch. Never fall back from a
-            // pending write, a manual paste, or an existing search value.
-            if search, (action.expectedText ?? action.toolbarSearchText) == "",
-               backend.pasteboard?.readingOriginal == true,
-               (error as? IPhoneUseError)?.diagnostics["unresolvedFlavor"] as? Bool == true,
-               let keys = try? NativeTextInput(text: text, mode: "insert", method: "keys") {
-                return keys
-            }
+            if let controlError { throw controlError }
             backend.pasteboardError = String(describing: error)
             throw ActionFailure(
                 code: "native_pasteboard_unavailable",

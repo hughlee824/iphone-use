@@ -19,13 +19,28 @@ static void Accumulate(NSMutableDictionary *timings, NSString *key, NSTimeInterv
     double elapsed = (NSProcessInfo.processInfo.systemUptime - since) * 1000;
     timings[key] = @([timings[key] doubleValue] + elapsed);
 }
-static id DecodePacket(NSData *packet) {
-    if (!ASAXArchiveIsBounded(packet)) ASAXFail(@"AX archive structure invalid");
+// Notifications are optional cache updates, even when interleaved with a request.
+// Only an identified push may lose its payload. Keep the same secure classes for every packet.
+static id DecodePacket(NSData *packet, ASAXPushCache *cache, NSTimeInterval arrival) {
+    ASAXArchiveKind envelope = ASAXInspectArchive(packet);
+    if (envelope == ASAXArchiveInvalid) ASAXFail(@"AX archive structure invalid");
     NSSet *classes = [NSSet setWithArray:@[NSClassFromString(@"AXPTranslatorResponse"), NSClassFromString(@"AXPTranslationObject"),
         NSDictionary.class, NSArray.class, NSString.class, NSNumber.class, NSData.class, NSValue.class,
         NSNull.class, NSAttributedString.class, NSError.class, NSUUID.class]];
-    id reply = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:packet error:nil];
-    if (![reply isKindOfClass:NSClassFromString(@"AXPTranslatorResponse")]) ASAXFail(@"AX secure decoding failed");
+    id reply = nil;
+    @try {
+        reply = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:packet error:nil];
+    } @catch (NSException *error) {
+        if (envelope != ASAXArchivePush) @throw;
+    }
+    if (![reply isKindOfClass:NSClassFromString(@"AXPTranslatorResponse")]) {
+        if (envelope != ASAXArchivePush) ASAXFail(@"AX secure decoding failed");
+        reply = nil;
+    }
+    if (envelope == ASAXArchivePush || [[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] == 11) {
+        [cache observeReply:reply arrival:arrival];
+        return nil;
+    }
     return reply;
 }
 
@@ -36,27 +51,22 @@ static void DrainNotifications(ASAXReaderTarget *target) {
         NSTimeInterval arrival;
         NSData *packet = [target takePacketArrivingAt:&arrival];
         if (!packet) break;
-        id reply = DecodePacket(packet);
+        id reply = DecodePacket(packet, target.pushCache, arrival);
+        if (!reply) continue;
         NSUInteger kind = [[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue];
-        if (kind == 11) [target.pushCache observeReply:reply arrival:arrival];
-        else if (kind == 1 || kind == 2 || kind == 4 || kind == 6) ASAXFail(@"Uncorrelated AX response");
+        if (kind == 1 || kind == 2 || kind == 4 || kind == 6) ASAXFail(@"Uncorrelated AX response");
     }}
 }
 
 static id ReadAttribute(id connection, ASAXReaderTarget *target, ASDTXReadConnectionState *state, NSUInteger kind, NSDictionary *parameters, id token, NSUInteger attribute, NSMutableDictionary *timings) {
     if ((kind == 2 && attribute != 52 && attribute != 63) || (kind != 2 && attribute)) ASAXFail(@"AX attribute guard");
     if (attribute == 63 && ![parameters isEqual:@{@"parameter": @3015}] && ![parameters isEqual:@{@"parameter": @2025}] && ![parameters isEqual:@{@"parameter": @3002}]) ASAXFail(@"AX read-only attribute guard");
-    if (kind != 1 && kind != 2 && kind != 4 && kind != 6) ASAXFail(@"AX read-only request guard");
+    if (kind != 1 && kind != 2 && kind != 4) ASAXFail(@"AX read-only request guard");
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
     id request = [NSClassFromString(@"AXPTranslatorRequest") new];
     [request setValue:@(kind) forKey:@"requestType"];
     [request setValue:@(attribute) forKey:@"attributeType"];
     [request setValue:@0 forKey:@"actionType"]; [request setValue:@0 forKey:@"clientType"];
-    if (kind == 6) {
-        token = [NSClassFromString(@"AXPTranslationObject") new];
-        uint64_t identifier; arc4random_buf(&identifier, sizeof(identifier));
-        [token setValue:@(identifier) forKey:@"objectID"];
-    }
     [request setValue:token forKey:@"translation"]; [request setValue:parameters forKey:@"parameters"];
     NSData *data = [NSKeyedArchiver archivedDataWithRootObject:request requiringSecureCoding:YES error:nil];
     if (!data) ASAXFail(@"AX secure request encoding failed");
@@ -72,18 +82,14 @@ static id ReadAttribute(id connection, ASAXReaderTarget *target, ASDTXReadConnec
         if (!packet) { Tick(); continue; }
         Accumulate(timings, @"ax.structure_wait", mark);
         mark = ASNativeTimingMark([NSString stringWithFormat:@"request.%lu.response_wait", (unsigned long)kind], mark);
-        id reply = DecodePacket(packet);
+        id reply = DecodePacket(packet, target.pushCache, arrival);
         Accumulate(timings, @"ax.structure_unpack", mark);
         mark = ASNativeTimingMark([NSString stringWithFormat:@"request.%lu.decode", (unsigned long)kind], mark);
-        if ([[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] != kind) {
-            if ([[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] == 11)
-                [target.pushCache observeReply:reply arrival:arrival];
+        if (!reply || [[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] != kind) {
             if (++notifications > 128) ASAXFail(@"AX notification budget exceeded");
             continue;
         }
         NSUInteger semanticError = [[reply valueForKey:@"error"] unsignedIntegerValue];
-        // A point with no AX hit can still belong to an accessible foreground app.
-        if (kind == 6 && semanticError == 8) return nil;
         if (semanticError) ASNativeSemanticFail([NSString stringWithFormat:@"AX semantic request refused (read=%lu, error=%lu)",
                                     (unsigned long)kind, (unsigned long)semanticError]);
         if (kind == 2 && ([[reply valueForKey:@"attribute"] unsignedIntegerValue] != attribute
@@ -120,23 +126,10 @@ static BOOL HasTextEditor(NSDictionary *record) {
 // On the supported iOS AXP version, application attribute 3002 reads the responder element.
 // A refused optional read leaves focus unknown. Transport and correlation failures still retire the read.
 static NSDictionary *TextResponder(id connection, ASAXReaderTarget *target, ASDTXReadConnectionState *state,
-                                   id root, NSDictionary *confirmTree, NSMutableDictionary *result) {
+                                   id root) {
     @try {
         id responder = ReadAttribute(connection, target, state, 2, @{@"parameter": @3002}, root, 63, nil);
         if (!ASAXToken(responder) || ![[responder valueForKey:@"pid"] isEqual:[root valueForKey:@"pid"]]) return nil;
-        if (confirmTree) {
-            BOOL matches = ASAXConfirmEditor(responder, confirmTree, ^id(NSUInteger attribute, NSDictionary *parameters,
-                                                                         id token, NSString *readStage) {
-                return ReadAttribute(connection, target, state, 2, parameters, token, attribute, nil);
-            });
-            if (!matches) return nil;
-            // Time the final live query, not the arrival of its reply. The
-            // original read start remains available for clipboard transactions.
-            NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
-            if (!ASAXSame(responder, ReadAttribute(connection, target, state, 2,
-                                                    @{@"parameter": @3002}, root, 63, nil))) return nil;
-            result[@"responderRecheckUptime"] = @(start);
-        }
         id front = Read(connection, target, state, 4, @{}, nil);
         if (!ASAXSame(front, root) || ![[front valueForKey:@"isApplicationElement"] boolValue]) return nil;
         return @{@"pid": [responder valueForKey:@"pid"], @"objectID": [[responder valueForKey:@"objectID"] stringValue]};
@@ -146,17 +139,16 @@ static NSDictionary *TextResponder(id connection, ASAXReaderTarget *target, ASDT
     }
 }
 
-NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^display)(void),
-    NSValue * _Nullable (^_Nullable focusPoint)(void), NSValue * _Nullable (^_Nullable tapPoint)(void),
-    BOOL (^beforeFocus)(void), NSString *(^demand)(void),
-    BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
+// One owned transport per operation. The observation worker receives only the
+// read callback. A separate one-shot process owns any text operation.
+static NSDictionary *WithChannel(int fd, BOOL deferSubscription, BOOL pushes,
+    void (^body)(id, ASAXReaderTarget *, ASDTXReadConnectionState *, void (^)(void), NSString *__strong *)) {
     NSTimeInterval mark = NSProcessInfo.processInfo.systemUptime;
     id connection; __block BOOL subscribed = NO;
     dispatch_semaphore_t disconnected = dispatch_semaphore_create(0);
     ASDTXReadConnectionState *state = [ASDTXReadConnectionState new];
     ASAXReaderTarget *target = [ASAXReaderTarget new];
-    if (demand) target.pushCache = [ASAXPushCache new];
-    NSMutableDictionary *result;
+    if (pushes) target.pushCache = [ASAXPushCache new];
     NSException *readFailure; NSDictionary *cleanup;
     __block NSString *stage = @"ax.dtx_open";
     @try {
@@ -180,6 +172,7 @@ NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^d
         // After Home, the worker may negotiate DTX during the animation. Do
         // not register for accessibility notifications until the first read.
         void (^subscribe)(void) = ^{
+            if (subscribed) return;
             stage = @"ax.subscribe";
             NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
             subscribed = YES;
@@ -187,101 +180,7 @@ NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^d
             ASNativeTimingMark(@"ax.subscribe", start);
         };
         if (!deferSubscription) subscribe();
-        BOOL first = YES;
-        stage = @"ax.capture";
-        while (next ? next(^{ DrainNotifications(target); }) : first) { @autoreleasepool {
-        first = NO; result = nil;
-        if (!subscribed) subscribe();
-        stage = @"ax.capture";
-        [target beginObservation];
-        mark = NSProcessInfo.processInfo.systemUptime;
-        [target.pushCache beginAt:mark];
-        NSMutableDictionary *timings = [NSMutableDictionary new];
-        NSTimeInterval observedAt = NSDate.date.timeIntervalSince1970;
-        stage = @"ax.display_before";
-        NSDictionary *screen = display();
-        mark = ASNativeTimingCollect(timings, @"ax.display_before", mark);
-        NSPoint point = NSMakePoint([screen[@"x"] doubleValue] + [screen[@"width"] doubleValue] / 2,
-                                   [screen[@"y"] doubleValue] + [screen[@"height"] doubleValue] / 2);
-        NSValue *tap = tapPoint ? tapPoint() : nil;
-        NSValue *requestedPoint = tap ?: (focusPoint ? focusPoint() : nil);
-        if (requestedPoint) point = requestedPoint.pointValue;
-        NSDictionary *hitParameters = @{@"point": [NSValue valueWithPoint:point], @"displayId": @0};
-        stage = @"ax.hit_before";
-        id hit = Read(connection, target, state, 6, hitParameters, nil);
-        // A tap guard only attests to the element under this point. Never promote it to a tree or focus result.
-        if (tap) {
-            mark = ASNativeTimingCollect(timings, @"ax.hit_before", mark);
-            result = [NSMutableDictionary new];
-            result[@"tapHit"] = ASAXCollectTapHit(hit, point, ^id(NSUInteger attribute, NSDictionary *parameters,
-                                                                  id token, NSString *readStage) {
-                stage = readStage;
-                return ReadAttribute(connection, target, state, 2, parameters, token, attribute, nil);
-            });
-            if (hit) ASNativeTimingCollect(timings, @"ax.tap_snapshot", mark);
-            result[@"stageTimingsMs"] = timings;
-            result[@"display"] = screen;
-            result[@"receiveBudget"] = [target finishObservation];
-            if (consume) consume(result);
-            continue;
-        }
-        if (!hit) stage = @"ax.frontmost_before";
-        id front = hit ? nil : FrontmostApplication(connection, target, state, timings, @"ax.frontmost_before");
-        if (hit && !ASAXToken(hit)) ASAXFail(@"AX hit selection unavailable");
-        mark = ASNativeTimingCollect(timings, @"ax.hit_before", mark);
-        NSNumber *pid = [(hit ?: front) valueForKey:@"pid"];
-        stage = @"ax.root_before";
-        id root = Read(connection, target, state, 1, @{@"pid": pid}, nil);
-        if (!ASAXSelectionMatches(root, hit, front))
-            ASAXFail(@"AX application identity invalid");
-        mark = ASNativeTimingCollect(timings, @"ax.root_before", mark);
-        NSString *policy = demand ? demand() : nil;
-        NSRect bounds = NSMakeRect([screen[@"x"] doubleValue], [screen[@"y"] doubleValue],
-                                   [screen[@"width"] doubleValue], [screen[@"height"] doubleValue]);
-        NSDictionary *collection = ASAXCollectObservation(root, target.pushCache, policy, bounds,
-            ^id(NSUInteger attribute, NSDictionary *parameters, id token, NSString *readStage) {
-            stage = readStage;
-            BOOL fullTree = attribute == 52 && token == root && [parameters[@"parameter"][@"maxDepth"] integerValue] == 48;
-            return ReadAttribute(connection, target, state, 2, parameters, token, attribute, fullTree ? timings : nil);
-        });
-        mark = ASNativeTimingCollect(timings, @"ax.tree", mark);
-        // Finish the slow tree walk before taking the guard image. Recheck the root,
-        // hit point, display and responder only after the parent has received that image.
-        stage = @"ax.capture";
-        BOOL confirmEditor = beforeFocus && beforeFocus();
-        stage = @"ax.root_after";
-        if (!ASAXSame(root, Read(connection, target, state, 1, @{@"pid": pid}, nil))) ASAXFail(@"AX root changed");
-        mark = ASNativeTimingCollect(timings, @"ax.root_after", mark);
-        stage = @"ax.hit_after";
-        id after = Read(connection, target, state, 6, hitParameters, nil);
-        if (requestedPoint || front || !after) stage = @"ax.frontmost_after";
-        id currentFront = (requestedPoint || front || !after)
-            ? FrontmostApplication(connection, target, state, timings, @"ax.frontmost_after") : nil;
-        mark = ASNativeTimingCollect(timings, @"ax.hit_after", mark);
-        stage = @"ax.display_after";
-        if (!ASAXSelectionMatches(root, after, currentFront) || ![screen isEqual:display()]) ASAXFail(@"AX selection changed");
-        mark = ASNativeTimingCollect(timings, @"ax.display_after", mark);
-        result = [collection mutableCopy]; result[@"stageTimingsMs"] = timings;
-        if (target.pushCache) result[@"pushCache"] = [target.pushCache metrics];
-        if (requestedPoint && ASAXSame(hit, after) && ASAXSame(root, currentFront)) {
-            result[@"focusHit"] = @{@"pid": [hit valueForKey:@"pid"], @"objectID": [[hit valueForKey:@"objectID"] stringValue],
-                @"x": @(point.x), @"y": @(point.y)};
-        }
-        result[@"focusCheckUptime"] = @(NSProcessInfo.processInfo.systemUptime);
-        stage = @"ax.text_responder";
-        if (HasTextEditor(collection[@"tree"])) {
-            NSDictionary *responder = TextResponder(connection, target, state, root,
-                                                     confirmEditor ? collection[@"tree"] : nil, result);
-            result[@"textResponder"] = responder;
-            if (confirmEditor) result[@"editorConfirmed"] = @(responder != nil);
-        }
-        stage = @"ax.capture";
-        [result addEntriesFromDictionary:@{@"display": screen, @"rootStable": @YES, @"selectionStable": @YES}];
-        result[@"startedAt"] = @(observedAt); result[@"finishedAt"] = @(NSDate.date.timeIntervalSince1970);
-        result[@"receiveBudget"] = [target finishObservation];
-        if (consume) consume(result);
-        }}
-
+        body(connection, target, state, subscribe, &stage);
     } @catch (NSException *exception) { readFailure = exception; } @finally {
         mark = NSProcessInfo.processInfo.systemUptime;
         BOOL stopped = NO;
@@ -296,13 +195,114 @@ NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^d
         ASNativeTimingMark(@"ax.dtx_close", mark);
         cleanup = subscribed ? @{@"subscriptionStopAcknowledged": @(stopped), @"connectionClosed": @(closed)}
                              : @{@"connectionClosed": @(closed)};
-        if (next && !result) result = [NSMutableDictionary new];
-        if (result) result[@"cleanup"] = cleanup;
     }
     if (readFailure) @throw ASAXFailureWithCleanup(readFailure, stage, cleanup);
+    return cleanup;
+}
+
+void ASAXWithTextResponder(int fd, NSNumber *pid, NSString *objectID, ASAXTextOperation use) {
+    WithChannel(fd, NO, NO, ^(id connection, ASAXReaderTarget *target, ASDTXReadConnectionState *state,
+                              void (^subscribe)(void), NSString *__strong *stage) {
+        *stage = @"ax.text_responder";
+        [target beginObservation];
+        id root = FrontmostApplication(connection, target, state, nil, *stage);
+        if (![[root valueForKey:@"pid"] isEqual:pid]) return;
+        id editor = ReadAttribute(connection, target, state, 2, @{@"parameter":@3002}, root, 63, nil);
+        if (!ASAXToken(editor) || ![[editor valueForKey:@"pid"] isEqual:pid] ||
+            ![[[editor valueForKey:@"objectID"] stringValue] isEqual:objectID]) return;
+        NSDictionary *query = @{@"attributes":@[@2004], @"maxDepth":@0, @"maxChildren":@1,
+                                @"maxArrayCount":@1, @"traverseFromParentsToChildren":@YES,
+                                @"snapshotKeyHonorModalViews":@NO};
+        id snapshot = Read(connection, target, state, 2, @{@"parameter":query}, editor);
+        if (![snapshot isKindOfClass:NSDictionary.class] ||
+            !ASAXSame(snapshot[@"UIAccessibilitySnapshotKeyElement"], editor)) return;
+        id traits = snapshot[@"UIAccessibilitySnapshotKeyAttributes"][@2004];
+        if (![traits isKindOfClass:NSNumber.class] || ([traits unsignedLongLongValue] & 0x1000000)) return;
+        use(connection, target, state, editor);
+        [target finishObservation];
+    });
+}
+
+// Only one setter is outstanding on this private channel. iOS may send
+// unassociated messages (kind 0) or pushes before the actual setter reply.
+// Consume those bytes under the original deadline. Never reissue the write.
+void ASAXWaitForTextReply(ASAXReaderTarget *target) {
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 4;
+    while (NSProcessInfo.processInfo.systemUptime < deadline) {
+        NSTimeInterval arrival;
+        NSData *packet = [target takePacketArrivingAt:&arrival];
+        if (!packet) { Tick(); continue; }
+        id reply = DecodePacket(packet, nil, arrival);
+        if ([[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] != 8) continue;
+        if ([[reply valueForKey:@"error"] unsignedIntegerValue]) ASAXFail(@"AX text response unavailable");
+        return;
+    }
+    ASAXFail(@"AX text acknowledgement timed out");
+}
+
+NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^display)(void),
+    NSString *(^demand)(void),
+    BOOL (^next)(void (^check)(void)), void (^consume)(NSDictionary *)) {
+    __block NSMutableDictionary *result;
+    NSDictionary *cleanup = WithChannel(fd, deferSubscription, demand != nil,
+        ^(id connection, ASAXReaderTarget *target, ASDTXReadConnectionState *state,
+          void (^subscribe)(void), NSString *__strong *phase) {
+        __block NSString *stage = @"ax.capture";
+        NSTimeInterval mark;
+        @try {
+        BOOL first = YES;
+        while (next ? next(^{ DrainNotifications(target); }) : first) { @autoreleasepool {
+        first = NO; result = nil;
+        subscribe();
+        stage = @"ax.capture";
+        [target beginObservation];
+        mark = NSProcessInfo.processInfo.systemUptime;
+        [target.pushCache beginAt:mark];
+        NSMutableDictionary *timings = [NSMutableDictionary new];
+        NSTimeInterval observedAt = NSDate.date.timeIntervalSince1970;
+        stage = @"ax.display_before";
+        NSDictionary *screen = display();
+        ASNativeTimingCollect(timings, @"ax.display_before", mark);
+        stage = @"ax.frontmost_before";
+        id root = FrontmostApplication(connection, target, state, timings, stage);
+        mark = NSProcessInfo.processInfo.systemUptime;
+        NSString *policy = demand ? demand() : nil;
+        NSRect bounds = NSMakeRect([screen[@"x"] doubleValue], [screen[@"y"] doubleValue],
+                                   [screen[@"width"] doubleValue], [screen[@"height"] doubleValue]);
+        NSDictionary *collection = ASAXCollectObservation(root, target.pushCache, policy, bounds,
+            ^id(NSUInteger attribute, NSDictionary *parameters, id token, NSString *readStage) {
+            stage = readStage;
+            BOOL fullTree = attribute == 52 && token == root && [parameters[@"parameter"][@"maxDepth"] integerValue] == 48;
+            return ReadAttribute(connection, target, state, 2, parameters, token, attribute, fullTree ? timings : nil);
+        });
+        ASNativeTimingCollect(timings, @"ax.tree", mark);
+        stage = @"ax.frontmost_after";
+        id currentFront = FrontmostApplication(connection, target, state, timings, stage);
+        stage = @"ax.root_after";
+        if (!ASAXSame(root, currentFront)) ASAXFail(@"AX root changed");
+        mark = NSProcessInfo.processInfo.systemUptime;
+        stage = @"ax.display_after";
+        if (![screen isEqual:display()]) ASAXFail(@"AX selection changed");
+        ASNativeTimingCollect(timings, @"ax.display_after", mark);
+        result = [collection mutableCopy]; result[@"stageTimingsMs"] = timings;
+        if (target.pushCache) result[@"pushCache"] = [target.pushCache metrics];
+        stage = @"ax.text_responder";
+        if (HasTextEditor(collection[@"tree"]))
+            result[@"textResponder"] = TextResponder(connection, target, state, root);
+        stage = @"ax.capture";
+        [result addEntriesFromDictionary:@{@"display": screen, @"rootStable": @YES, @"selectionStable": @YES}];
+        result[@"startedAt"] = @(observedAt); result[@"finishedAt"] = @(NSDate.date.timeIntervalSince1970);
+        result[@"receiveBudget"] = [target finishObservation];
+        if (consume) consume(result);
+        }}
+
+        } @finally { *phase = stage; }
+    });
+    if (next && !result) result = [NSMutableDictionary new];
+    if (result) result[@"cleanup"] = cleanup;
     return result;
 }
 
 NSDictionary *ASAXReadTree(int fd, NSDictionary *(^display)(void)) {
-    return ASAXReadTreeLoop(fd, NO, display, nil, nil, nil, nil, nil, nil);
+    return ASAXReadTreeLoop(fd, NO, display, nil, nil, nil);
 }

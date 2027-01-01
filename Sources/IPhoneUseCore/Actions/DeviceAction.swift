@@ -11,12 +11,9 @@ struct DeviceAction {
     let taskSearchReturn: Bool
     let taskVisualChoice: Bool
     let resultView: TaskResultView?
-    let taskReadingScroll: Bool
-    let toolbarSearchText: String?
+    let taskGestureRequested: Bool
     let taskSearchEdit: Bool
     let taskSearchSpelling: Bool
-    let taskSearchRefinement: Bool
-    let taskSearchCandidate: SystemKeyboard.Choice?
     var touchPaste: Bool { kind == "type" && fields["textMethod"] as? String == "touch-paste" }
     var isKeyboardTextEdit: Bool {
         (kind == "type" && !touchPaste) || (kind == "press" && fields["key"] as? String == "backspace")
@@ -45,34 +42,25 @@ struct DeviceAction {
         searchSubmission = request["searchSubmission"] as? Bool == true
         taskSearchReturn = searchSubmission && request["taskSearchReturn"] as? Bool == true
         (taskVisualChoice, resultView) = taskSearchReturn ? validation.searchResult : (false, nil)
-        taskReadingScroll = operation == "swipe" && request["includeTaskFrame"] as? Bool == true
-            && request["taskReadingScroll"] as? Bool == true
-        try validation.validateExpectation(expectedText, touchPaste: touchPaste, submission: searchSubmission)
-        reference = try ObservationReference(request["reference"] as? String ?? "")
-        taskSearchCandidate = try validation.candidateSelection(reference)
-        toolbarSearchText = try validation.toolbarValue(reference, touchPaste: touchPaste)
+        taskGestureRequested = validation.taskGestureRequested
+        let keyboard = allowScreenText && (operation == "type" || operation == "press")
+        reference = try ObservationReference(request["reference"] as? String ?? "",
+                                             observationOnly: keyboard || touchPaste)
         taskSearchEdit = !touchPaste && validation.delegatedSearchEdit
         taskSearchSpelling = taskSearchEdit && validation.pinyinSpelling
-        taskSearchRefinement = taskSearchEdit && validation.searchRefinement
-        if touchPaste, reference.node != nil {
-            throw IPhoneUseError(
-                "invalid_reference",
-                "touch-paste requires the current screenshot oN in either mode; it does not focus an element")
-        }
         coordinate = ["x", "y", "fromX", "fromY", "toX", "toY"].contains { request[$0] != nil }
         var fields = try validation.coordinateFields(reference: reference, touchPaste: touchPaste)
         try validation.validateDirection(coordinate: coordinate, fields: &fields)
         swipeMotion = try validation.swipeMotion()
         usesDefaultSwipeMotion = operation == "swipe"
             && ["velocity", "pressDuration", "holdDuration"].allSatisfy { request[$0] == nil }
-        try validation.validateDuration(reference: reference, coordinate: coordinate, fields: &fields)
+        try validation.validateDuration(reference: reference, fields: &fields)
         pinchMotion = try validation.pinchMotion(coordinate: coordinate)
-        try validation.textFields(reference: reference, touchPaste: touchPaste, fields: &fields)
-        try validation.pressFields(reference: reference, fields: &fields)
-        textRegion = try validation.textRegion(reference: reference)
-        caretRegion = try validation.caretRegion(reference: reference, textRegion: textRegion)
-        ignoredScreenRect = try validation.ignoredRegion(
-            reference: reference, coordinate: coordinate, textRegion: textRegion)
+        try validation.textFields(touchPaste: touchPaste, fields: &fields)
+        try validation.pressFields(fields: &fields)
+        textRegion = try validation.textRegion()
+        caretRegion = try validation.caretRegion(textRegion: textRegion)
+        ignoredScreenRect = try validation.ignoredRegion(coordinate: coordinate, textRegion: textRegion)
         let (policy, protected) = try validation.guardPolicy(reference: reference)
         dynamicRects = try validation.dynamicRects(
             coordinate: coordinate, ignoredScreenRect: ignoredScreenRect, protected: protected, policy: policy
@@ -88,7 +76,17 @@ struct DeviceAction {
         protectedReferences = protected
         self.fields = fields
     }
+}
 
+extension ActionRequest {
+    var taskGestureRequested: Bool {
+        guard request["includeTaskFrame"] as? Bool == true else { return false }
+        switch operation {
+        case "tap": return request["taskNavigationReceipt"] as? Bool == true
+        case "swipe": return request["taskReadingScroll"] as? Bool == true
+        default: return false
+        }
+    }
 }
 
 struct ObservedTarget {
@@ -96,18 +94,16 @@ struct ObservedTarget {
     // Root through target, with each child's position within its captured parent.
     let path: [[String: Any]]
     var gesture: CoordinateGesture?
-    var tapSource: CapturedObservation?
-    var readingSurface = false
     var readingMotion = false
-    var delegatedSwipe = false
-    var delegatedTap = false
-    var gallerySurface: NativeGallerySurface?
+    var directGesture: GestureGeometry?
+    var geometry: GestureGeometry? { directGesture ?? gesture.map(GestureGeometry.init) }
     var textGuard: ScreenGuard?
     var textFieldGuard: NativeTextFieldGuard?
     var textCaretGuard: NativeBoundCaretGuard?
+    var preparedText: NativeTextInput?
     var textSource: CapturedObservation?
     var textEditor: NativeTextResponder?
-    var focusedTextContext: ScreenContext?
+    var keyboardContext: ScreenContext?
 }
 
 struct ActionFailure: Error, CustomStringConvertible {

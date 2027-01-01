@@ -6,8 +6,8 @@ struct ScreenGuardOptions: ParsableArguments {
     @Option(
         help:
             """
-            Opt-in maximum screen-grid change BEFORE input (0...1); native gestures otherwise use local\
-             checks. Runner default: 1. Not the expected scroll or animation size.
+            Opt-in maximum screen-grid change BEFORE input (0...1); standard gestures otherwise use\
+             the supplied coordinates directly. Runner default: 1. Not the expected scroll or animation size.
             """
     ) var maxScreenChange: Double?
     @Option(help: "Maximum changed protected-region fraction (0...max-screen-change). Set 0 for strict pixels.")
@@ -42,11 +42,10 @@ struct ScreenGuardOptions: ParsableArguments {
             """
     ) var dynamicAnchor: String?
 
-    func fields(preserveDefault: Bool = false) -> [String: Any] {
+    func fields() -> [String: Any] {
+        // A threshold is a caller-supplied condition. Never synthesize one.
         var value: [String: Any] = ["protect": protect]
-        // Coordinate taps and ordinary swipes keep an explicit zero distinct from
-        // the default. The host still starts with a zero local change threshold.
-        value["maxRegionChange"] = preserveDefault ? maxRegionChange : (maxRegionChange ?? 0)
+        value["maxRegionChange"] = maxRegionChange
         value["maxScreenChange"] = maxScreenChange
         value["ignoreRect"] = ignoreRect
         value["dynamicTarget"] = dynamicTarget; value["dynamicAnchor"] = dynamicAnchor
@@ -65,7 +64,7 @@ struct Tap: ParsableCommand {
     @Option(name: .customLong("y"), help: "Vertical screen point coordinate.") var row: Double?
     mutating func run() throws {
         let session = try options.requiredSession()
-        var fields = screenGuard.fields(preserveDefault: column != nil && row != nil)
+        var fields = screenGuard.fields()
         fields["reference"] = reference
         fields["x"] = column; fields["y"] = row
         try outputAction(
@@ -189,8 +188,7 @@ struct Swipe: ParsableCommand {
              was acknowledged; inspect observation and stability separately.
 
             For drag-and-drop, add --press-duration (for example 0.5). Estimated motion is limited to 10\
-             seconds. Keep screen-guard defaults unless a concrete pre-input screen change warrants a\
-             different policy.
+             seconds. Standard uses the supplied coordinates directly unless you request an image comparison.
             """)
     @OptionGroup var options: SessionOptions
     @OptionGroup var screenGuard: ScreenGuardOptions
@@ -216,9 +214,7 @@ struct Swipe: ParsableCommand {
     @Option(help: "Seconds to hold at the end BEFORE lifting; 0...5, default 0.") var holdDuration: Double?
     mutating func run() throws {
         let session = try options.requiredSession()
-        let ordinary = fromX != nil && screenGuard.protect.isEmpty && screenGuard.ignoreRect == nil
-            && velocity == nil && pressDuration == nil && holdDuration == nil
-        var fields = screenGuard.fields(preserveDefault: ordinary)
+        var fields = screenGuard.fields()
         fields["reference"] = reference; fields["direction"] = direction
         fields["fromX"] = fromX; fields["fromY"] = fromY; fields["toX"] = toX; fields["toY"] = toY
         fields["velocity"] = velocity; fields["pressDuration"] = pressDuration

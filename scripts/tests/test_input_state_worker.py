@@ -127,7 +127,7 @@ class InputStateWorkerTests(unittest.TestCase):
         self.assertIs(closed["cleanup"]["connectionClosed"], False)
 
     def test_rejects_malformed_commands_and_state_reads_on_ax(self):
-        for mode, op in [("ax", "inputState"), ("normal", {"op": "inputState", "focusPoint": {"x": 1, "y": 2}}),
+        for mode, op in [("ax", "inputState"), ("normal", {"op": "inputState", "axDemand": "keyboard"}),
                          ("normal", {"op": "inputState", "screenshotStartDeadline": 1}),
                          ("normal", {"op": "inputState", "generation": str(uuid.uuid4())})]:
             with self.subTest(mode=mode, op=op):
@@ -135,18 +135,15 @@ class InputStateWorkerTests(unittest.TestCase):
                 self.assertEqual(values, [])
                 self.assertEqual(counts[0], 0)
 
-    def test_tap_point_only_accepts_an_explicit_point_on_ax(self):
-        point = {"x": 12.5, "y": 34}
-        valid = {"op": "tapPoint", "point": point}
-        # This fake AX transport stops at display_before on an accepted request.
+    def test_ax_keyboard_demand_is_a_capture_not_a_point_query(self):
+        # The fake AX service stops at display_before on an accepted request.
+        valid = {"op": "capture", "axDemand": "keyboard"}
         self.assertEqual(self.invoke("ax", valid, success=False)[2]["axFailure"]["stage"], "ax.display_before")
-        for command in ({"op": "tapPoint"}, dict(valid, point={"x": True, "y": 34}),
-                        dict(valid, focusFrame=True), dict(valid, focusPoint=point),
-                        dict(valid, screenshotStartDeadline=1)):
+        for command in (dict(valid, axDemand="editor"), dict(valid, screenshotStartDeadline=1),
+                        {"op": "tapPoint", "point": {"x": 12.5, "y": 34}}):
             with self.subTest(command=command):
                 rejected = self.invoke("ax", command, success=False)[2]
                 self.assertEqual(rejected["axFailure"]["stage"], "ax.capture")
-        self.assertEqual(self.invoke("normal", valid, success=False)[1], [])
 
     def test_invalid_lock_state_never_falls_back_after_ready(self):
         for mode in ("numeric", "unavailable", "read-error"):

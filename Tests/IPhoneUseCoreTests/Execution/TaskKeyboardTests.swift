@@ -52,6 +52,39 @@ final class TaskKeyboardTests: XCTestCase {
         }
     }
 
+    func testReturnUsesTheRequestedKeyWithoutCheckingContentOrLabel() throws {
+        let host = try TaskHarness()
+        let cache = ObservationCache(directory: host.folder)
+        let context = ScreenContext(screen: host.screen, scope: host.screen, orientation: 1, keyboardCount: 0)
+        let metadata: TaskReply = [
+            "backend": "apple-native", "screenContext": try jsonObject(JSONEncoder().encode(context)),
+            "sessionGeneration": "one", "displayID": UInt64(1), "displayRotation": "rot0",
+            "axStatus": "available", "axApplicationBundleId": "test.reader", "sourceTruncated": false,
+            "axCleanup": ["connectionLease": ["generation": UUID().uuidString]],
+            "screenshotWidth": 780, "screenshotHeight": 1688
+        ]
+        let editor = node(0, role: "text_view", type: "UITextView", frame: cell, changes: [
+            "keyboardFocus": true, "textState": "nonempty", "value": "Trees",
+            "nativeAttributes": ["2006": "Trees", "5003": "UITextView"]
+        ])
+        for (index, label) in ["搜索", "Send", "Return"].enumerated() {
+            let key = node(1, role: "key", type: "UIAccessibilityElementKBKey",
+                           frame: CGRect(x: 295, y: 926, width: 90, height: 44), label: label)
+            _ = try cache.store(CapturedObservation(nodes: [editor, key], metadata: metadata, screenshot: Data([1])))
+            for value in ["Trees", "Other"] {
+                let action = try DeviceAction(operation: "press", request: [
+                    "key": "return", "reference": "o\(index + 1)", "expectedText": value,
+                    "taskSearchReturn": true, "searchSubmission": true, "includeTaskFrame": true
+                ], allowScreenText: true)
+                let bound = try cache.resolveTarget(for: action)
+                XCTAssertEqual(bound.textEditor?.role, "text_view")
+                XCTAssertNil(bound.geometry)
+                XCTAssertNotNil(bound.keyboardContext)
+                XCTAssertEqual(action.fields["key"] as? String, "return")
+            }
+        }
+    }
+
     func testExpandedGridIsBoundToTheCandidateParentAndClipsItsLastRow() throws {
         let rect = CGRect(x: 20, y: 400, width: 300, height: 155)
         func keyboard(_ type: String, changes: TaskReply = [:]) throws -> SystemKeyboard {
@@ -134,18 +167,19 @@ final class TaskKeyboardTests: XCTestCase {
         XCTAssertNil(SystemKeyboard.project(layout(type: "ListRow") + [arrow(kind)], screen: screen)?.cells)
     }
 
-    func testSelectionIsPrivateAndCannotBecomeArbitraryTextOrReturn() throws {
-        let valid: TaskReply = ["reference": "o3:e1", "includeTaskFrame": true, "text": "4", "expectedText": "he",
-                                "taskSearchCandidate": "河", "textMethod": "keys", "mode": "insert",
-                                "taskSearchEdit": true]
-        XCTAssertNoThrow(try DeviceAction(operation: "type", request: valid, allowScreenText: true))
-        XCTAssertThrowsError(try DeviceAction(operation: "type", request: valid))
-        let changes: [TaskReply] = [["text": "0"], ["text": "44"], ["text": "a"], ["text": "\n"], ["text": ""],
-                                    ["mode": "replace"], ["expectedText": ""], ["taskSearchEdit": false],
-                                    ["textMethod": "paste"], ["reference": "o3"], ["includeTaskFrame": false]]
-        for bad in changes {
-            let request = valid.merging(bad) { $1 }
-            XCTAssertThrowsError(try DeviceAction(operation: "type", request: request, allowScreenText: true))
+    func testCandidateHintsNeverFilterOrChangeRequestedText() throws {
+        let base: TaskReply = ["reference": "o3", "includeTaskFrame": true, "text": "4", "expectedText": "he",
+                               "taskSearchCandidate": "河", "textMethod": "keys", "mode": "insert",
+                               "taskSearchEdit": true]
+        let changes: [TaskReply] = [["text": "0"], ["text": "44"], ["text": "a"], ["mode": "replace"],
+                                    ["expectedText": ""], ["taskSearchEdit": false], ["textMethod": "paste"],
+                                    ["reference": "o4"], ["includeTaskFrame": false]]
+        for change in changes {
+            let request = base.merging(change) { $1 }
+            let action = try DeviceAction(operation: "type", request: request, allowScreenText: true)
+            for name in ["text", "mode", "textMethod"] {
+                XCTAssertEqual(action.fields[name] as? String, request[name] as? String)
+            }
         }
     }
 }

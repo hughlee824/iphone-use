@@ -83,19 +83,19 @@ final class TaskPlannerOverlapTests: XCTestCase {
         XCTAssertThrowsError(try CodexDecision.parse(good))
     }
 
-    func testADeferredChoiceIsOneDecisionAndReadOnlyReviewCannotAskForActions() throws {
-        var context: TaskReply = ["galleryAfterChoice": 2, "remaining": [TaskReply]()]
-        func check(_ expected: Int) throws {
+    func testOnlyEvidenceReviewExcludesActions() throws {
+        var context: TaskReply = ["selectBeforeRemaining": true, "remaining": [TaskReply]()]
+        func check(_ expected: Int?) throws {
             let fields = try XCTUnwrap(TaskReview.schema(for: context)["properties"] as? TaskReply)
             let steps = try XCTUnwrap(fields["steps"] as? TaskReply)
             XCTAssertEqual(steps["maxItems"] as? Int, expected)
             let outcome = try XCTUnwrap(fields["outcome"] as? TaskReply)
             let options = try XCTUnwrap(outcome["enum"] as? [String])
-            XCTAssertEqual(options.contains("act"), expected > 0)
+            XCTAssertEqual(options.contains("act"), expected == nil)
         }
-        try check(1)
+        try check(nil)
         context["remaining"] = [["op": "query", "text": "Leaves"]]
-        try check(8)
+        try check(nil)
         context["readOnly"] = true
         try check(0)
     }

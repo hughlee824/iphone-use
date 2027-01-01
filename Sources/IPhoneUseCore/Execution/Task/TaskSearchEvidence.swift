@@ -74,7 +74,7 @@ extension TaskExecution {
 
     func searchLanding(_ step: TaskStep, from start: TaskPage, on page: TaskPage,
                        controller: TaskController) throws -> TaskPage {
-        let live = trace.last?["progress"] as? String == "live_search_result" || !step.submit
+        let live = !step.submit
         if live, searchEvidence?.query == step.text, searchEvidence?.live == true {
             searchEvidence?.include(start)
         } else {
@@ -82,7 +82,7 @@ extension TaskExecution {
         }
         // Only an immediate final edit can benefit from a single later view.
         // Reuse any existing readback, explicit response or planned next step.
-        guard !step.submit, controller.standalone, pending.count == 1, !lastInputUnresolved, !atActionLimit,
+        guard !step.submit, controller.standalone, pending.count == 1, !lastInputUnresolved,
               justEdited,
               lastFacts["afterObservationID"] as? String == page.frame.observation,
               (try? page.searchField())?.value == step.text else { return page }

@@ -94,9 +94,21 @@ extension StandardCompactAXTests {
         let detail = try cache.inspect(ObservationReference("o1:e7"), offset: 0)
         XCTAssertTrue((detail["text"] as? String)?.contains("Unproven") == true)
         let action = try DeviceAction(operation: "tap", request: ["reference": "o1:e4"])
+        // A presentation-only archive has no display binding. Adding one
+        // makes the exact reference usable without changing any AX facts.
         XCTAssertThrowsError(try cache.resolveTarget(for: action)) {
-            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_action_unsupported")
+            XCTAssertEqual(($0 as? ActionFailure)?.code, "target_context_unknown")
         }
+        var display = source.metadata
+        let screen = try XCTUnwrap(display["screenFrame"] as? TaskReply)
+        display["screenContext"] = ["screen": screen, "scope": screen, "orientation": 1, "keyboardCount": 0]
+        display["screenshotWidth"] = screen["width"]
+        display["screenshotHeight"] = screen["height"]
+        let bound = CapturedObservation(nodes: source.nodes, metadata: display, screenshot: source.screenshot)
+        let current = try XCTUnwrap(cache.store(bound)["observation"] as? String)
+        let live = try DeviceAction(operation: "tap", request: ["reference": current + ":e4"],
+                                    allowScreenText: true)
+        XCTAssertNotNil(try cache.resolveTarget(for: live).directGesture)
 
         // Historical snapshots can include unknown images in the initial presentation.
         var metadata = source.metadata

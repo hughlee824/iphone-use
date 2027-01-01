@@ -12,16 +12,20 @@ extension TaskSearchValueTests {
         let lines = rendered ? [line, TaskLine(text: "天气", box: box)] : [line]
         let button = TaskElement(ref: "e9", role: "button", label: "Clear Text",
                                  rect: ScreenRect(CGRect(x: 265, y: 62, width: 24, height: 24)))
-        var page = host.frame(index, clear ? [button] : [], lines: lines)
+        var nodes: [TaskElement] = clear ? [button] : []
+        if suggestion {
+            nodes.append(TaskHarness.row("天气", box.minY, ref: "e25"))
+            nodes.append(TaskHarness.row("天气", 240, ref: "e26"))
+        }
+        var page = host.frame(index, nodes, lines: lines)
         page.axLease = "one"
         if index == 1 {
-            page.searchHint = TaskSearchAccessory.project(indirect(), screen: screen, allowSuggestions: true)
+            page.searchHint = TaskSearchAccessory.project(indirect(), screen: screen, includeToolbar: true)
             page.keyboard = true
             page.inputKeyboard = SystemKeyboard(pinyin: true, choices: [])
         } else {
             let nodes = indirect(value: value.isEmpty && index == 3 ? nil : value, keys: false)
-            page.searchEcho = TaskSearchAccessory.project(nodes, screen: screen, allowSuggestions: true)
-            if suggestion { page.searchEcho?.suggestions = [TaskSuggestion(text: "天气", box: ScreenRect(box))] }
+            page.searchEcho = TaskSearchAccessory.project(nodes, screen: screen, includeToolbar: true)
             page.inputKeyboard = SystemKeyboard(pinyin: true, choices: [.init(key: "1", word: "天启")])
         }
         return page
@@ -64,21 +68,17 @@ extension TaskSearchValueTests {
     }
 
     func testLateIMEChoiceWinsOverMovingAppRowsIncludingOnReview() throws {
-        for choice in ["local", "query", "choose", "point"] {
+        for choice in ["local", "query"] {
             let host = try TaskHarness(), planner = TaskPlannerStub()
             let local = choice == "local"
-            var early = toolbarPage(host, index: 2, suggestion: true, rendered: true)
-            early.searchEcho?.suggestions = [190, 240].map { top in
-                TaskSuggestion(text: "天气", box: ScreenRect(CGRect(x: 27, y: top, width: 49, height: 18)))
-            }
+            let early = toolbarPage(host, index: 2, suggestion: true, rendered: true)
             let facts: TaskReply = ["keyboardReleaseQueued": true, "textMode": "insert", "charactersQueued": 6,
                                     "editingShortcutQueued": false, "textInputMethod": "ascii-hid"]
             host.replies = try [host.reply(toolbarPage(host, index: 1, suggestion: false)),
                                 host.reply(early, source: "o1", facts: facts)]
             if !local {
-                let operation: TaskReply = choice == "point" ? ["op": choice, "text": "天气", "x": 50, "y": 249]
-                    : ["op": choice, "text": "天气"]
-                let step = try TaskStep(operation, selection: true)
+                let operation: TaskReply = ["op": "query", "text": "天气"]
+                let step = try TaskStep(operation)
                 planner.decisions = [TaskDecision(steps: [step], note: "Continue", outcome: .act, replace: .insert)]
                 host.replies.append(try host.reply(toolbarPage(host, index: 3, suggestion: true)))
             }
@@ -90,7 +90,7 @@ extension TaskSearchValueTests {
             XCTAssertEqual(result["ok"] as? Bool, true, choice)
             let head = ["batch-inspect", "type", "observe"] + (local ? [] : ["observe"])
             XCTAssertEqual(host.calls, head + ["type", "tap"], choice)
-            XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["tianqi", "4"])
+            XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["天气", "4"])
             XCTAssertEqual(host.fields.last?["reference"] as? String, "o\(visible + 1)")
             XCTAssertGreaterThan(host.fields.last?["x"] as? CGFloat ?? 0, 300)
             XCTAssertEqual(control.issued, ["天气"])
@@ -108,6 +108,25 @@ extension TaskSearchValueTests {
         }
     }
 
+    func testExplicitPointDuringCompositionIsNotRewrittenAsCandidateSelection() throws {
+        let host = try TaskHarness(), planner = TaskPlannerStub()
+        let step = try TaskStep(["op": "point", "text": "天气", "x": 50, "y": 249])
+        planner.decisions = [TaskDecision(steps: [step], note: "Open row", outcome: .act, replace: .all),
+                             TaskDecision(steps: [], note: "Done", outcome: .answer)]
+        host.replies = try spelling(host) + [
+            host.reply(toolbarPage(host, index: 3, suggestion: true)),
+            host.reply(host.frame(4), source: "o3", facts: ["contactReleaseQueued": true])
+        ]
+        let control = try findWeather()
+        let reply = try host.continuous(control, planner: planner)
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe", "tap"])
+        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["天气"])
+        XCTAssertEqual(host.fields.last?["x"] as? CGFloat, 50)
+        XCTAssertEqual(host.fields.last?["y"] as? CGFloat, 249)
+        XCTAssertTrue(control.issued.isEmpty)
+    }
+
     func testRequestedLiteralTypingDoesNotQuietlyUseAnAppRow() throws {
         let host = try TaskHarness(), planner = TaskPlannerStub()
         let late = toolbarPage(host, index: 3, suggestion: true, rendered: true)
@@ -120,27 +139,18 @@ extension TaskSearchValueTests {
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe"])
     }
 
-    func testEmptyHardwareEditorBindsTheNewPrivateInsertAndKeepsNormalTypingUnpaced() throws {
-        let host = try TaskHarness()
-        let empty = toolbarPage(host, index: 3, suggestion: false, value: "")
-        let node = try XCTUnwrap(indirect(keys: false).first)
-        let lease: TaskReply = ["connectionLease": ["generation": UUID().uuidString]]
-        let responder = try XCTUnwrap(NativeTextResponder(node: node, cleanup: lease,
-                                                         bundle: "test.reader", insertAlias: nil))
+    func testExplicitSpellingUsesPacingWithoutBindingTheToolbarValue() throws {
         let data: TaskReply = ["reference": "o3", "includeTaskFrame": true, "text": "tianqi",
-                               "toolbarSearchText": "", "mode": "insert", "taskSearchEdit": true,
+                               "expectedText": "", "mode": "insert", "taskSearchEdit": true,
                                "textMethod": "keys", "taskSearchSpelling": true, "taskSearchRefinement": true]
         let spelling = try DeviceAction(operation: "type", request: data, allowScreenText: true)
         XCTAssertTrue(spelling.taskSearchSpelling)
-        XCTAssertNoThrow(try empty.bindSearchInput(spelling, editor: responder))
+        XCTAssertEqual(spelling.fields["text"] as? String, "tianqi")
         for flag in ["taskSearchEdit", "taskSearchRefinement", "taskSearchSpelling"] {
             let modified = data.merging([flag: false]) { _, new in new }
             let edit = try DeviceAction(operation: "type", request: modified, allowScreenText: true)
             if flag != "taskSearchRefinement" { XCTAssertFalse(edit.taskSearchSpelling) }
-            if flag != "taskSearchSpelling" { XCTAssertThrowsError(try empty.bindSearchInput(edit, editor: responder)) }
         }
-        let occupied = toolbarPage(host, index: 4, suggestion: false, value: "old")
-        XCTAssertThrowsError(try occupied.bindSearchInput(spelling, editor: responder))
     }
 
     func testVisibleTranspositionWithoutClearCancelsMarkedTextOnlyOnce() throws {
@@ -187,11 +197,11 @@ extension TaskSearchValueTests {
                 + ["type", "type", "tap"])
             let edits = host.fields.filter { $0["mode"] != nil }
             XCTAssertEqual(edits.compactMap { $0["mode"] as? String }, ["insert", "insert", "insert"])
-            XCTAssertEqual(edits.compactMap { $0["text"] as? String }, ["tianqi", "tianqi", "4"])
-            XCTAssertEqual(edits.compactMap { $0["taskSearchSpelling"] as? Bool }, [true, true])
+            XCTAssertEqual(edits.compactMap { $0["text"] as? String }, ["天气", "tianqi", "4"])
+            XCTAssertEqual(edits.compactMap { $0["taskSearchSpelling"] as? Bool }, [true])
             let corrected = try XCTUnwrap(edits.dropFirst().first)
             XCTAssertEqual(corrected["reference"] as? String, "o\(empty)")
-            XCTAssertEqual(corrected["toolbarSearchText"] as? String, "")
+            XCTAssertEqual(corrected["expectedText"] as? String, "")
         }
     }
 

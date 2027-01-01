@@ -127,22 +127,18 @@ struct ActionRequest {
         }
     }
 
-    func validateDuration(reference: ObservationReference, coordinate: Bool, fields: inout [String: Any])
+    func validateDuration(reference: ObservationReference, fields: inout [String: Any])
         throws {
         if operation == "home", reference.node != nil {
             throw IPhoneUseError("invalid_reference", "Home requires the current observation ID oN")
         }
-        if operation == "double-tap", !coordinate, allowScreenText {
-            throw IPhoneUseError(
-                "invalid_coordinates", "Double tap requires a screenshot reference and --x --y")
-        }
         if operation == "long-press" {
-            guard coordinate || !allowScreenText, let duration = Self.number(request["duration"] ?? 0.8),
+            guard let duration = Self.number(request["duration"] ?? 0.8),
                 (0.5...5).contains(duration)
             else {
                 throw IPhoneUseError(
                     "invalid_press_duration",
-                    "Long press requires coordinates and duration in 0.5...5 seconds")
+                    "Long press requires a duration in 0.5...5 seconds")
             }
             fields["duration"] = duration
         } else if operation != "pinch", request["duration"] != nil {

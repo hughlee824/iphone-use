@@ -3,28 +3,20 @@ import CoreGraphics
 import ImageIO
 import AppleNativeBridge
 
+extension DeviceAction {
+    func nativeTextPlan() throws -> NativeTextInput? {
+        guard kind == "type" else { return nil }
+        return try NativeTextInput(text: validatedValue(fields["text"], as: String.self),
+                                   mode: validatedValue(fields["mode"], as: String.self),
+                                   method: fields["textMethod"] as? String ?? "auto")
+    }
+}
+
 extension AppleDeviceBackend {
     func perform(_ action: DeviceAction, target: ObservedTarget, onInputStarted: @escaping () -> Void) throws
         -> [String: Any] {
-        let typing = action.kind == "type"
-        let pressing = action.kind == "press" && action.reference.node == nil
-        let keyboardAction = typing || pressing
         if action.kind == "home" { return try performHome(action, target: target) }
-        guard keyboardAction || action.isNativeCoordinateGesture else {
-            throw IPhoneUseError(
-                "native_action_unsupported",
-                """
-                Use coordinate tap/double-tap/long-press/pinch/swipe, home oN, or type/press oN after visually\
-                 confirming focus
-                """
-            )
-        }
-        let textInput =
-            typing
-            ? try NativeTextInput(
-                text: validatedValue(action.fields["text"], as: String.self),
-                mode: validatedValue(action.fields["mode"], as: String.self),
-                method: action.fields["textMethod"] as? String ?? "auto") : nil
+        let textInput = try target.preparedText ?? action.nativeTextPlan()
         let attempt = try AppleInputAttempt(backend: self, action: action, target: target, textInput: textInput)
         defer { if attempt.textInput?.usesPasteboard == true { pasteboard?.endInputAttempt() } }
         return try attempt.run(onInputStarted: onInputStarted)

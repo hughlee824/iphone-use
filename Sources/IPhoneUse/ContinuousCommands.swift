@@ -8,6 +8,7 @@ struct RunLocal: ParsableCommand {
         discussion: """
         Example input {"goal":"Find the warranty","route":["Support"],"reading":"document","terms":["Warranty"]}.
         Supply ordered queries, optional target and qualifiers for searches. Use require for initial context.
+        Optional timeoutSeconds sets the overall deadline (default 90). Cancel with Ctrl-C or SIGTERM.
         Review evidence. On need_decision, resolve the obstacle on that observation with resume-local.
         """)
     @OptionGroup var input: ContinuousInput
@@ -20,9 +21,10 @@ struct RunLocal: ParsableCommand {
 
 struct ResumeLocal: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Resume one paused local route on the same observation with a bounded correction.",
+        abstract: "Resume one paused local route on the same observation with a correction.",
         discussion: """
         Supply the returned ticket, steps like task, and optional replace (first, insert or all).
+        Optional timeoutSeconds applies to this call (default 90).
         Never repeat an unresolved input. A new observation or a different session invalidates the ticket.
         """)
     @OptionGroup var input: ContinuousInput
@@ -59,6 +61,7 @@ struct DelegateCodex: ParsableCommand {
         abstract: "Explicitly delegate a read-only Standard task using your Codex ChatGPT login.",
         discussion: """
         Provide {"app":"…","goal":"…"} and optional require, bounds, model and effort (low, medium or high).
+        timeoutSeconds sets the overall deadline (default 210). Cancel with Ctrl-C or SIGTERM.
         Sends goal, authorized screenshots, AX and progress to an ephemeral Codex thread. No API key.
         Use --session with oN, or --device alone for a new, automatically closed Standard session.
         """)
@@ -86,7 +89,7 @@ struct DelegateCodex: ParsableCommand {
         let connection = try TaskConnection(device: device, prewarm: prewarmPreview)
         do {
             let response = try SessionClient.delegate(data: data, evidence: input.evidence,
-                                                      cancelled: cancelled, connect: connection.create)
+                                                      cancelled: cancelled, startSession: connection.create)
             var result = input.evidence.map {
                 EvidenceArchive.render(response, directory: $0, agentOutput: input.agentOutput)
             } ?? (input.agentOutput ? AgentOutput.render(response) : response)

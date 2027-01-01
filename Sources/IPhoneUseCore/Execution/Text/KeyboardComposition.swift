@@ -19,9 +19,11 @@ final class KeyboardComposition {
     private let read: (Substring) throws -> View
     private let send: (Operation) throws -> Facts
     private let clock: () -> TimeInterval
+    private let change: (KeyboardSource) throws -> Void
     private let mode: String
     private let originalValue: String?
-    private let reusingSelection: Bool
+    private let requested: String?
+    private var observedValue: String?
     private var reports = 0
     private var touches = 0
     private var scrolls = 0
@@ -31,14 +33,17 @@ final class KeyboardComposition {
     private var observations = 0
     private var completed = 0
     private var editingQueued = false
+    private var previousSpace = false
     private var started: TimeInterval = 0
 
-    init(mode: String, originalValue: String? = nil, reusingSelection: Bool = false,
+    init(mode: String, originalValue: String? = nil, requested: String? = nil,
+         change: @escaping (KeyboardSource) throws -> Void = { _ in },
          read: @escaping (Substring) throws -> View, send: @escaping (Operation) throws -> Facts,
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.mode = mode
         self.originalValue = originalValue
-        self.reusingSelection = reusingSelection
+        self.requested = requested
+        self.change = change
         self.read = read
         self.send = send
         self.clock = clock
@@ -51,10 +56,14 @@ final class KeyboardComposition {
                 // The candidate observation already binds this edit to its responder.
                 // Use another view for a new choice, not to acknowledge every keystroke.
                 switch piece {
+                case .source(let source):
+                    try change(source)
+                    continue
                 case .keys(let text):
                     try type(text)
                 case .lineBreak:
                     try queue([NativePressKey.returnKey.usages], spelling: false)
+                    previousSpace = false
                     lineBreaks += 1
                 case .convert(let word):
                     try type(word.keys, spelling: true)
@@ -83,11 +92,18 @@ final class KeyboardComposition {
                 partial.removeValue(forKey: "contactReleaseQueued")
             }
             let code = failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain"
+            partial["possibleClipping"] = interruption(plan, code: code, facts: partial)
             throw ActionFailure(code: code, description: """
                 Text input stopped after \(completed) segments. Inspect the editor and keyboard. \
                 Do not replay the input or paste over it.
                 """, possiblyExecuted: true, requiresObservation: true, result: partial)
         }
+    }
+
+    private func interruption(_ plan: KeyboardTextPlan, code: String, facts: Facts) -> [String: Int]? {
+        guard code == "native_ime_selection", facts["keyboardReleaseQueued"] as? Bool == true else { return nil }
+        return plan.clipping(completed: completed, requested: requested, mode: mode,
+                             original: originalValue, observed: observedValue)
     }
 
     private func facts() -> Facts {
@@ -100,7 +116,6 @@ final class KeyboardComposition {
                             "lineBreaks": lineBreaks, "keyboardReads": observations, "touches": touches,
                             "scrolls": scrolls]
         ]
-        if reusingSelection { result["usedExistingSelection"] = true }
         if touches > 0 { result["contactReleaseQueued"] = true }
         return result
     }
@@ -111,14 +126,32 @@ final class KeyboardComposition {
     }
 
     private func queue(_ keys: [[UInt8]], spelling: Bool) throws {
-        let initialMode = reports == 0 && !reusingSelection ? mode : "insert"
+        let initialMode = reports == 0 ? mode : "insert"
         let fact = try send(.keys(keys, mode: initialMode, spelling: spelling))
         reports += keys.count
         editingQueued = editingQueued || fact["editingShortcutQueued"] as? Bool == true
     }
 
     private func type(_ text: String, spelling: Bool = false) throws {
-        try queue(NativeKeyboard.keys(for: text, mode: "insert"), spelling: spelling)
+        let keys = try NativeKeyboard.keys(for: text, mode: "insert")
+        try queue(Self.literalSpaces(keys, afterSpace: previousSpace), spelling: spelling)
+        previousSpace = keys.last == [0x2c]
+    }
+
+    /// An iOS double-space shortcut can turn two spaces into a full stop.
+    /// Insert each subsequent space just before its identical predecessor.
+    static func literalSpaces(_ keys: [[UInt8]], afterSpace: Bool = false) -> [[UInt8]] {
+        var result = [[UInt8]]()
+        var precedingSpace = afterSpace
+        for key in keys {
+            if key == [0x2c], precedingSpace {
+                result += [NativePressKey.left.usages, key, NativePressKey.right.usages]
+            } else {
+                result.append(key)
+            }
+            precedingSpace = key == [0x2c]
+        }
+        return result
     }
 
     private func touch(_ rect: ScreenRect) throws {
@@ -143,7 +176,7 @@ final class KeyboardComposition {
     // while its new spelling is still active. Compare just the edited span.
     private func echoes(_ remaining: Substring, in value: String?) -> Bool {
         guard let value else { return false }
-        guard mode == "insert" || reusingSelection, let before = originalValue, !before.isEmpty else {
+        guard mode == "insert", let before = originalValue, !before.isEmpty else {
             return value.hasSuffix(remaining)
         }
         if value.hasSuffix(remaining), !before.hasSuffix(remaining) { return true }
@@ -156,11 +189,12 @@ final class KeyboardComposition {
         var idleReads = 0
         while idleReads < 3 {
             let view = try observe(remaining)
+            observedValue = view.value
             let echo = echoes(remaining, in: view.value)
             if echo && !literal { return nil }
             if let keyboard = view.keyboard {
                 if let choice = KeyboardSelection(remaining, literal: literal, keyboard: keyboard) { return choice }
-                if !literal || keyboard.numbered || keyboard.grid != nil, let move = pages.next(in: keyboard) {
+                if let move = pages.next(in: keyboard, literal: literal) {
                     switch move {
                     case .scroll(let grid):
                         _ = try send(.scroll(grid))
@@ -173,6 +207,7 @@ final class KeyboardComposition {
                     idleReads = 0
                     continue
                 }
+                if literal && !echo && keyboard.grid != nil { break }
             }
             if idleReads > 0 && literal && echo && view.keyboard?.numbered != true { return nil }
             idleReads += 1

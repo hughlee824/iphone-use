@@ -121,17 +121,16 @@ final class TaskGalleryTests: XCTestCase {
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o1")
     }
 
-    func testNoGalleryEntryWithoutPositionOrImage() throws {
+    func testExplicitGallerySwipesEvenWithoutPositionOrImage() throws {
         let host = try TaskHarness()
         let start = host.frame(1, [TaskHarness.row("1/2", 540, role: "text")])
-        let ticket = UUID().uuidString
-        host.replies = try [host.reply(start), ["ok": true, "ticket": ticket]]
-        let control = try TaskController(entry: .local, fields: ["goal": "Read plates", "reading": "gallery"])
+        host.replies = try [host.reply(start), host.reply(host.frame(2), source: "o1",
+                                                         facts: ["contactReleaseQueued": true])]
+        let control = try TaskController(entry: .local, fields: ["goal": "Read", "reading": "gallery", "limit": 1])
         let result = try host.continuous(control)
-        XCTAssertEqual(result["stopReason"] as? String, "task_gallery_missing")
-        XCTAssertEqual(result["ticket"] as? String, ticket)
-        XCTAssertEqual(host.calls, ["batch-inspect", "batch-inspect"])
-        XCTAssertNotNil(host.fields.last?["taskCheckpoint"])
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "swipe"])
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o1")
     }
 
     func testSameImageOnAdjacentNumberedPagesNeedsNoSecondMotionProof() throws {
@@ -145,7 +144,24 @@ final class TaskGalleryTests: XCTestCase {
         let result = try host.continuous(control)
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "swipe", "swipe"])
-        XCTAssertTrue(host.fields.allSatisfy { $0["taskReadingScroll"] == nil })
+        XCTAssertEqual(host.fields.compactMap { $0["taskReadingScroll"] as? Bool }, [true, true])
+    }
+
+    func testReleasedGalleryGestureKeepsTheActualCounterWithoutPollingForAChange() throws {
+        let host = try TaskHarness()
+        let task = try TaskController(entry: .local, fields: [
+            "goal": "Review images", "reading": "gallery", "limit": 1
+        ])
+        let first = try page(host, 1, number: "1/3")
+        let latest = try page(host, 2, number: "1/3")
+        host.replies = try [
+            host.reply(first.frame),
+            host.reply(latest.frame, source: "o1", facts: ["contactReleaseQueued": true])
+        ]
+        let result = try host.continuous(task)
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "swipe"])
+        XCTAssertEqual((result["steps"] as? [TaskReply])?.last?["progress"] as? String, "released")
     }
 
     func testGalleryRecoversOnlyUndispatchedMotionAndReadsDelayedPageNumbers() throws {
@@ -194,16 +210,5 @@ final class TaskGalleryTests: XCTestCase {
         XCTAssertTrue(pane.contains(start) && pane.contains(end))
         XCTAssertLessThan(end.x, start.x)
         XCTAssertEqual(try now.vision().patchChange(at: start, from: old, screen: now.frame.bounds), 0)
-    }
-
-    func testConditionalGalleryWaitsForTheDestinationAndNeverUsesAnExpiredCounter() throws {
-        let host = try TaskHarness()
-        XCTAssertTrue(try page(host, 1, number: "1/3").hasGalleryToRead)
-        XCTAssertFalse(try page(host, 2, number: "3/3").hasGalleryToRead)
-        XCTAssertTrue(try page(host, 3, number: "1/3") { $0.partial = true }.hasGalleryToRead)
-        XCTAssertFalse(try page(host, 6) { $0.partial = true }.hasGalleryToRead)
-        XCTAssertFalse(try page(host, 7, number: "1/3") { $0.interrupted = true }.hasGalleryToRead)
-        XCTAssertFalse(try page(host, 4, number: "1/3") { $0.keyboard = true }.hasGalleryToRead)
-        XCTAssertFalse(try page(host, 5).hasGalleryToRead)
     }
 }

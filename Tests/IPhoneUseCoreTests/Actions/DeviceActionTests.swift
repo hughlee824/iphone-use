@@ -27,12 +27,14 @@ final class DeviceActionTests: XCTestCase {
             try DeviceAction(operation: "tap", request: request.merging(["duration": 1]) { _, new in new }))
     }
 
-    func testDoubleTapRequiresNativeFiniteScreenshotCoordinates() throws {
+    func testDoubleTapAcceptsAnElementOrFiniteScreenshotCoordinates() throws {
         let request: [String: Any] = ["reference": "o1", "x": 40, "y": 80]
         XCTAssertNoThrow(try DeviceAction(operation: "double-tap", request: request, allowScreenText: true))
         XCTAssertNoThrow(try DeviceAction(operation: "double-tap", request: request))
+        XCTAssertNoThrow(try DeviceAction(operation: "double-tap", request: ["reference": "o1:e1"],
+                                          allowScreenText: true))
         for invalid: [String: Any] in [
-            ["reference": "o1:e1"], ["reference": "o1:e1", "x": 40, "y": 80],
+            ["reference": "o1:e1", "x": 40, "y": 80],
             ["reference": "o1", "x": 40], ["reference": "o1", "x": Double.nan, "y": 80],
             request.merging(["duration": 1]) { _, new in new },
             request.merging(["velocity": 100]) { _, new in new }

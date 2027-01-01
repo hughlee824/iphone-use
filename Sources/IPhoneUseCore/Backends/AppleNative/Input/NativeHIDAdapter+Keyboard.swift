@@ -29,6 +29,7 @@ extension NativeHIDAdapter {
                 keyboardID = try NativeKeyboard.builtInService(in: keyboardInventory())
             }
             keyboardReady = true
+            keyboardUsed = false
             keyboardCleanup = nil
         } catch {
             // A lost or unverifiable creation may leave a keyboard attached until the
@@ -47,6 +48,7 @@ extension NativeHIDAdapter {
     func sendKeys(_ keys: [UInt8]) throws {
         if let registeredKeyboard {
             try registeredKeyboard.send(NativeKeyboard.report(keys, timestamp: clock()))
+            if keys.contains(where: { $0 > 0 && $0 < 0xe0 }) { keyboardUsed = true }
             return
         }
         guard let keyboardID else {
@@ -62,28 +64,38 @@ extension NativeHIDAdapter {
                 ]
             ], timeout: 3)
     }
+    private func requireKeyboard() throws {
+        guard state == .ready, keyboardReady else {
+            throw IPhoneUseError(
+                "native_keyboard_unavailable",
+                state == .disconnected ? NativeControlStatus.hidDisconnectedMessage
+                    : "The native keyboard is unavailable")
+        }
+    }
+
     func type(
         _ keySets: [[UInt8]], mode: String = "insert", composing: Bool = false,
+        separatorAfter: TimeInterval = 0,
         checkHealth: () throws -> Void = {}
     ) throws -> [String: Any] {
         let editingKeys = try NativeKeyboard.editingKeys(mode: mode)
         try cancellation.check()
-        let hid = state
-        guard hid == .ready, keyboardReady, !keySets.isEmpty, keySets.count <= NativeKeyboard.maximumCharacters else {
-            throw IPhoneUseError(
-                "native_keyboard_unavailable",
-                hid == .disconnected ? NativeControlStatus.hidDisconnectedMessage
-                    : "Prepare the native keyboard and observe the focused field before typing"
-            )
-        }
+        try requireKeyboard()
+        guard !keySets.isEmpty else { throw IPhoneUseError("invalid_text", "No HID key sequence") }
         try checkHealth()
         var attempted = false, completed = 0, editingAttempted = false, editingQueued = false
+        // Account for the requested sequence. A steady run of key releases
+        // must not time out just because the payload spans multiple words.
         let started = uptime()
+        var lastRelease = started
         do {
             for (index, keys) in (editingKeys + keySets).enumerated() {
                 try cancellation.check(); try checkHealth()
-                guard uptime() - started < 10 else {
-                    throw IPhoneUseError("native_input_deadline", "Native typing exceeded ten seconds")
+                if keys == [0x28] || keys == [0x2c], separatorAfter > uptime() {
+                    try pauseKeyboard(separatorAfter - uptime(), checkHealth: checkHealth)
+                }
+                guard uptime() - lastRelease < 10 else {
+                    throw IPhoneUseError("native_input_deadline", "No keyboard progress for ten seconds")
                 }
                 attempted = true; keysDown = true // Mark before send; a failure may follow device delivery.
                 if index < editingKeys.count { editingAttempted = true }
@@ -94,8 +106,9 @@ extension NativeHIDAdapter {
                 try sendKeys(keys)
                 try pauseKeyboard(checkHealth: checkHealth)
                 try sendKeys([]); keysDown = false
+                lastRelease = uptime()
                 if index < editingKeys.count { editingQueued = true } else { completed += 1 }
-                try releaseGap(composing, typed: completed, total: keySets.count, health: checkHealth)
+                try pauseKeyboard(composing ? 0.090 : 0.025, checkHealth: checkHealth)
             }
             return [
                 "transportStatus": "sent", "verificationStatus": "not_checked", "charactersQueued": completed,
@@ -120,15 +133,7 @@ extension NativeHIDAdapter {
         }
     }
 
-    // Give the IME time to start a marked range. The final key-up overlaps
-    // with the AX worker locating the current keyboard window. Keep numeric
-    // selections, literal keys and editing shortcuts at their original pace.
-    private func releaseGap(_ composing: Bool, typed: Int, total: Int, health: () throws -> Void) throws {
-        let gap = composing ? (typed <= 1 ? 0.090 : (typed == total ? 0.045 : 0.025)) : 0.025
-        try pauseKeyboard(gap, checkHealth: health)
-    }
-
-    private func pauseKeyboard(_ seconds: Double = 0.025, checkHealth: () throws -> Void) throws {
+    func pauseKeyboard(_ seconds: Double = 0.025, checkHealth: () throws -> Void) throws {
         let until = uptime() + seconds
         while uptime() < until {
             try cancellation.check(); try checkHealth(); wait(min(0.005, max(0, until - uptime())))
@@ -199,6 +204,8 @@ extension NativeHIDAdapter {
     }
     func closeKeyboard() -> [String: Any] {
         if let keyboardCleanup { return keyboardCleanup }
+        keyboardUsed = false
+        clippedEdit = nil
         if let registeredKeyboard {
             let facts = registeredKeyboard.close()
             keyboardReady = false; keyboardID = nil; keyboardCleanup = facts

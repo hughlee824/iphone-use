@@ -169,7 +169,7 @@ final class AXPObservationTests: XCTestCase {
         XCTAssertFalse(header.contains("changed_pixels="))
     }
 
-    func testSharedCacheQueriesAXButStandardStillRejectsElementActions() throws {
+    func testSharedCacheResolvesCurrentAXReferencesForStandardHID() throws {
         let initial = try screenshot()
         let capture = try AXPObservation.capture(
             device: "device", generation: "generation", read: { _ in self.payload() },
@@ -183,22 +183,29 @@ final class AXPObservationTests: XCTestCase {
         XCTAssertEqual(capture.metadata["axElementActions"] as? Bool, false)
         let query = try cache.inspect(ObservationReference("o1"), offset: 0, query: "Repeated")
         XCTAssertTrue((query["text"] as? String)?.contains("matched_nodes=2") == true)
-        for operation in ["tap", "focus", "clear", "type", "press"] {
+        for operation in ["tap", "double-tap", "long-press", "swipe"] {
             var request: [String: Any] = ["reference": "o1:e2"]
-            if operation == "type" { request["text"] = "never sent"; request["mode"] = "insert" }
-            if operation == "press" { request["key"] = "return" }
-            let action = try DeviceAction(operation: operation, request: request)
-            XCTAssertThrowsError(try cache.resolveTarget(for: action)) {
-                XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_action_unsupported")
+            if operation == "swipe" { request["direction"] = "up" }
+            let action = try DeviceAction(operation: operation, request: request, allowScreenText: true)
+            XCTAssertNotNil(try cache.resolveTarget(for: action).directGesture)
+        }
+        for operation in ["type", "press"] {
+            var request = operation == "type" ? ["text": "never sent", "mode": "insert"] : ["key": "return"]
+            request["reference"] = "o1"
+            let action = try DeviceAction(operation: operation, request: request, allowScreenText: true)
+            let target = try cache.resolveTarget(for: action)
+            XCTAssertNotNil(target.keyboardContext)
+            XCTAssertNil(target.geometry)
+            request["reference"] = "o1:e2"
+            XCTAssertThrowsError(try DeviceAction(operation: operation, request: request, allowScreenText: true)) {
+                XCTAssertEqual(($0 as? IPhoneUseError)?.code, "invalid_reference")
             }
         }
         let tap = try DeviceAction(operation: "tap", request: ["reference": "o1", "x": 100, "y": 200])
-        XCTAssertNotNil(try cache.resolveTarget(for: tap).gesture)
+        XCTAssertNotNil(try cache.resolveTarget(for: tap).directGesture)
         let protectedTap = try DeviceAction(operation: "tap", request: [
             "reference": "o1", "x": 100, "y": 200, "protect": ["o1:e2"]])
-        XCTAssertThrowsError(try cache.resolveTarget(for: protectedTap)) {
-            XCTAssertEqual(($0 as? IPhoneUseError)?.code, "native_action_unsupported")
-        }
+        XCTAssertNotNil(try cache.resolveTarget(for: protectedTap).gesture)
         _ = try cache.store(initial)
         XCTAssertThrowsError(try cache.resolveTarget(for: tap)) {
             XCTAssertEqual(($0 as? IPhoneUseError)?.code, "stale_reference")

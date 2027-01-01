@@ -20,7 +20,7 @@ extension HostRequestExecution {
         }
         let transaction = validatedValue(request["transaction"], as: String.self)
         let result: [String: Any]
-        if touchPaste.pending || touchPaste.owns(transaction) {
+        if touchPaste.owns(transaction) {
             result = try engine.dispatch {
                 try touchPaste.finish(
                     transaction: transaction,
@@ -71,8 +71,7 @@ extension HostRequestExecution {
             response["requiresObservation"] = true
             return
         }
-        var target = try observations.resolveTarget(for: action!, readingLease: readingLease)
-        target.delegatedTap = host.taskControl.ownsNavigation(self, action: action!)
+        let target = try observations.resolveTarget(for: action!, readingLease: readingLease)
         try prepareActionPreview(target)
         sourceEditor = target.textEditor
         if ["type", "press"].contains(action!.kind), let field = action!.textRegion {
@@ -114,7 +113,7 @@ extension HostRequestExecution {
             }
         }
         guard let kind = PreviewActionKind(rawValue: operation),
-            kind == .home || target.gesture != nil,
+            kind == .home || target.geometry != nil,
             let warmup = (backend as? AppleDeviceBackend)?.tapWarmup else { return }
         let lease = target.context["previewGuardLease"] as? String
         if kind == .home {
@@ -124,18 +123,20 @@ extension HostRequestExecution {
         }
         if let frame = warmup.frameForTap(), let rotation = target.context["displayRotation"] as? String,
             kind != .home || target.context["previewGeneration"] as? String == frame.state.generation {
-            let bounds = target.gesture?.screenGuard.regions.map(\.rect) ?? []
+            let bounds = target.geometry?.regions ?? []
             automaticPreview = PreparedActionPreview(frame: frame, rotation: rotation, kind: kind,
                                                       protectedBounds: bounds,
                                                       homeGuardLease: kind == .home ? lease : nil)
             if let action, kind != .home {
-                automaticPreview?.demand = AXDemand.afterGesture(action, gesture: target.gesture,
-                    requireFull: request["includeBatchFrame"] as? Bool == true)
-                automaticPreview?.taskNavigationReceipt = kind == .tap && action.ignoredScreenRect == nil
-                    && request["includeTaskFrame"] as? Bool == true && request["taskNavigationReceipt"] as? Bool == true
-                if automaticPreview?.demand == .reading, request["visualReceipt"] as? Bool == true {
-                    automaticPreview?.readingLease = readingLease
-                    automaticPreview?.delegatedReading = target.delegatedSwipe && readingLease != nil
+                automaticPreview?.demand = AXDemand.afterGesture(action, gesture: target.geometry,
+                    requireFull: request["includeBatchFrame"] as? Bool == true && !batchKeyboardNext)
+                automaticPreview?.taskNavigationReceipt = batchKeyboardNext
+                    || (kind == .tap && target.directGesture != nil && action.taskGestureRequested)
+                if automaticPreview?.demand == .reading, let readingLease {
+                    // A final swipe needs current controls for the next caller.
+                    // It can still use the same short sampling window as earlier swipes.
+                    automaticPreview?.taskReading = target.directGesture != nil && action.taskGestureRequested
+                    if request["visualReceipt"] as? Bool == true { automaticPreview?.readingLease = readingLease }
                 }
             }
         }

@@ -135,7 +135,7 @@ final class TaskReviewMemoryTests: XCTestCase {
             let rows = addsControl ? [TaskHarness.row("Library", 240, value: "Open")] : first.elements
             let updated = try duplicate(first, on: host, elements: rows)
             host.replies = try [host.reply(first), host.reply(updated)]
-            let refresh = try TaskStep(["op": "refresh"], continuous: true, selection: true)
+            let refresh = try TaskStep(["op": "refresh"], continuous: true)
             planner.decisions = [TaskDecision(steps: [refresh], note: "", outcome: .act)]
             planner.decisions.append(TaskDecision(steps: [], note: addsControl ? "Open" : "Library",
                                                   outcome: .answer, sources: ["o2"]))
@@ -149,7 +149,7 @@ final class TaskReviewMemoryTests: XCTestCase {
         }
     }
 
-    func testIdenticalReceiptAllowsADifferentActionButCannotReplayTheTap() throws {
+    func testTwoExplicitTapsRunInOrderEvenWhenTheScreenIsIdentical() throws {
         for repeatTap in [false, true] {
             let host = try TaskHarness(), planner = TaskPlannerStub()
             let controller = try TaskController(entry: .delegated, fields: ["goal": "Open a book"])
@@ -163,40 +163,34 @@ final class TaskReviewMemoryTests: XCTestCase {
             ]
             let result = host.frame(3, [TaskHarness.row("Map", 390)])
             host.replies.append(try host.reply(result, source: "o2", facts: ["contactReleaseQueued": true]))
-            if repeatTap {
-                let alternative = try TaskStep(["op": "navigate", "text": "Library"])
-                planner.decisions.append(TaskDecision(steps: [alternative], note: "Other route", outcome: .act))
-            }
             planner.decisions.append(TaskDecision(steps: [], note: "Map", outcome: .answer, sources: ["o3"]))
             let reply = try host.continuous(controller, planner: planner)
             XCTAssertEqual(reply["ok"] as? Bool, true)
             XCTAssertEqual(reply["inputUnresolved"] as? Bool, false)
             XCTAssertEqual(host.calls, ["batch-inspect", "tap", "tap"])
-            XCTAssertEqual(host.fields.last?["y"] as? CGFloat, rows[1].center.y)
-            if repeatTap {
-                XCTAssertEqual(planner.contexts.first?["obstacleCode"] as? String, "task_navigation_unconfirmed")
-                XCTAssertEqual(planner.contexts.first?["readOnly"] as? Bool, false)
-            }
+            XCTAssertEqual(host.fields.last?["y"] as? CGFloat, rows[repeatTap ? 0 : 1].center.y)
+            XCTAssertEqual(planner.contexts.count, 1)
+            XCTAssertNil(planner.contexts.first?["obstacleCode"])
         }
     }
 
-    func testSelectionDoesNotNeedAnotherOCRVoteAndRebindsWhenContentMoves() throws {
+    func testPointDoesNotNeedAnotherOCRVoteWhenContentMoves() throws {
         let host = try TaskHarness()
         let control = try TaskController(entry: .delegated, fields: ["goal": "Read an article"])
         let locator = try TaskLocator(["x": 110, "y": 242], caption: "Local trails")
         let before = host.frame(1)
         let original = try page(before, on: host, controller: control)
-        XCTAssertEqual(try locator.locate(on: original, decision: before).point, locator.point)
+        XCTAssertEqual(try locator.locate(on: original, decision: original).point, locator.point)
         let moved = TaskHarness.row("Local, trails guide", 440, role: "text", ref: "e3")
         let oldSlot = TaskHarness.row("Remove", 220, role: "button")
         let next = try page(host.frame(2, [oldSlot, moved]), on: host, controller: control)
-        let live = try locator.locate(on: next, decision: before)
-        XCTAssertEqual(live.point.y, moved.center.y)
+        let live = try locator.locate(on: next, decision: original)
+        XCTAssertEqual(live.point, locator.point)
         XCTAssertEqual(host.reads, 0)
         let unsafe = try TaskLocator(["x": 110, "y": 242], caption: "Local trails")
-        XCTAssertThrowsError(try unsafe.locate(on: next, decision: next.frame))
+        XCTAssertEqual(try unsafe.locate(on: next, decision: next).point, unsafe.point)
         let noTarget = try page(host.frame(3), on: host, controller: control)
-        XCTAssertThrowsError(try locator.locate(on: noTarget, decision: before))
+        XCTAssertEqual(try locator.locate(on: noTarget, decision: original).point, locator.point)
     }
 
     func testDifferentPreviewOwnersDoNotShareJobsAndChangedFilesCannotReusePixels() throws {

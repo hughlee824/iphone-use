@@ -48,7 +48,28 @@ final class TaskSearchRecoveryTests: XCTestCase {
         let result = try host.continuous(query())
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "tap", "batch-inspect", "type"])
-        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e2")
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
+    }
+
+    func testRefusedVisualEntryContinuesFromTheNewUnfocusedSearchBar() throws {
+        let host = try TaskHarness()
+        let line = TaskLine(text: "Search library", box: CGRect(x: 40, y: 60, width: 170, height: 22))
+        var collapsed = TaskHarness.row("", 108, role: "text_field", ref: "e4", value: "Search library")
+        collapsed.state = "unknown"
+        collapsed.identity = "bar"
+        host.replies = try [
+            host.reply(host.frame(1, lines: [line])), refusal(), host.reply(host.frame(2, [collapsed])),
+            host.reply(host.frame(3, [field("")]), source: "o2", facts: ["contactReleaseQueued": true]),
+            host.reply(host.frame(4, [field("guide")]), source: "o3")
+        ]
+        let result = try host.continuous(query())
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "tap", "batch-inspect", "tap", "type"])
+        guard host.calls.count == 5 else { return }
+        XCTAssertEqual(host.fields[1]["y"] as? CGFloat, line.box.midY)
+        XCTAssertEqual(host.fields[3]["reference"] as? String, "o2")
+        XCTAssertEqual(host.fields[3]["y"] as? CGFloat, collapsed.center.y)
+        XCTAssertEqual(host.fields[4]["reference"] as? String, "o3")
     }
 
     func testFreshResponderIsEvidenceEvenWithHiddenKeysAndSameBody() throws {
@@ -76,68 +97,40 @@ final class TaskSearchRecoveryTests: XCTestCase {
         XCTAssertEqual(host.calls, ["batch-inspect", "tap", "batch-inspect", "tap", "type"])
         XCTAssertEqual(host.fields[3]["reference"] as? String, "o2")
         XCTAssertEqual(host.fields[3]["y"] as? CGFloat, 467)
-        XCTAssertEqual(host.fields[4]["reference"] as? String, "o3:e2")
+        XCTAssertEqual(host.fields[4]["reference"] as? String, "o3")
     }
 
-    func testRefusedSuggestionRequiresSameEditorAndFreshMatchingRow() throws {
-        for condition in 0...3 {
+    func testExplicitEditIsNotReplacedByHistoryAutocompleteOrMatchingEditorContents() throws {
+        for value in ["", "guide", "different"] {
             let host = try TaskHarness()
-            func suggestions(_ index: Int) -> TaskFrame {
-                var search = field(index == 2 && condition == 1 ? "changed" : "")
-                search.identity = index == 2 && condition == 2 ? "other" : "same"
-                let title = index == 2 && condition == 3 ? "different" : "guide"
-                let row = TaskHarness.row(title, index == 2 ? 230 : 160, role: "text", ref: "e3")
-                let key = TaskHarness.row("Search", 600, role: "key", ref: "e4")
-                return host.frame(index, [search, row, key], lines: [TaskLine(text: title, box: row.box)])
-            }
-            let heading = TaskHarness.row("guide", 78, role: "text")
-            let result = host.frame(3, [heading, TaskHarness.row("Details", 440, ref: "e5")],
-                                    lines: [TaskLine(text: "guide", box: heading.box)])
+            let key = TaskHarness.row("Search", 630, role: "key", ref: "e4")
+            let title = TaskHarness.row("guide", 240, role: "text", ref: "e3")
+            let rows = [field(value), key, title]
             host.replies = try [
-                host.reply(suggestions(1)), refusal(), host.reply(suggestions(2)),
-                host.reply(result, source: "o2")
+                host.reply(host.frame(1, rows)),
+                host.reply(host.frame(2, rows), source: "o1", facts: ["keyboardReleaseQueued": true]),
+                host.reply(host.frame(3, [field("guide")]), source: "o2", facts: ["keyboardReleaseQueued": true])
             ]
-            if condition != 0 { host.replies[3] = ["ok": true, "ticket": UUID().uuidString] }
-            let controller = try TaskController(entry: .local, fields: ["goal": "Read", "queries": ["guide"]])
-            let output = try host.continuous(controller)
-            XCTAssertEqual(output["ok"] as? Bool, condition == 0)
-            XCTAssertEqual(host.calls.filter { $0 == "tap" }.count, condition == 0 ? 2 : 1)
-            XCTAssertFalse(host.calls.contains("type") || host.calls.contains("press"))
-            if condition == 0 {
-                XCTAssertEqual(host.fields[3]["reference"] as? String, "o2")
-                XCTAssertEqual(host.fields[1]["y"] as? CGFloat, 182)
-                XCTAssertEqual(host.fields[3]["y"] as? CGFloat, 252)
-            }
+            let control = try TaskController(entry: .local, fields: [
+                "goal": "Read", "queries": ["guide"], "before": value
+            ])
+            let result = try host.continuous(control)
+            XCTAssertEqual(result["ok"] as? Bool, true)
+            XCTAssertEqual(host.calls, ["batch-inspect", "type", "press"])
+            XCTAssertEqual(host.fields[1]["text"] as? String, "guide")
+            XCTAssertEqual(host.fields[1]["mode"] as? String, value.isEmpty ? "insert" : "replace")
+            XCTAssertEqual(host.fields.last?["key"] as? String, "return")
         }
     }
 
-    func testSuggestionConfirmsFromQueryWithoutWaitingForScreenReplacement() throws {
-        let host = try TaskHarness()
-        let title = TaskHarness.row("guide", 240, role: "text", ref: "e3")
-        let key = TaskHarness.row("Search", 630, role: "key", ref: "e4")
-        let source = host.frame(1, [field(""), title, key], body: 80)
-        let updated = host.frame(2, [field("guide"), title, key], body: 80)
-        let done = TaskHarness.row("Search", 65, role: "search_field", value: "guide")
-        host.replies = try [host.reply(source), host.reply(updated, source: "o1"),
-                            host.reply(host.frame(3, [done, title], body: 80))]
-        let task = try TaskController(entry: .local, fields: ["goal": "Find", "queries": ["guide"]])
-        let output = try host.continuous(task)
-        XCTAssertEqual(output["ok"] as? Bool, true)
-        XCTAssertEqual(host.calls, ["batch-inspect", "tap", "observe"])
-        XCTAssertEqual(task.issued, ["guide"])
-    }
-
-    func testNoSecondEntryWithChangedScopeOrUncertainInput() throws {
-        for condition in 0...4 {
+    func testNoSecondEntryWithLostControlOrUncertainInput() throws {
+        for condition in 0...2 {
             let host = try TaskHarness()
             var facts: TaskReply = [:]
-            if condition == 0 { facts["focusTapQueued"] = true }
+            if condition == 0 { facts["contactReleaseQueued"] = true }
             if condition == 1 { facts["transportStatus"] = "sent" }
             if condition == 2 { facts["controlAvailable"] = false }
-            var items = [entry(250)]
-            if condition == 3 { items.append(TaskHarness.row("Search files", 355, role: "button", ref: "e5")) }
-            var updated = host.frame(2, items)
-            if condition == 4 { updated.interrupted = true }
+            let updated = host.frame(2, [entry(250)])
             host.replies = try [
                 host.reply(host.frame(1, [entry(145)])), refusal(facts), host.reply(updated),
                 ["ok": true, "ticket": UUID().uuidString]

@@ -114,7 +114,7 @@ extension HostTests {
         }
     }
 
-    func testTouchPasteDoesNotMixWithNativeClipboardOrPasteForeignContent() throws {
+    func testTouchPasteDoesNotOverwriteABackupOrInspectClipboardOnAnIndependentTap() throws {
         let backend = ControlledBackend(); backend.nativeTextFixture = true
         let pasteboardIO = TouchPasteTestIO()
         let clipboard = TouchPasteSession { .init(pasteboardIO: pasteboardIO, close: { true }) }
@@ -132,10 +132,15 @@ extension HostTests {
         backend.statusInfo = nil
         _ = try call(paths, session: session, op: "type-with-method", fields: fields)
         pasteboardIO.count += 1
+        let reads = pasteboardIO.reads, snapshots = pasteboardIO.snapshots
+        pasteboardIO.failRead = true
         let tap = try call(
             paths, session: session, op: "tap", fields: ["reference": "o2", "x": 100, "y": 200])
-        XCTAssertEqual((tap["error"] as? [String: Any])?["code"] as? String, "native_pasteboard_changed")
-        XCTAssertEqual(backend.inputCount, 0)
+        XCTAssertEqual(tap["ok"] as? Bool, true)
+        XCTAssertEqual(backend.inputCount, 1)
+        XCTAssertEqual(pasteboardIO.reads, reads)
+        XCTAssertEqual(pasteboardIO.snapshots, snapshots)
+        XCTAssertEqual(pasteboardIO.writes, 1)
     }
 
     func testHostReportsFixedModeForStatusActionsRejectionsAndDisconnect() throws {
@@ -150,6 +155,10 @@ extension HostTests {
             let support = (status["result"] as? [String: Any])?["support"] as? [String: Any]
             XCTAssertEqual((support?["operations"] as? [String])?.contains("record-start"), true)
             XCTAssertEqual(support?["textModes"] as? [String], native ? ["insert", "replace", "append"] : ["insert"])
+            let targets = try XCTUnwrap(support?["actionTargets"] as? [String: [String]])
+            let keyboard = ["visually_focused_input", "system_keyboard"]
+            XCTAssertEqual(Set(targets["type"] ?? []), Set((native ? keyboard : ["element"]) + ["touch_paste_staging"]))
+            XCTAssertEqual(targets["press"], native ? keyboard : ["element"])
             XCTAssertEqual((support?["operations"] as? [String])?.contains("focus"), !native)
             XCTAssertEqual((support?["operations"] as? [String])?.contains("clear"), !native)
             let observed = try call(paths, session: session, op: "observe")

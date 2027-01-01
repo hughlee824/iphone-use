@@ -80,7 +80,7 @@ final class TaskControlRecoveryTests: XCTestCase {
         }
     }
 
-    func testPreDispatchLossResolvesOnlyOnTheNewEditorReference() throws {
+    func testPreDispatchLossUsesTheNewObservationWithoutAnElementReference() throws {
         let host = try TaskHarness(), task = try controller(live: true)
         let failure: TaskReply = ["ok": false, "outcome": "not_dispatched",
                                   "error": ["code": "native_control_unavailable"]]
@@ -93,7 +93,7 @@ final class TaskControlRecoveryTests: XCTestCase {
         let outcome = try host.continuous(task, planner: planner, start: nil)
         XCTAssertEqual(outcome["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["observe", "type", "observe", "type"])
-        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e4")
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
     }
 
     func testFinishOwnedPasteBeforeReconnectingEvenOnDelayedEcho() throws {
@@ -102,7 +102,7 @@ final class TaskControlRecoveryTests: XCTestCase {
                                 "restorePending": true, "sourceObservationID": "o1"]
         let facts: TaskReply = ["pasteboard": board, "pasteShortcutQueued": true, "keyboardReleaseQueued": true]
         let host = try TaskHarness(), task = try controller(live: true)
-        var finish = try host.reply(host.frame(4, [editor("leaf")]), source: "o3",
+        var finish = try host.reply(host.frame(4, [editor("leaf")]), source: "o2",
                                     facts: ["pasteboardRestoreAcknowledged": true])
         finish["ok"] = true
         finish["error"] = nil
@@ -112,13 +112,12 @@ final class TaskControlRecoveryTests: XCTestCase {
         host.replies = try [
             host.reply(host.frame(1, [editor("")])),
             interruption(host.reply(early, source: "o1", facts: facts), "finishPaste"),
-            host.reply(host.frame(3, [editor("leaf")])),
             interruption(finish, "restored"),
             recovery(host.reply(host.frame(5, [editor("leaf")])))
         ]
         let outcome = try host.continuous(task, planner: planner, start: nil)
         XCTAssertEqual(outcome["ok"] as? Bool, true)
-        XCTAssertEqual(host.calls, ["observe", "type", "observe", "text-finish", "observe"])
+        XCTAssertEqual(host.calls, ["observe", "type", "text-finish", "observe"])
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o4")
         XCTAssertEqual(host.fields.last?["restoreTaskControl"] as? String, "lost")
         XCTAssertEqual(host.fields.compactMap { $0["transaction"] as? String }, [token])
@@ -143,7 +142,7 @@ final class TaskControlRecoveryTests: XCTestCase {
     func testNoPreDispatchRecoveryForConflictingReceipts() {
         let reply: TaskReply = ["ok": false, "outcome": "not_dispatched",
                                 "error": ["code": "native_control_unavailable"]]
-        for key in ["focusTapQueued", "transportStatus", "pasteboard", "afterObservationID", "charactersQueued",
+        for key in ["contactReleaseQueued", "transportStatus", "pasteboard", "afterObservationID", "charactersQueued",
                     "cleanup", "writeUncertain", "keyboardReleaseQueued", "sessionClosing"] {
             var facts = lost
             facts[key] = true

@@ -46,32 +46,29 @@ final class TaskCompositionTests: XCTestCase {
         for text in ["", "hǎo", "1\n2", "火车7", "天气🌱", String(repeating: "明", count: 25)] {
             XCTAssertNil(TaskSearchKeys.transcription(text))
         }
-        XCTAssertNil(TaskSearchKeys.plan("明天", keyboard: nil))
-        XCTAssertNil(TaskSearchKeys.plan("明天", keyboard: SystemKeyboard(pinyin: false, choices: [])))
+        XCTAssertNil(TaskSearchKeys.pending("明天", keyboard: nil))
+        XCTAssertNil(TaskSearchKeys.pending("明天", keyboard: SystemKeyboard(pinyin: false, choices: [])))
     }
 
-    func testCommitPrecedesFirstNumericShortcutAndPreservesSpace() {
-        XCTAssertEqual(TaskSearchKeys.plan("ID-UNIT-104", keyboard: layout), .latin("ID-UNIT- 104"))
-        XCTAssertEqual(TaskSearchKeys.plan("Entry-26-04", keyboard: layout), .latin("Entry- 26-04"))
-        XCTAssertEqual(TaskSearchKeys.plan("A89", keyboard: layout), .latin("A 89"))
-        XCTAssertEqual(TaskSearchKeys.plan("Blue Sky", keyboard: layout), .latin("Blue  Sky "))
-        for word in ["word-104", "7ABC", "4", "ID-1-A", "More  Space", "R&D", "a b",
+    func testMixedTextIsPassedThroughWithoutInjectedSpaces() {
+        for word in ["ID-UNIT-104", "Entry-26-04", "A89", "Blue Sky", "word-104", "7ABC", "4",
+                     "ID-1-A", "More  Space", "R&D", "a b",
                      String(repeating: "W", count: 62) + "-1"] {
-            XCTAssertNil(TaskSearchKeys.plan(word, keyboard: layout))
+            XCTAssertNil(TaskSearchKeys.pending(word, keyboard: layout))
         }
         let composing = SystemKeyboard(pinyin: true, choices: [.init(key: "1", word: "X")])
-        XCTAssertNil(TaskSearchKeys.plan("ID-1", keyboard: composing))
+        XCTAssertNil(TaskSearchKeys.pending("ID-1", keyboard: composing))
     }
 
     func testSingleLatinRunPlansSelectionIndependentOfAppSubmission() {
         for word in ["Compass", "compass", "UPPER", String(repeating: "X", count: 64)] {
-            XCTAssertEqual(TaskSearchKeys.plan(word, keyboard: layout), .literal(word))
+            XCTAssertEqual(TaskSearchKeys.pending(word, keyboard: layout), .literal(word))
         }
-        XCTAssertNil(TaskSearchKeys.plan("Compass", keyboard: nil))
-        XCTAssertNil(TaskSearchKeys.plan("Compass", keyboard: SystemKeyboard(pinyin: false, choices: [])))
+        XCTAssertNil(TaskSearchKeys.pending("Compass", keyboard: nil))
+        XCTAssertNil(TaskSearchKeys.pending("Compass", keyboard: SystemKeyboard(pinyin: false, choices: [])))
         let active = SystemKeyboard(pinyin: true, choices: [.init(key: "1", word: "X")])
-        XCTAssertNil(TaskSearchKeys.plan("Compass", keyboard: active))
-        XCTAssertNil(TaskSearchKeys.plan(String(repeating: "X", count: 65), keyboard: layout))
+        XCTAssertNil(TaskSearchKeys.pending("Compass", keyboard: active))
+        XCTAssertNil(TaskSearchKeys.pending(String(repeating: "X", count: 65), keyboard: layout))
     }
 
     func testSingleLatinQueryKeepsTheCommitKeyOutOfTheSubmission() throws {
@@ -109,11 +106,11 @@ final class TaskCompositionTests: XCTestCase {
         let report = try run(host, term: "天气")
         XCTAssertEqual(report["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "type"])
-        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["tianqi", "3"])
+        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["天气", "3"])
         XCTAssertEqual(host.fields.last?["expectedText"] as? String, "tian\u{2006}qi")
         XCTAssertEqual(host.fields.last?["taskSearchCandidate"] as? String, "天气")
-        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2:e1")
-        XCTAssertEqual(host.fields.compactMap { $0["textMethod"] as? String }, ["keys", "keys"])
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
+        XCTAssertEqual(host.fields.compactMap { $0["textMethod"] as? String }, ["keys"])
     }
 
     func testDelegatePagesOnlyInsideCurrentCandidateGridWithoutRetyping() throws {
@@ -136,7 +133,7 @@ final class TaskCompositionTests: XCTestCase {
         let result = try run(host, term: "海")
         XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe", "swipe", "tap"])
-        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["hai"])
+        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["海"])
         let swipe = try XCTUnwrap(host.fields.first { $0["fromX"] != nil })
         XCTAssertEqual(swipe["reference"] as? String, "o3")
         for prefix in ["from", "to"] {
@@ -156,7 +153,7 @@ final class TaskCompositionTests: XCTestCase {
                             sent(host, half, from: "o2", count: 1), sent(host, final, from: "o3", count: 1)]
         let report = try run(host, term: "今天下雨")
         XCTAssertEqual(report["ok"] as? Bool, true)
-        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["jintianxiayu", "1", "2"])
+        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["今天下雨", "1", "2"])
         XCTAssertEqual(host.fields.last?["expectedText"] as? String, "今天xia yu")
     }
 
@@ -169,24 +166,23 @@ final class TaskCompositionTests: XCTestCase {
         let report = try run(host, term: "天气")
         XCTAssertEqual(report["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "observe", "type"])
-        XCTAssertEqual(host.fields.last?["reference"] as? String, "o3:e1")
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o3")
     }
 
     func testConflictingOrUncertainEditsDoNotAuthorizeCandidateKeys() throws {
-        for fault in ["unreleased", "short", "other", "wrong", "interrupted", "disappeared"] {
+        for fault in ["unreleased", "short", "other", "wrong", "disappeared"] {
             let host = try TaskHarness()
             let old = frame(host, 1, "")
             let spelling = fault == "wrong" ? "tian" : "tianqi"
             let who = fault == "other" ? "another" : "editor"
             let words = fault == "disappeared" ? ["天启"] : ["天气"]
-            var edited = frame(host, 2, spelling, choices: words, identity: who)
-            edited.interrupted = fault == "interrupted"
+            let edited = frame(host, 2, spelling, choices: words, identity: who)
             let late = frame(host, 3, spelling, choices: words, identity: who)
             host.replies = try [host.reply(old), sent(host, edited, from: "o1", count: fault == "short" ? 3 : 6,
                                                       released: fault != "unreleased"), host.reply(late)]
             let result = try run(host, term: "天气", blocked: true)
             XCTAssertNotEqual(result["ok"] as? Bool, true, fault)
-            XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["tianqi"], fault)
+            XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["天气"], fault)
             XCTAssertFalse(host.calls.contains("press"))
         }
     }
@@ -197,10 +193,10 @@ final class TaskCompositionTests: XCTestCase {
         host.replies = try [host.reply(frame(host, 1, "")),
                             sent(host, frame(host, 2, "CASE-82"), from: "o1", count: 9)]
         let result = try run(host, term: value)
-        XCTAssertEqual(result["ok"] as? Bool, false)
+        XCTAssertEqual(result["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type"])
-        XCTAssertEqual(host.fields.last?["text"] as? String, "CASE- 812")
-        XCTAssertEqual(result["inputUnresolved"] as? Bool, true)
+        XCTAssertEqual(host.fields.last?["text"] as? String, value)
+        XCTAssertNotEqual(result["inputUnresolved"] as? Bool, true)
     }
 }
 
@@ -307,17 +303,17 @@ extension TaskCompositionTests {
         let report = try run(host, term: "天气", blocked: true)
         XCTAssertNotEqual(report["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "type", "observe"])
-        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["tianqi", "1"])
+        XCTAssertEqual(host.fields.compactMap { $0["text"] as? String }, ["天气", "1"])
     }
 
-    func testPinyinSeparatesIdentifiersBeforeLiveResults() throws {
+    func testPinyinLeavesIdentifierTextIntactBeforeLiveResults() throws {
         let host = try TaskHarness()
         host.replies = try [host.reply(frame(host, 1, "")),
                             sent(host, frame(host, 2, "ITEM-784"), from: "o1", count: 9)]
         let report = try run(host, term: "ITEM-784")
         XCTAssertEqual(report["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type"])
-        XCTAssertEqual(host.fields.last?["text"] as? String, "ITEM- 784")
+        XCTAssertEqual(host.fields.last?["text"] as? String, "ITEM-784")
     }
 }
 
@@ -329,19 +325,19 @@ extension TaskSearchValueTests {
         let screen = CGRect(x: 0, y: 0, width: 390, height: 844)
         let line = TaskLine(text: "Search", box: CGRect(x: 308, y: 63, width: 42, height: 17))
         var blank = host.frame(1, lines: [line])
-        blank.searchHint = TaskSearchAccessory.project(indirect(), screen: screen, allowSuggestions: true)
+        blank.searchHint = TaskSearchAccessory.project(indirect(), screen: screen, includeToolbar: true)
         blank.keyboard = true
         blank.axLease = "one"
         blank.inputKeyboard = SystemKeyboard(pinyin: true, choices: [])
         var marked = host.frame(2, lines: [line])
         marked.axLease = "one"
         marked.searchEcho = TaskSearchAccessory.project(indirect(value: "tian qi", keys: false), screen: screen,
-                                                        allowSuggestions: true)
+                                                        includeToolbar: true)
         marked.inputKeyboard = SystemKeyboard(pinyin: true, choices: [.init(key: " ", word: "天气")])
         var selected = host.frame(3, lines: [line])
         selected.axLease = "one"
         selected.searchEcho = TaskSearchAccessory.project(indirect(value: "天气", keys: false), screen: screen,
-                                                          allowSuggestions: true)
+                                                          includeToolbar: true)
         let result = host.frame(4, [TaskHarness.row("Search", 65, role: "search_field", value: "天气"),
                                     TaskHarness.row("天气预报", 200, ref: "e2")])
         let facts: TaskReply = ["keyboardReleaseQueued": true, "textMode": "insert",
@@ -356,7 +352,7 @@ extension TaskSearchValueTests {
         XCTAssertEqual(response["ok"] as? Bool, true)
         XCTAssertEqual(host.calls, ["batch-inspect", "type", "type", "tap"])
         let choice = try XCTUnwrap(host.fields.first { $0["taskSearchCandidate"] != nil })
-        XCTAssertEqual(choice["toolbarSearchText"] as? String, "tian qi")
+        XCTAssertEqual(choice["expectedText"] as? String, "tian qi")
         XCTAssertEqual(choice["reference"] as? String, "o2")
         XCTAssertEqual(choice["text"] as? String, " ")
         XCTAssertNoThrow(try DeviceAction(operation: "type", request: choice, allowScreenText: true))

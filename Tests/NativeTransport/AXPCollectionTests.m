@@ -120,99 +120,6 @@ static void CheckEditorEvidence(void) {
         Check(!fields[@"2216"] && !fields[@"2005"] && !fields[@"5043"] && !fields[@"valueMatchesPlaceholder"]);
     }
 }
-static NSDictionary *EditorTree(NSArray *editors, id visible) {
-    id root = Token(1), field = Token(2);
-    return ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
-        if (attr == 52 && token == root) return Node(root, @"UIApplication", editors, nil);
-        if (attr == 63 && token == root && [params[@"parameter"] isEqual:@3015]) return @[field];
-        Check(attr == 63 && token == field && [params[@"parameter"] isEqual:@2025]);
-        return visible;
-    })[@"tree"];
-}
-
-static void CheckEditorConfirmation(void) {
-    id responder = Token(2), empty = [NSValue valueWithRange:NSMakeRange(0, 0)];
-    id range = [NSValue valueWithRange:NSMakeRange(0, 1)];
-    NSDictionary *field = Editor(Token(2), @"UITextField", @0, empty);
-    NSDictionary *tree = EditorTree(@[field], @YES);
-    __block NSUInteger reads = 0;
-    __block id snapshot = Editor(Token(2), @"UITextField", @0, empty);
-    NSMutableDictionary *fields = snapshot[@"UIAccessibilitySnapshotKeyAttributes"];
-    fields[@2025] = @YES;
-    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
-        reads++;
-        Check(attr == 52 && token == responder && [stage isEqual:@"ax.editor_confirmation"]);
-        NSDictionary *options = params[@"parameter"];
-        Check([options[@"maxDepth"] isEqual:@0]);
-        for (NSNumber *key in @[@2003, @2004, @2005, @2006, @2025, @2216, @5003, @5004, @5019, @5043])
-            Check([options[@"attributes"] containsObject:key]);
-        Check(![options[@"attributes"] containsObject:@2001] && ![options[@"attributes"] containsObject:@2002]);
-        return snapshot;
-    };
-    AXPTranslationObject *foreign = Token(2), *application = Token(2);
-    foreign.pid = @321;
-    application.isApplicationElement = @YES;
-    for (id invalid in @[foreign, application, Token(3), NSNull.null])
-        Check(!ASAXConfirmEditor(invalid, tree, read));
-    for (id hidden in @[@NO, NSNull.null])
-        Check(!ASAXConfirmEditor(responder, EditorTree(@[field], hidden), read));
-    Check(!ASAXConfirmEditor(responder, EditorTree(@[field, field], @YES), read));
-    Check(!ASAXConfirmEditor(responder, EditorTree(@[Node(Token(3), @"UIView", @[field], @NO)], @YES), read));
-    for (id traits in @[@0x1000000, @NO, @0.0, NSNull.null])
-        Check(!ASAXConfirmEditor(responder, EditorTree(@[Editor(Token(2), @"UITextField", traits, empty)], @YES), read));
-    Check(!reads);
-    Check(ASAXConfirmEditor(responder, tree, read) && reads == 1); // Empty field showing a placeholder.
-    for (NSDictionary *change in @[@{@2025: @NO}, @{@2025: NSNull.null}, @{@2004: @0x1000000}, @{@2004: @NO},
-                                   @{@5003: @"Other"}, @{@5004: @"UITextView"}, @{@5019: @"Other"},
-                                   @{@2216: range}, @{@2005: range}, @{@2005: @"bad selection"},
-                                   @{@5043: @"Other"}, @{@2006: @"Other", @5043: @"Other"}]) {
-        NSDictionary *saved = fields.copy;
-        [fields addEntriesFromDictionary:change];
-        Check(!ASAXConfirmEditor(responder, tree, read));
-        [fields setDictionary:saved];
-    }
-    for (id other in @[foreign, application, Token(3)]) {
-        NSMutableDictionary *reply = [snapshot mutableCopy];
-        reply[@"UIAccessibilitySnapshotKeyElement"] = other;
-        snapshot = reply;
-        Check(!ASAXConfirmEditor(responder, tree, read));
-    }
-    snapshot = Node(Token(2), @"UITextField", @[field], @YES);
-    Reject(^{ ASAXConfirmEditor(responder, tree, read); }); // Depth zero must not carry children.
-    Reject(^{ ASAXConfirmEditor(responder, tree, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
-        ASAXFail(@"timeout");
-        return nil;
-    }); });
-    snapshot = nil;
-    Check(!ASAXConfirmEditor(responder, tree, read));
-
-    for (NSString *type in @[@"UITextView", @"UISearchBarTextField", @"UITextField"]) {
-        NSDictionary *editor = Editor(Token(2), type, @0, range);
-        NSMutableDictionary *original = editor[@"UIAccessibilitySnapshotKeyAttributes"];
-        original[@2006] = @"\u00E9";
-        original[@2003] = [NSValue valueWithRect:NSMakeRect(4, 8, 120, 36)];
-        tree = EditorTree(@[editor], @YES);
-        snapshot = Editor(Token(2), type, @0, range);
-        fields = snapshot[@"UIAccessibilitySnapshotKeyAttributes"];
-        fields[@2025] = @YES;
-        fields[@2003] = original[@2003];
-        fields[@2006] = [[NSAttributedString alloc] initWithString:@"\u00E9"];
-        Check(ASAXConfirmEditor(responder, tree, read));
-        fields[@2006] = @"e\u0301"; // Same appearance, different code units.
-        Check(!ASAXConfirmEditor(responder, tree, read));
-        fields[@2006] = @"a";
-        Check(!ASAXConfirmEditor(responder, tree, read));
-        fields[@2006] = original[@2006];
-        fields[@2003] = [NSValue valueWithRect:NSMakeRect(5, 8, 120, 36)];
-        Check(!ASAXConfirmEditor(responder, tree, read));
-        fields[@2003] = original[@2003];
-        original[@2006] = fields[@2006] = nil;
-        original[@2216] = fields[@2216] = empty;
-        Check(ASAXConfirmEditor(responder, EditorTree(@[editor], @YES), read));
-        original[@2005] = fields[@2005] = range;
-        Check(!ASAXConfirmEditor(responder, EditorTree(@[editor], @YES), read));
-    }
-}
 static void CheckCandidateReply(id reply, NSString *expectedFailure) {
     id root = Token(1);
     __block NSUInteger reads = 0;
@@ -256,10 +163,11 @@ static void CheckStructureOnly(NSArray *reply, NSString *reason) {
     Check([editor[@"attributes"][@"5003"] isEqual:@"UITextField"] && [editor[@"element"][@"objectID"] isEqual:@"3"]);
     Check([field[@"UIAccessibilitySnapshotKeyAttributes"][@2025] isEqual:@YES]);
 }
-static void CheckHostedWidgets(void) {
+static void CheckHostedCandidates(void) {
     id root = Token(1), icon = Token(2), widget = Token(2);
     [widget setPid:@456]; // Object IDs alone cannot identify a candidate.
-    NSMutableDictionary *tree = [Node(root, @"UIApplication", @[Node(icon, @"Icon", @[], nil)], nil) mutableCopy];
+    NSMutableDictionary *tree = [Node(root, @"UIApplication", @[
+        Node(icon, @"Icon", @[], nil), Node(widget, @"AXRemoteElement", @[], nil)], nil) mutableCopy];
     __block NSArray *tokens = @[widget, icon];
     __block NSUInteger visibilityReads = 0;
     ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
@@ -269,7 +177,18 @@ static void CheckHostedWidgets(void) {
         visibilityReads++;
         return @YES;
     };
-    Reject(^{ ASAXCollect(root, read); });
+    // A hosted view can return the same object number as a local control.
+    // It must not supply visibility, supplements, or a focus binding.
+    NSDictionary *mixed = ASAXCollect(root, read);
+    Check([mixed[@"candidateCount"] isEqual:@1] && [mixed[@"remoteCandidateCount"] isEqual:@1]);
+    Check([mixed[@"tree"][@"children"][0][@"attributes"][@"2025"] isEqual:@YES]);
+    Check(![mixed[@"tree"][@"children"][1][@"attributes"][@"2025"] isEqual:@YES]);
+    Check([mixed[@"supplementalElements"] isEqual:@[]]);
+    tokens = @[widget, widget];
+    NSDictionary *remote = ASAXCollect(root, read);
+    Check([remote[@"candidateCount"] isEqual:@0] && [remote[@"remoteCandidateCount"] isEqual:@2]);
+    Check([remote[@"tree"][@"attributes"][@"3003"] isEqual:@"example.test"]);
+    tokens = @[widget, icon];
     tree[@"UIAccessibilitySnapshotKeyAttributes"] = @{@3003: @"com.apple.springboard"};
     NSDictionary *result = ASAXCollect(root, read);
     Check([result[@"candidateCount"] isEqual:@1] && [result[@"supplementalElements"] isEqual:@[]]);
@@ -280,18 +199,16 @@ static void CheckHostedWidgets(void) {
         tokens = invalid;
         Reject(^{ ASAXCollect(root, read); });
     }
-    Check(visibilityReads == 1);
+    Check(visibilityReads == 2);
 }
 static void CheckCandidateDiagnostics(void) {
-    CheckHostedWidgets();
+    CheckHostedCandidates();
     CheckStructureOnly(nil, @"candidate_result_missing");
-    id field = Token(3), foreign = Token(4);
-    [foreign setPid:@456];
+    id field = Token(3);
     id conflicting = Token(3);
     [conflicting setIsApplicationElement:@YES];
     CheckStructureOnly(@[field, conflicting], @"candidate_identity_duplicate");
     CheckCandidateReply(@[field, field, NSNull.null], @"AX candidate identity invalid");
-    CheckCandidateReply(@[field, field, foreign], @"AX candidate identity invalid");
     id root = Token(1);
     Reject(^{ ASAXCollect(root, ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
         if (attr == 52) return Node(root, @"UIApplication", @[], nil);
@@ -481,37 +398,6 @@ static void CheckKeyboardCandidates(void) {
         if (candidates.firstObject == field) Check([result[@"tree"][@"children"][1][@"attributes"][@"2025"] isEqual:@NO]);
     }
 }
-static void CheckTapHit(void) {
-    id button = Token(8);
-    NSPoint point = NSMakePoint(12.5, 34);
-    __block id snapshot = Node(Token(8), @"UIButton", @[], @YES);
-    __block NSUInteger calls = 0;
-    ASAXCollectionRead read = ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
-        calls++;
-        NSDictionary *options = params[@"parameter"];
-        Check(token == button && attr == 52 && [stage isEqual:@"ax.tap_snapshot"]);
-        Check([options[@"maxDepth"] isEqual:@0] && [options[@"attributes"] containsObject:@2025]);
-        Check(![options[@"attributes"] containsObject:@2216] && ![options[@"attributes"] containsObject:@2005]
-              && ![options[@"attributes"] containsObject:@5043]);
-        return snapshot;
-    };
-    Check(!ASAXCollectTapHit(nil, point, read) && !ASAXCollectTapHit(Token(1), point, read) && !calls);
-    NSDictionary *hit = ASAXCollectTapHit(button, point, read);
-    Check(calls == 1 && [hit[@"objectID"] isEqual:@"8"] && [hit[@"pid"] isEqual:@123]);
-    Check([hit[@"application"] isEqual:@NO] && [hit[@"x"] isEqual:@12.5] && [hit[@"y"] isEqual:@34]);
-    Check([hit[@"attributes"][@"5003"] isEqual:@"UIButton"] && [hit[@"attributes"][@"2025"] isEqual:@YES]);
-    AXPTranslationObject *foreign = Token(8), *app = Token(8);
-    foreign.pid = @124;
-    app.isApplicationElement = @YES;
-    for (id other in @[foreign, app, Token(9)]) {
-        snapshot = Node(other, @"UIButton", @[], @YES);
-        Reject(^{ ASAXCollectTapHit(button, point, read); });
-    }
-    snapshot = Node(button, @"UIButton", @[], @1);
-    Reject(^{ ASAXCollectTapHit(button, point, read); });
-    snapshot = nil;
-    Reject(^{ ASAXCollectTapHit(button, point, read); });
-}
 @interface AXPTranslatorResponse : NSObject
 @property NSNumber *associatedRequestType;
 @property id associatedTranslationObject;
@@ -560,6 +446,12 @@ static void CheckPushCache(void) {
     Check(![cache visibilityFor:item fields:live root:owner now:10.4]);
     Check([cache.metrics[@"reused"] isEqual:@0]);
     [cache observeReply:packet arrival:10.5];
+    Check([[cache visibilityFor:item fields:live root:owner now:10.5] isEqual:@YES]);
+    [cache observeReply:nil arrival:10.51];
+    Check(![cache visibilityFor:item fields:live root:owner now:10.52]);
+    Check([cache.metrics[@"decodeFailures"] isEqual:@1]);
+    [cache observeReply:packet arrival:10.55];
+    Check([[cache visibilityFor:item fields:live root:owner now:10.56] isEqual:@YES]);
     packet.treeDumpType = @"AXPTreeDumpTypeInitialDump";
     [cache observeReply:packet arrival:10.6];
     Check(![cache visibilityFor:item fields:live root:owner now:10.7]);
@@ -686,21 +578,19 @@ static void CheckWideCollection(void) {
     };
     NSDictionary *partial = ASAXCollectObservation(root, nil, @"receipt", bounds, read);
     Check([partial[@"reason"] isEqual:@"application_only"]);
-    for (id demand in @[NSNull.null, @"editor"]) {
-        NSDictionary *full = ASAXCollectObservation(root, nil, demand == NSNull.null ? nil : demand, bounds, read);
-        Check([full[@"visibilityCoverage"] isEqual:@"semantic_candidates"]);
-        Check([full[@"tree"][@"children"][0][@"attributes"][@"2025"] isEqual:@YES]);
-        Check([full[@"tree"][@"children"][1][@"children"] count] == 600);
-    }
-    Check(reads == 3);
+    NSDictionary *full = ASAXCollectObservation(root, nil, nil, bounds, read);
+    Check([full[@"visibilityCoverage"] isEqual:@"semantic_candidates"]);
+    Check([full[@"tree"][@"children"][0][@"attributes"][@"2025"] isEqual:@YES]);
+    Check([full[@"tree"][@"children"][1][@"children"] count] == 600);
+    Check(reads == 2);
 }
 
-static void CheckVisualReview(void) {
+static void CheckVisualReview(NSString *mode) {
     id root = Token(1);
     NSDictionary *child = Node(Token(2), @"UIAlertController", @[], @YES);
     NSDictionary *tree = Node(root, @"UIApplication", @[child], nil);
     __block NSUInteger reads = 0;
-    NSDictionary *result = ASAXCollectObservation(root, nil, @"visual_review", NSMakeRect(0, 0, 390, 844),
+    NSDictionary *result = ASAXCollectObservation(root, nil, mode, NSMakeRect(0, 0, 390, 844),
         ^id(NSUInteger attr, NSDictionary *params, id token, NSString *stage) {
             Check(attr == 52 && token == root && [stage isEqual:@"ax.structure_read"]);
             NSArray *keys = params[@"parameter"][@"attributes"];
@@ -708,7 +598,7 @@ static void CheckVisualReview(void) {
             reads++;
             return tree;
         });
-    Check(reads == 1 && [result[@"reason"] isEqual:@"visual_review"]);
+    Check(reads == 1 && [result[@"reason"] isEqual:mode]);
     Check([result[@"visibilityCoverage"] isEqual:@"unavailable"] && result[@"candidateCount"] == NSNull.null);
     Check([result[@"tree"][@"children"] count] == 1);
     Check(!result[@"tree"][@"children"][0][@"attributes"][@"2025"]);
@@ -727,16 +617,16 @@ static void CheckIncompleteApplication(void) {
         reads++;
         return tree;
     };
-    for (id mode in @[@"receipt", @"navigation", @"reading", @"visual_review", NSNull.null]) {
+    for (id mode in @[@"receipt", @"navigation", @"reading", @"visual_review", @"visual_point", NSNull.null]) {
+        NSUInteger before = reads;
         NSDictionary *result = ASAXCollectObservation(root, nil, mode == NSNull.null ? nil : mode, display, read);
+        Check(reads == before + 1);
         Check([result[@"reason"] isEqual:@"application_only"]);
         Check([result[@"visibilityCoverage"] isEqual:@"unavailable"] && result[@"candidateCount"] == NSNull.null);
         Check([result[@"tree"][@"children"] count] == 0 && [result[@"supplementalElements"] count] == 0);
         NSDictionary *identity = result[@"tree"][@"attributes"];
         Check([identity[@"3003"] isEqual:@"example.test"] && !identity[@"2025"] && !identity[@"2001"]);
     }
-    Check(reads == 5);
-    Reject(^{ ASAXCollectObservation(root, nil, @"editor", display, read); });
     Reject(^{ ASAXCollect(root, read); });
     [[child objectForKey:@"UIAccessibilitySnapshotKeyElement"] setPid:@456];
     Reject(^{ ASAXCollectObservation(root, nil, @"receipt", display, read); });
@@ -791,7 +681,8 @@ static void CheckKeyboardProjection(void) {
 
 int main(void) { @autoreleasepool {
     CheckKeyboardProjection();
-    CheckVisualReview();
+    CheckVisualReview(@"visual_review");
+    CheckVisualReview(@"visual_point");
     CheckWideCollection();
     CheckIncompleteApplication();
     CheckNavigationGroup(@"exact", 1, 0);
@@ -811,11 +702,8 @@ int main(void) { @autoreleasepool {
     CheckDemand(nil, NO, NO, 2);
     CheckDemand(@"reading", NO, NO, 1);
     CheckDemand(@"reading", NO, YES, 2);
-    CheckDemand(@"editor", YES, NO, 1);
     CheckPlaceholderEvidence();
     CheckEditorEvidence();
-    CheckEditorConfirmation();
-    CheckTapHit();
     CheckCandidateDiagnostics();
     CheckDeduplicatedCandidates();
     CheckDuplicateConflicts();
@@ -824,10 +712,7 @@ int main(void) { @autoreleasepool {
     id root=Token(1),keyboard=Token(2),letter=Token(3),next=Token(4),field=Token(5),extra=Token(6);
     id changed=Token(11); [changed setIsApplicationElement:@YES];
     id otherHit=Token(12); [otherHit setPid:@456];
-    Check(ASAXSelectionMatches(root,field,nil) && ASAXSelectionMatches(root,nil,Token(1)));
-    Check(!ASAXSelectionMatches(root,nil,nil) && !ASAXSelectionMatches(root,nil,field));
-    Check(!ASAXSelectionMatches(root,nil,changed) && !ASAXSelectionMatches(root,otherHit,root));
-    Check(!ASAXSelectionMatches(field,field,nil) && !ASAXSelectionMatches(root,@1,nil));
+    Check(ASAXSame(root,Token(1)) && !ASAXSame(root,changed));
     NSDictionary *keys=Node(keyboard,@"UIKeyboardLayoutStar",@[Node(letter,@"UIAccessibilityElementKBKey",@[],nil),
         Node(next,@"UIAccessibilityElementKBKey",@[],nil)],nil);
     NSDictionary *tree=Node(root,@"UIApplication",@[keys,Node(field,@"UITextField",@[],nil)],nil);
@@ -902,13 +787,10 @@ int main(void) { @autoreleasepool {
         if(attr==52 && token==root)return Node(otherHit,@"AXRemoteElement",@[],nil);
         return read(attr,params,token,stage);
     }); });
-    for(NSString *failure in @[@"foreign",@"missing-child",@"wrong-keyboard",@"nonbool",@"request-failure"]){
+    for(NSString *failure in @[@"missing-child",@"wrong-keyboard",@"nonbool",@"request-failure"]){
         Reject(^{ASAXCollect(root,^id(NSUInteger attr,NSDictionary *params,id token,NSString *stage){
             if([failure isEqual:@"missing-child"] && token==root && attr==52){
                 NSMutableDictionary *bad=[tree mutableCopy];bad[@"UIAccessibilitySnapshotKeyChildrenCount"]=@99;return bad;
-            }
-            if(attr==63 && [params[@"parameter"] isEqual:@3015] && [failure isEqual:@"foreign"]){
-                id foreign=Token(10);[foreign setPid:@456];return @[foreign];
             }
             if(attr==52 && token==keyboard && [failure isEqual:@"wrong-keyboard"])return Node(field,@"",@[],@YES);
             if(attr==63 && [params[@"parameter"] isEqual:@2025]){

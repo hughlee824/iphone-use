@@ -87,7 +87,9 @@ extension HostRequestExecution {
             if request["taskSearchResult"] as? Bool == true || request["taskDecisionFrame"] as? Bool == true,
                request["includeTaskFrame"] as? Bool == true,
                let native = backend as? AppleDeviceBackend, native.adaptiveExecution {
-                return try native.observeForDecision(navigation: request["taskChoiceControls"] as? Bool == true)
+                let choice = request["taskChoiceControls"] as? Bool == true
+                let point = request["taskPointDecision"] as? Bool == true
+                return try native.observeForDecision(demand: point ? .visualPoint : (choice ? .navigation : .full))
             }
             return try backend.observeStandalone()
         }.result

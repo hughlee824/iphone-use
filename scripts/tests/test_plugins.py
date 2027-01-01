@@ -20,11 +20,11 @@ spec.loader.exec_module(sync_plugin)
 
 
 class PluginPackageTests(unittest.TestCase):
-    def test_focused_editor_examples_use_the_current_observation_without_rectangles(self):
+    def test_keyboard_examples_use_the_current_observation_without_rectangles(self):
         guide = (PLUGIN / "skills/iphone-use/references/native-text.md").read_text()
-        focused = guide.partition("## Focused editor in portrait")[2].partition("\n## ")[0]
-        self.assertIn("focused_native_editor", focused)
-        examples = re.findall(r"`(type [^`\n]+)`", focused)
+        focused = guide.partition("## Direct keyboard input")[2].partition("\n## ")[0]
+        self.assertIn("system_keyboard", focused)
+        examples = re.findall(r"\| `(type [^`\n]+)` \|", focused)
         modes = []
         for example in examples:
             args = example.split()
@@ -49,35 +49,33 @@ class PluginPackageTests(unittest.TestCase):
         self.assertIn("original session owner", guide)
         self.assertIn("Never reuse this transaction", guide)
 
-    def test_editor_guidance_distinguishes_incomplete_ax_from_unknown_visibility(self):
+    def test_editor_guidance_distinguishes_current_geometry_from_keyboard_input(self):
         skill = PLUGIN / "skills/iphone-use"
         guide = (skill / "references/native-text.md").read_text()
-        focused = guide.partition("## Focused editor in portrait")[2].partition("| Intent |")[0]
-        standard = (skill / "SKILL.md").read_text().partition("**Standard**")[2]
-        targeted = next(line for line in standard.splitlines() if "`type oN:eN`" in line)
-        for constraint in ("portrait", "native_editor_reference", "AX is complete", "visible",
-                           "entire field unobstructed", "without rectangles", "confirms focus"):
-            self.assertIn(constraint, targeted)
-        for text in (standard, focused):
-            for flag in ("ax=partial", "ax=unavailable", "truncated=true", "refs=inspect_only"):
-                self.assertIn(flag, text)
-            self.assertRegex(text, r"focused_insert=eN.*unobstructed.*nonempty `insert` only.*inspect-only")
-            self.assertIn("keyboard_focus_at_capture", text)
-            self.assertIn("observe again", text)
-        self.assertIn("switching fields, `append`, `replace`, clearing and Backspace", focused)
-        self.assertIn("[eN?]", focused)
-        self.assertIn("No separate `text-prepare`", focused)
+        standard = (skill / "SKILL.md").read_text()
+        self.assertIn("refs=current_geometry", standard)
+        for text in (standard, guide):
+            for term in ("system_keyboard", "ax=partial", "ax=unavailable", "type oN", "press oN", "tap"):
+                self.assertIn(term, text)
+            self.assertNotIn("type oN:eN", text)
+            self.assertNotIn("press oN:eN", text)
+            self.assertNotIn("nonempty `insert` only", text)
+        self.assertIn("No separate `text-prepare`", guide)
+        self.assertIn("keyboard_focus_at_capture", guide)
+        self.assertIn("[eN?]", guide)
+        self.assertIn("sends just the requested key", guide)
+        batch = (skill / "references/batch.md").read_text()
+        for text in (standard, batch):
+            self.assertIn('{"op":"tap","target":"e3"},{"op":"type","text":"Ada"}', text)
+            self.assertNotIn('"op":"type","field"', text)
 
-    def test_visual_input_guidance_covers_first_registration_and_comparison_limits(self):
+    def test_visual_input_guidance_is_optional_even_in_landscape(self):
         guide = (PLUGIN / "skills/iphone-use/references/native-text.md").read_text()
-        visual = guide.partition("## Other targets and visual checks")[2].partition("## Verify and finish")[0]
-        self.assertRegex(visual, r"keyboard is unprepared.*`text-prepare`.*landscape.*focused AX frame")
-        self.assertIn("less than 2", visual)
+        visual = guide.partition("## Changing focus and visual checks")[2].partition("## Verify and finish")[0]
+        self.assertIn("optional in either orientation", visual)
         self.assertIn("new observation", visual)
-        self.assertIn("replaces live AX focus checks", visual)
-        self.assertIn("pixel tolerance", visual)
-        self.assertIn("unchanged text", visual)
-        self.assertNotIn("If changes to the visible text must block input", guide)
+        self.assertIn("cannot prove focus or unchanged text", visual)
+        self.assertNotIn("requires the rectangle to contain", guide)
 
     def test_marketplaces_resolve_the_same_self_contained_plugin(self):
         codex = json.loads((ROOT / ".agents/plugins/marketplace.json").read_text())

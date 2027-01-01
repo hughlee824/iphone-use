@@ -10,7 +10,7 @@ extension NativeTextInputTests {
         XCTAssertThrowsError(
             try NativeInputPreflight.check(
                 guard: guardValue, displayID: 1,
-                deadline: 8, maximumCaptures: 3, now: { 0 },
+                deadline: 8, now: { 0 },
                 capture: {
                     calls += 1
                     return CapturedObservation(
@@ -35,7 +35,7 @@ extension NativeTextInputTests {
         XCTAssertThrowsError(
             try NativeInputPreflight.check(
                 guard: guardValue, displayID: 1,
-                captureSource: "native_media", deadline: 8, maximumCaptures: 3, now: { 0 },
+                captureSource: "native_media", deadline: 8, now: { 0 },
                 capture: {
                     calls += 1
                     return CapturedObservation(
@@ -64,7 +64,9 @@ extension NativeTextInputTests {
         XCTAssertEqual(payload, text)
         XCTAssertThrowsError(try NativeTextInput(text: text + "!", mode: "insert", method: "paste"))
         for method in ["keys", "auto"] {
-            XCTAssertThrowsError(try NativeTextInput(text: text, mode: "insert", method: method))
+            guard case .keyboard(let keys) = try NativeTextInput(text: text, mode: "insert", method: method)
+            else { return XCTFail("Expected the complete sequence") }
+            XCTAssertEqual(keys.count, text.count)
         }
         XCTAssertThrowsError(try NativeTextInput(text: "中文", mode: "insert", method: "keys"))
         XCTAssertThrowsError(try NativeTextInput(text: "abc", mode: "insert", method: "invalid"))
@@ -152,7 +154,7 @@ extension NativeTextInputTests {
                 "screenContext": try jsonObject(JSONEncoder().encode(screenTestContext()))
             ], screenshot: try screenPNG())
         _ = try cache.store(frame)
-        XCTAssertNotNil(try cache.resolveTarget(for: action).textGuard)
+        XCTAssertNotNil(try cache.resolveTarget(for: action).keyboardContext)
         XCTAssertEqual(
             try cache.resolveTextConfirmation(ObservationReference("o1"))["backend"] as? String,
             "apple-native")
@@ -176,7 +178,8 @@ extension NativeTextInputTests {
             operation: "type", request: ["reference": "o1", "mode": "insert", "text": "中文 A🙂"],
             allowScreenText: true)
         let target = try cache.resolveTarget(for: action)
-        XCTAssertEqual(target.textGuard?.regions.map(\.rect), [context.screen])
+        XCTAssertEqual(target.keyboardContext?.screen, context.screen)
+        XCTAssertNil(target.textGuard)
         _ = try cache.store(frame)
         XCTAssertThrowsError(try cache.resolveTarget(for: action))
     }
@@ -193,10 +196,18 @@ extension NativeTextInputTests {
         XCTAssertEqual(keys, try NativeKeyboard.keys(for: "Ab7!?", mode: "insert"))
         for text in [
             "", "中\t文", "中\u{85}", "中\u{2028}", String(repeating: "中", count: 1366),
-            String(repeating: "a", count: 65)
+            String(repeating: "a", count: TextInput.maximumBytes + 1)
         ] {
             XCTAssertThrowsError(try NativeTextInput(text: text, mode: "insert"))
         }
+        let long = String(repeating: "a", count: TextInput.maximumBytes)
+        for method in ["auto", "keys"] {
+            guard case .keyboard(let payload) = try NativeTextInput(text: long, mode: "insert", method: method)
+            else { return XCTFail("Lost a long keyboard request") }
+            XCTAssertEqual(payload, Array(repeating: [4], count: long.count))
+        }
+        XCTAssertGreaterThan(TextInput.commandTimeout(for: "type", fields: ["text": long]), 75)
+        XCTAssertEqual(TextInput.commandTimeout(for: "type", fields: ["text": long, "textMethod": "paste"]), 75)
         XCTAssertThrowsError(try NativeTextInput(text: "中文", mode: "unknown"))
     }
 }

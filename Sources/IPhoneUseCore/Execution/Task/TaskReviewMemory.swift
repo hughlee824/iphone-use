@@ -79,9 +79,24 @@ struct TaskReviewMemory {
         return true
     }
 
+    /// Omit an incidental control picture only. Preserve its own AX,
+    /// receipt, and evidence ID. Never alias citations across distinct images.
+    static func redundantPicture(_ page: TaskPage, after review: TaskPage) -> Bool {
+        let current = page.frame, prior = review.frame
+        guard current.display == prior.display, current.screen.matches(prior.screen),
+              !current.hasKeys, !prior.hasKeys else { return false }
+        if current.digest == prior.digest { return true }
+        let before = sample(review)
+        let after = sample(page)
+        // A new label or changed control should keep the picture. Treat
+        // only small per-channel differences throughout as compression noise.
+        return !before.isEmpty && before.count == after.count &&
+            !zip(before, after).contains { abs(Int($0) - Int($1)) > 25 }
+    }
+
     /// A video frame and a PNG can differ by compression noise. Use this
-    /// only to describe a repeat view to the planner, never
-    /// for input, evidence IDs, OCR reuse or screenshot substitution.
+    /// for planner history only. It cannot authorize input, identify a
+    /// citation, supply OCR or replace a current screenshot.
     private static func sample(_ page: TaskPage) -> Data {
         let screen = page.frame.screen
         guard let data = try? page.png(), data.count > 8, let image = try? ScreenImage(png: data),

@@ -88,12 +88,13 @@ final class TaskReadingContinuityTests: XCTestCase {
         XCTAssertTrue(host.calls.isEmpty)
     }
 
-    func testOnlyLongDelegatedHeadingScansChangeStrideAndRetainOverlap() throws {
+    func testLongHeadingScansShareStrideAndRetainOverlapInBothModes() throws {
         let host = try TaskHarness()
         let controller = try TaskController(entry: .delegated, fields: ["goal": "Read the guide"])
         let frame = host.frame(1)
         let delegated = TaskPage(frame, result: [:], controller: controller)
-        let local = TaskPage(frame, result: [:])
+        let ordinary = try TaskController(entry: .local, fields: ["goal": "Read the guide"])
+        let local = TaskPage(frame, result: [:], controller: ordinary)
         func path(_ page: TaskPage, limit: Int, heading: Bool, upward: Bool) throws -> TaskScroll {
             let step = try TaskStep(["op": "read", "terms": ["Volume"], "section": heading, "limit": limit,
                                      "direction": upward ? "up" : "down"], continuous: true)
@@ -104,8 +105,9 @@ final class TaskReadingContinuityTests: XCTestCase {
             let normal = try path(delegated, limit: 7, heading: false, upward: upward)
             let brief = try path(delegated, limit: 2, heading: true, upward: upward)
             let deep = try path(delegated, limit: 7, heading: true, upward: upward)
-            XCTAssertEqual(normal.end, basic.end)
-            XCTAssertEqual(brief.end, basic.end)
+            XCTAssertEqual(normal.end, brief.end)
+            XCTAssertEqual(deep.start, basic.start)
+            XCTAssertEqual(deep.end, basic.end)
             XCTAssertEqual(deep.start, normal.start)
             let delta = deep.end.y - deep.start.y
             XCTAssertEqual(delta > 0, upward)
