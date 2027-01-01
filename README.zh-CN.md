@@ -102,7 +102,7 @@ export SESSION="SESSION_FROM_CONNECT"
 iphone-use --session "$SESSION" observe
 ```
 
-用读图工具打开返回的 PNG。标准模式会返回截图观察 ID（例如 `o1`）；如果观察结果中有 AX 引用，可用它们查看元素信息。根据当前图片选择可见按钮，命令接收**屏幕点坐标**：将原 PNG 中的选点按本次观察的 `screen_points` 矩形换算。例如 `x = screen.x + pixelX × screen.width / imageWidth`，y 同理；不能直接传截图像素或缩放预览坐标，也不能固定除以 3。下方占位符必须替换：
+用读图工具打开返回的 PNG。标准模式会返回截图观察 ID（例如 `o1`）；如果观察结果中有 AX 引用，可用它们查看元素信息或指定操作目标。根据当前图片选择可见按钮，命令接收**屏幕点坐标**：将原 PNG 中的选点按本次观察的 `screen_points` 矩形换算。例如 `x = screen.x + pixelX × screen.width / imageWidth`，y 同理；不能直接传截图像素或缩放预览坐标，也不能固定除以 3。下方占位符必须替换：
 
 ```sh
 iphone-use --session "$SESSION" tap OBSERVATION_ID --x POINT_X --y POINT_Y --observe
@@ -151,7 +151,7 @@ iphone-use connect --device "$IOS_UDID" --mode runner
 
 坐标单位为**屏幕点**，不是截图像素。滑动方向表示手指移动方向。文本输入不会自动提交，需要时单独调用 `press`。文本限制、拖动参数与示例见[动作接口](docs/actions.md)。
 
-自动输入优先使用虚拟键盘。遇到不支持的文字时可能改用粘贴。**粘贴默认会覆盖 iPhone 剪贴板。** 详见[剪贴板隐私与可选保留方式](docs/privacy.zh-CN.md)。
+自动输入优先使用虚拟键盘，可在已有的美式英语和简体拼音之间切换。整框替换可能使用 [AX 写入并重打一个原字符](docs/actions.md)，此时撤销可能无法找回原文。遇到不支持的文字时可能改用粘贴。**粘贴默认会覆盖 iPhone 剪贴板。** 详见[剪贴板隐私与可选保留方式](docs/privacy.zh-CN.md)。
 
 ## 本地实时预览
 
