@@ -12,6 +12,11 @@ struct SystemKeyboard: Codable {
         let pinyin: Bool
         let lineBreak: Bool
 
+        init(pinyin: Bool, lineBreak: Bool) {
+            self.pinyin = pinyin
+            self.lineBreak = lineBreak
+        }
+
         init(keys: Set<String>, role: String) {
             pinyin = !keys.isDisjoint(with: ["选拼音", "選拼音", "拼音", "Pinyin"])
             lineBreak = role == "text_view" && keys.contains { newlineKeys.contains($0.lowercased()) }

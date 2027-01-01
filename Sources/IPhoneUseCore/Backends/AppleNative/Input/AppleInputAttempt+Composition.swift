@@ -27,28 +27,18 @@ extension AppleInputAttempt {
         }
         // Leave time for the command's final observation on the session socket.
         let deadline = timing.dispatchDeadline + 25
-        let edit = selectionEdit(plan, mode: mode)
         var sampling = KeyboardSampling()
         let driver = KeyboardComposition(mode: mode, originalValue: valueBeforeComposition,
-                                         reusingSelection: edit != nil, read: { remaining in
+                                         read: { remaining in
             try self.candidateView(remaining, editor: editor, until: deadline, sampling: &sampling)
         }, send: { operation in
             let start = ProcessInfo.processInfo.systemUptime
             defer { sampling.dispatch += ProcessInfo.processInfo.systemUptime - start }
             return try self.emit(operation, until: deadline)
         })
-        var result = try driver.run(edit ?? plan)
+        var result = try driver.run(plan)
         result["keyboardTiming"] = sampling.result
         return result
-    }
-
-    private func selectionEdit(_ plan: KeyboardTextPlan, mode: String) -> KeyboardTextPlan? {
-        guard mode == "replace", target.focusedTextContext != nil, !focusTapQueued,
-              action.expectedText == nil, action.toolbarSearchText == nil,
-              let before = valueBeforeComposition, let selection = selectionBeforeComposition,
-              let source = target.textSource, BatchFrame.matchesExpectedText(before, in: source.nodes),
-              let requested = action.fields["text"] as? String else { return nil }
-        return plan.edit(in: before, selection: selection, requested: requested)
     }
 
     private struct KeyboardSampling {

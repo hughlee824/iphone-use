@@ -30,7 +30,7 @@ enum KeyboardSpelling {
                 .replacingOccurrences(of: "u\u{308}", with: "v")
                 .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
             guard keys.utf8.allSatisfy({ (97...122).contains($0) }),
-                  keys.utf8.count <= NativeKeyboard.maximumCharacters else { return nil }
+                  keys.utf8.count <= NativeKeyboard.compositionSegment else { return nil }
             let original = source.substring(with: NSRange(location: span.location, length: span.length))
             // A number on its own competes with digits and keycap emoji in the
             // candidate strip. Keep a single-character unit in the same spelling

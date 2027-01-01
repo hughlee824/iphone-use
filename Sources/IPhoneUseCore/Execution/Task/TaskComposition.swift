@@ -24,7 +24,8 @@ extension TaskExecution {
             guard let selection = try candidate(for: input, page: &page) else {
                 if input.completed(on: page) { break }
                 if let editor = input.marked(on: page), input.remaining(in: editor) != nil,
-                   let keyboard = page.frame.inputKeyboard, let move = input.pages.next(in: keyboard) {
+                   let keyboard = page.frame.inputKeyboard,
+                   let move = input.pages.next(in: keyboard, literal: input.literal) {
                     controller?.composition = input
                     lastInputUnresolved = false
                     page = try browseCandidates(move, on: page)
