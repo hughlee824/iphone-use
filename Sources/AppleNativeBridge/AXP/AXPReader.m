@@ -19,13 +19,28 @@ static void Accumulate(NSMutableDictionary *timings, NSString *key, NSTimeInterv
     double elapsed = (NSProcessInfo.processInfo.systemUptime - since) * 1000;
     timings[key] = @([timings[key] doubleValue] + elapsed);
 }
-static id DecodePacket(NSData *packet) {
-    if (!ASAXArchiveIsBounded(packet)) ASAXFail(@"AX archive structure invalid");
+// Notifications are optional cache updates, even when interleaved with a request.
+// Only an identified push may lose its payload. Keep the same secure classes for every packet.
+static id DecodePacket(NSData *packet, ASAXPushCache *cache, NSTimeInterval arrival) {
+    ASAXArchiveKind envelope = ASAXInspectArchive(packet);
+    if (envelope == ASAXArchiveInvalid) ASAXFail(@"AX archive structure invalid");
     NSSet *classes = [NSSet setWithArray:@[NSClassFromString(@"AXPTranslatorResponse"), NSClassFromString(@"AXPTranslationObject"),
         NSDictionary.class, NSArray.class, NSString.class, NSNumber.class, NSData.class, NSValue.class,
         NSNull.class, NSAttributedString.class, NSError.class, NSUUID.class]];
-    id reply = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:packet error:nil];
-    if (![reply isKindOfClass:NSClassFromString(@"AXPTranslatorResponse")]) ASAXFail(@"AX secure decoding failed");
+    id reply = nil;
+    @try {
+        reply = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:packet error:nil];
+    } @catch (NSException *error) {
+        if (envelope != ASAXArchivePush) @throw;
+    }
+    if (![reply isKindOfClass:NSClassFromString(@"AXPTranslatorResponse")]) {
+        if (envelope != ASAXArchivePush) ASAXFail(@"AX secure decoding failed");
+        reply = nil;
+    }
+    if (envelope == ASAXArchivePush || [[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] == 11) {
+        [cache observeReply:reply arrival:arrival];
+        return nil;
+    }
     return reply;
 }
 
@@ -36,10 +51,10 @@ static void DrainNotifications(ASAXReaderTarget *target) {
         NSTimeInterval arrival;
         NSData *packet = [target takePacketArrivingAt:&arrival];
         if (!packet) break;
-        id reply = DecodePacket(packet);
+        id reply = DecodePacket(packet, target.pushCache, arrival);
+        if (!reply) continue;
         NSUInteger kind = [[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue];
-        if (kind == 11) [target.pushCache observeReply:reply arrival:arrival];
-        else if (kind == 1 || kind == 2 || kind == 4 || kind == 6) ASAXFail(@"Uncorrelated AX response");
+        if (kind == 1 || kind == 2 || kind == 4 || kind == 6) ASAXFail(@"Uncorrelated AX response");
     }}
 }
 
@@ -72,12 +87,10 @@ static id ReadAttribute(id connection, ASAXReaderTarget *target, ASDTXReadConnec
         if (!packet) { Tick(); continue; }
         Accumulate(timings, @"ax.structure_wait", mark);
         mark = ASNativeTimingMark([NSString stringWithFormat:@"request.%lu.response_wait", (unsigned long)kind], mark);
-        id reply = DecodePacket(packet);
+        id reply = DecodePacket(packet, target.pushCache, arrival);
         Accumulate(timings, @"ax.structure_unpack", mark);
         mark = ASNativeTimingMark([NSString stringWithFormat:@"request.%lu.decode", (unsigned long)kind], mark);
-        if ([[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] != kind) {
-            if ([[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] == 11)
-                [target.pushCache observeReply:reply arrival:arrival];
+        if (!reply || [[reply valueForKey:@"associatedRequestType"] unsignedIntegerValue] != kind) {
             if (++notifications > 128) ASAXFail(@"AX notification budget exceeded");
             continue;
         }

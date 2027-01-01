@@ -40,7 +40,7 @@ static BOOL SameFrame(NSValue *value, NSDictionary *expected) {
     NSDictionary *_controls;
     NSString *_owner;
     NSTimeInterval _arrival, _start;
-    NSUInteger _notifications, _parsed, _hits, _attempts;
+    NSUInteger _notifications, _parsed, _hits, _attempts, _decodeFailures;
 }
 
 - (void)beginAt:(NSTimeInterval)start {
@@ -54,6 +54,7 @@ static BOOL SameFrame(NSValue *value, NSDictionary *expected) {
     _notifications++;
     _controls = nil;
     _owner = nil;
+    if (!reply) { _decodeFailures++; return; }
     @try {
         if (!isfinite(arrival) || arrival <= 0 || [[reply valueForKey:@"error"] unsignedIntegerValue] ||
             ![reply respondsToSelector:NSSelectorFromString(@"treeDumpType")] ||
@@ -117,7 +118,7 @@ static BOOL SameFrame(NSValue *value, NSDictionary *expected) {
 }
 
 - (NSDictionary *)metrics {
-    return @{@"notifications": @(_notifications), @"parsed": @(_parsed),
+    return @{@"notifications": @(_notifications), @"parsed": @(_parsed), @"decodeFailures": @(_decodeFailures),
              @"eligible": @(_attempts), @"reused": @(_hits)};
 }
 @end

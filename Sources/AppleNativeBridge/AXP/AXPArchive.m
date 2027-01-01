@@ -32,16 +32,33 @@ static BOOL Visit(id value, NSArray *objects, NSMutableIndexSet *active, NSMutab
     return [value isKindOfClass:NSString.class] || [value isKindOfClass:NSNumber.class]
         || [value isKindOfClass:NSData.class] || [value isKindOfClass:NSNull.class];
 }
-BOOL ASAXArchiveIsBounded(NSData *packet) {
-    if (![packet isKindOfClass:NSData.class] || !packet.length || packet.length > 20 * 1024 * 1024) return NO;
+// Inspect only the outer envelope, on the graph already visited for the size and cycle limits.
+// A nested dump can itself contain many translator responses.
+static BOOL IsPush(id root, NSArray *objects, CFTypeID uid, UIDValue value) {
+    if (CFGetTypeID((__bridge CFTypeRef)root) != uid) return NO;
+    id record = objects[value((__bridge CFTypeRef)root)];
+    if (![record isKindOfClass:NSDictionary.class]) return NO;
+    id kind = record[@"associatedRequestType"], type = record[@"$class"];
+    if (!type || CFGetTypeID((__bridge CFTypeRef)type) != uid ||
+        !kind || CFGetTypeID((__bridge CFTypeRef)kind) != CFNumberGetTypeID() ||
+        CFNumberIsFloatType((__bridge CFNumberRef)kind) || ![kind isEqual:@11]) return NO;
+    id descriptor = objects[value((__bridge CFTypeRef)type)];
+    return [descriptor isKindOfClass:NSDictionary.class] && [descriptor[@"$classname"] isEqual:@"AXPTranslatorResponse"];
+}
+
+ASAXArchiveKind ASAXInspectArchive(NSData *packet) {
+    if (![packet isKindOfClass:NSData.class] || !packet.length || packet.length > 20 * 1024 * 1024) return ASAXArchiveInvalid;
     UIDType type = dlsym(RTLD_DEFAULT, "_CFKeyedArchiverUIDGetTypeID");
     UIDValue value = dlsym(RTLD_DEFAULT, "_CFKeyedArchiverUIDGetValue");
-    if (!type || !value) return NO;
+    if (!type || !value) return ASAXArchiveInvalid;
     id archive = [NSPropertyListSerialization propertyListWithData:packet options:NSPropertyListImmutable format:NULL error:nil];
     if (![archive isKindOfClass:NSDictionary.class] || ![archive[@"$archiver"] isEqual:@"NSKeyedArchiver"]
         || ![archive[@"$objects"] isKindOfClass:NSArray.class] || [archive[@"$objects"] count] > 50000
-        || ![archive[@"$top"] isKindOfClass:NSDictionary.class] || !archive[@"$top"][@"root"]) return NO;
+        || ![archive[@"$top"] isKindOfClass:NSDictionary.class] || !archive[@"$top"][@"root"]) return ASAXArchiveInvalid;
     NSUInteger budget = 200000;
-    return Visit(archive[@"$top"][@"root"], archive[@"$objects"], [NSMutableIndexSet new], [NSMutableIndexSet new],
-                 0, &budget, type(), value);
+    id root = archive[@"$top"][@"root"];
+    NSArray *objects = archive[@"$objects"];
+    if (!Visit(root, objects, [NSMutableIndexSet new], [NSMutableIndexSet new], 0, &budget, type(), value))
+        return ASAXArchiveInvalid;
+    return IsPush(root, objects, type(), value) ? ASAXArchivePush : ASAXArchiveMessage;
 }

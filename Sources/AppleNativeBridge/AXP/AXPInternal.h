@@ -15,7 +15,10 @@ static inline NSException *ASAXFailureWithCleanup(NSException *error, NSString *
     return [NSException exceptionWithName:error.name reason:error.reason
                                 userInfo:@{@"cleanup":cleanup, @"axFailure":failure}];
 }
-FOUNDATION_EXPORT BOOL ASAXArchiveIsBounded(NSData *packet);
+typedef NS_ENUM(NSUInteger, ASAXArchiveKind) {
+    ASAXArchiveInvalid, ASAXArchiveMessage, ASAXArchivePush
+};
+FOUNDATION_EXPORT ASAXArchiveKind ASAXInspectArchive(NSData *packet);
 FOUNDATION_EXPORT NSDictionary *ASAXReadTreeLoop(int fd, BOOL deferSubscription, NSDictionary *(^display)(void),
     NSValue * _Nullable (^_Nullable focusPoint)(void), NSValue * _Nullable (^_Nullable tapPoint)(void),
     BOOL (^_Nullable beforeFocus)(void), NSString * _Nullable (^_Nullable demand)(void),

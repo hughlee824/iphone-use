@@ -21,6 +21,31 @@ void ASAXFail(NSString *reason) { @throw [NSException exceptionWithName:@"TestAX
 - (void)encodeWithCoder:(NSCoder *)coder { [coder encodeObject:self.requestType forKey:@"request"]; }
 - (instancetype)initWithCoder:(NSCoder *)coder { return [super init]; }
 @end
+@interface AXPTranslationObject : NSObject
+@end
+@implementation AXPTranslationObject
+@end
+@interface AXPTranslatorResponse : NSObject <NSSecureCoding>
+@property NSUInteger associatedRequestType;
+@property id resultData;
+@property NSUInteger error;
+@end
+@implementation AXPTranslatorResponse
++ (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeInteger:_associatedRequestType forKey:@"associatedRequestType"];
+    [coder encodeInteger:_error forKey:@"error"];
+    [coder encodeObject:_resultData forKey:@"resultData"];
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    if ((self = [super init])) {
+        _associatedRequestType = [coder decodeIntegerForKey:@"associatedRequestType"];
+        _error = [coder decodeIntegerForKey:@"error"];
+        _resultData = [coder decodeObjectForKey:@"resultData"];
+    }
+    return self;
+}
+@end
 @interface TestReply : NSObject
 - (id)object;
 - (unsigned)errorStatus;
@@ -41,8 +66,70 @@ void ASAXFail(NSString *reason) { @throw [NSException exceptionWithName:@"TestAX
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(self.delay*NSEC_PER_SEC)),dispatch_get_global_queue(0,0),^{handler([TestReply new]);});
 }
 @end
+static NSData *Packet(NSUInteger kind, id contents) {
+    AXPTranslatorResponse *response = [AXPTranslatorResponse new];
+    response.associatedRequestType = kind;
+    response.resultData = contents;
+    NSData *packet = [NSKeyedArchiver archivedDataWithRootObject:response requiringSecureCoding:YES error:nil];
+    assert(packet);
+    return packet;
+}
+
+static void ExpectFailure(void (^body)(void), NSString *reason) {
+    @try { body(); assert(0); }
+    @catch (NSException *error) { assert([error.reason isEqual:reason]); }
+}
+
+// Feed a stream without overflowing the queue itself.
+@interface NotificationStream : ASAXReaderTarget
+@property NSData *packet;
+@property NSUInteger count;
+@end
+@implementation NotificationStream
+- (NSData *)takePacketArrivingAt:(NSTimeInterval *)time {
+    if (time) *time = NSProcessInfo.processInfo.systemUptime;
+    return ++_count <= 129 ? _packet : nil;
+}
+@end
+
+static void CheckNotifications(TestConnection *peer, ASDTXReadConnectionState *state) {
+    ASAXReaderTarget *target = [ASAXReaderTarget new];
+    target.pushCache = [ASAXPushCache new];
+    NSData *push = Packet(11, @{@"value": [NSURL URLWithString:@"about:blank"]});
+    assert(peer.sends == 0);
+    NSData *response = Packet(4, @"current");
+    [target processDataFromRemoteDevice:push];
+    [target processDataFromRemoteDevice:Packet(11, @"valid")];
+    DrainNotifications(target);
+    assert([target.pushCache.metrics[@"notifications"] isEqual:@2]);
+    assert([target.pushCache.metrics[@"decodeFailures"] isEqual:@1]);
+    [target processDataFromRemoteDevice:push];
+    [target processDataFromRemoteDevice:response];
+    [target processDataFromRemoteDevice:push];
+    assert([Read(peer, target, state, 4, @{}, nil) isEqual:@"current"]);
+    DrainNotifications(target);
+    assert(peer.sends == 1);
+    assert([target.pushCache.metrics[@"decodeFailures"] isEqual:@3]);
+    // No relaxation for a real reply, even if it embeds a notification-looking field.
+    [target processDataFromRemoteDevice:Packet(4, @{@"associatedRequestType": @11, @"data": [NSSet set]})];
+    ExpectFailure(^{ Read(peer, target, state, 4, @{}, nil); }, @"AX secure decoding failed");
+    [target processDataFromRemoteDevice:response];
+    ExpectFailure(^{ DrainNotifications(target); }, @"Uncorrelated AX response");
+    [target processDataFromRemoteDevice:NSData.data];
+    ExpectFailure(^{ DrainNotifications(target); }, @"AX archive structure invalid");
+    // The isolation applies to other unsupported payload classes too.
+    [target processDataFromRemoteDevice:Packet(11, @{@"other": [NSSet set]})];
+    DrainNotifications(target);
+    assert([target.pushCache.metrics[@"decodeFailures"] isEqual:@4]);
+    NotificationStream *stream = [NotificationStream new];
+    stream.packet = push;
+    ExpectFailure(^{ Read(peer, stream, state, 4, @{}, nil); }, @"AX notification budget exceeded");
+    assert(stream.count == 129);
+}
+
 int main(int argc,const char **argv) { @autoreleasepool {
     assert(argc==2);NSString *mode=@(argv[1]);TestConnection *peer=[TestConnection new];ASDTXReadConnectionState *state=[ASDTXReadConnectionState new];
+    if ([mode isEqual:@"notifications"]) { CheckNotifications(peer, state); return 0; }
     NSTimeInterval began=NSProcessInfo.processInfo.systemUptime;
     if([mode isEqual:@"recovered"]){peer.delay=1.1;assert([Call(peer,state,@"deviceAPIVersion",@[]) isEqual:@26]);}
     else {
