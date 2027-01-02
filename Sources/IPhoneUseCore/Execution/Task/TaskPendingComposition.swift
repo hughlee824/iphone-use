@@ -16,6 +16,7 @@ struct TaskPendingComposition {
 
     func continues(_ next: TaskStep) -> Bool {
         guard next.kind == .query, next.before == nil, next.text == step.text else { return false }
+        if let goal = next.inputGoal, let prior = step.inputGoal { return goal.index == prior.index }
         return true
     }
 
@@ -56,6 +57,7 @@ struct TaskPendingComposition {
     func context(on page: TaskPage) -> TaskReply {
         var result: TaskReply = ["query": step.text, "committed": committed, "allowSuggestion": false,
                                  "alreadyTyped": true, "resumeSelectionOnly": true, "submitAfterCommit": step.submit]
+        result["input"] = step.inputGoal?.index
         let keyboard = page.frame.inputKeyboard
         if awaitingClear { result["clearIssued"] = true }
         result["keyboardChoices"] = keyboard?.cells?.map(\.word) ?? keyboard?.choices.map(\.word)

@@ -99,6 +99,7 @@ extension TaskExecution {
             }
         }
         memory.beginSelection(resolved, steps: &steps)
+        controller.inputHistory.prepare(resolved.inputGoals, steps: &steps, on: current ?? page)
         controller.criteria = resolved.criteria
         controller.originalQueries = resolved.queries
         if let choice = steps.first(where: \.stateDetail) {

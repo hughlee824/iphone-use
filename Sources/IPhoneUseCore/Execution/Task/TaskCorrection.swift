@@ -1,8 +1,38 @@
 import Foundation
 
-/// Correction happens before admission. It never turns a refused, dispatched
-/// or unresolved device operation into a second attempt.
+/// A planner can choose a new action, including entering the same text.
+/// A correction never resends a previous dispatch on its own.
 extension TaskExecution {
+    /// A replan runs exactly the chosen fragment. The earlier goals stay
+    /// available to this thread, but the abandoned suffix is not executable.
+    func schedule(_ decision: TaskDecision, controller: TaskController) {
+        var choice = decision
+        controller.inputHistory.plan(choice)
+        if choice.outcome == .replan {
+            choice.replace = .all
+            searchEntries = SearchEntryHistory()
+            searchEvidence = nil
+            submitted = nil
+            controller.literalEdit = nil
+            if let input = controller.composition, choice.steps.first.map(input.continues) != true {
+                controller.composition = nil
+            }
+        }
+        if pending.isEmpty, !controller.afterSelection.isEmpty,
+           choice.replace != .insert || choice.steps.contains(where: { $0.kind != .refresh }) {
+            pending = controller.afterSelection
+            controller.afterSelection = []
+        }
+        if choice.replace == .all { controller.afterSelection = [] }
+        pending = replacement(choice)
+        for (index, step) in choice.steps.enumerated() {
+            if let goal = controller.inputHistory.goal(step.inputIndex) { pending[index].inputGoal = goal }
+            if step.kind == .query, !controller.originalQueries.contains(step.text) {
+                controller.originalQueries.append(step.text)
+            }
+        }
+    }
+
     /// When a definite pre-dispatch refusal left no live view and even
     /// observation failed, the thread can still cite earlier evidence.
     func finishFromArchive(after failure: Error) throws {
@@ -35,7 +65,7 @@ extension TaskExecution {
                 continue
             }
             guard decision.outcome != .blocked else { return (page, decision) }
-            if !controller.proposed.isEmpty, decision.replace == .insert,
+            if decision.outcome != .replan, !controller.proposed.isEmpty, decision.replace == .insert,
                decision.steps.count == 1, decision.steps.first?.kind == .refresh {
                 controller.repairHint = "Review the new observation. Proposal still held. Finish or choose a route."
                 page = try reviewPage(after: page, controller: controller, force: true)

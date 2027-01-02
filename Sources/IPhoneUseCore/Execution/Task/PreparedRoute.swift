@@ -108,7 +108,13 @@ extension TaskRoute {
     If an initial condition needs your own visual judgment first, leave all steps empty for review.
     route=ordered UI menu labels, excluding app, current page, requested values and search entry.
     afterSelection runs route inside the chosen result. Opening a picker is navigation. Never confirm.
-    queries=search phrases in order. For optional lookup set lookupIfMissing and pair the query with
+    queries: ordered input goals. text is literal. purpose=search for a lookup, filter for a live list,
+    refine ONLY to rewrite the previous query in the same scope, open for a direct destination.
+    Label direct addresses such as URLs open even when the editor supports searches too.
+    Use separate for a destination requiring a new container before entry. Keep independent goals separate,
+    even if their texts match. target is an optional short editor label or purpose, null if unknown.
+    Use route only for known opening navigation. Later independent destinations are planned on arrival.
+    For optional lookup set lookupIfMissing and pair the query with
     its named selection even when later reading media. Open a visible match directly. Flags: live
     for filter-as-you-type or picker, idle for required empty search, literalInput for required
     search/input or forbidden suggestions/history. For search within a named object, even from a list,
@@ -148,7 +154,7 @@ extension TaskRoute {
     static var schema: TaskReply {
         let array: TaskReply = ["type": "array", "items": ["type": "string"]]
         var fields: TaskReply = [
-            "route": array, "queries": array, "qualifiers": array, "terms": array,
+            "route": array, "queries": TaskInputGoal.schema, "qualifiers": array, "terms": array,
             "target": ["type": ["string", "null"]], "live": ["type": "boolean"], "first": ["type": "boolean"],
             "reading": ["type": "string", "enum": ["locate", "document", "opening", "gallery"]] as TaskReply,
             "limit": ["type": "integer"], "minimum": ["type": "integer"], "section": ["type": "boolean"]
@@ -227,6 +233,7 @@ extension CodexTaskPlanner {
         let raw = try turn(context, images: pictures, schema: TaskRoute.schema, output: output)
         let route = try TaskRoute.decode(raw, goal: plan.goal, bounds: bounds)
         output?.metrics["inspectFirst"] = route.inspectFirst
+        if !route.inputGoals.isEmpty { output?.metrics["inputPurposes"] = route.inputGoals.map { $0.purpose.rawValue } }
         return route
     }
 }
@@ -236,6 +243,7 @@ extension TaskRoute {
         guard raw.utf8.count <= 65_536 else { throw TaskPlan.invalid }
         var input = try jsonObject(Data(raw.utf8))
         let entries = unpackSelection(&input)
+        let goals = TaskInputGoal.unpack(&input)
         var fields = try unpack(input)
         let opening = input["flags"] != nil && fields["reading"] as? String == "opening"
         let locate = input["flags"] != nil && fields["reading"] as? String == "locate"
@@ -248,6 +256,7 @@ extension TaskRoute {
         var checks = try TaskCriteria(removing: &fields, goal: goal, bounds: bounds)
         checks.stateDetail = stateDetail
         var intent = try TaskRoute(fields)
+        intent.inputGoals = goals
         intent.itemCount = entries.count
         intent.itemFields = entries.fields
         intent.readEntries = entries.read

@@ -12,6 +12,36 @@ extension TaskElement {
 }
 
 extension TaskPage {
+    /// Prefer an entry for the requested purpose over a generic search icon.
+    /// A tie or missing hint leaves the usual AX/visual resolver in charge.
+    /// Explicit taps and keyboard commands never go through this ranking.
+    func preferredEntry(for step: TaskStep) -> TaskTarget? {
+        guard let goal = step.inputGoal else { return nil }
+        let opening = goal.purpose == .open || goal.purpose == .separate
+        let key = goal.target.map(TaskString.key).flatMap { opening && TaskTarget.isSearch($0) ? nil : $0 }
+        guard opening || key != nil || goal.purpose == .refine else { return nil }
+        var best = 0
+        var matches = [TaskTarget]()
+        for item in frame.elements where !item.disabled && frame.bounds.contains(item.center) {
+            let area = item.isEditor || (["group", "unknown", "text"].contains(item.role)
+                && (item.center.y < frame.bounds.height * 0.25 || item.center.y > frame.bounds.height * 0.75))
+            guard area else { continue }
+            let prior = goal.purpose == .refine ? step.before : nil
+            let rank = item.entryRank(key: key, opening: opening, prior: prior)
+            guard rank > 0 else { continue }
+            if rank > best { best = rank; matches.removeAll(keepingCapacity: true) }
+            if rank == best {
+                matches.append(TaskTarget(point: item.center, source: "input_goal", label: item.label))
+            }
+        }
+        if best > 0 { return try? TaskTarget.one(matches) }
+        guard let key, let lines = availableVision?.lines else { return nil }
+        let found = lines.filter { $0.key == key && $0.searchPrompt(in: frame.bounds, includeHint: true) }
+        return try? TaskTarget.one(found.map {
+            TaskTarget(point: CGPoint(x: $0.box.midX, y: $0.box.midY), source: "ocr", label: $0.text)
+        })
+    }
+
     /// Every search route uses the same live bar. The locator can move focus,
     /// never type into the unexpanded control or pick an adjacent suggestion.
     func focusTarget(_ editor: TaskElement) -> TaskTarget {
@@ -43,5 +73,22 @@ extension TaskPage {
             return frame.bounds.contains(point) ? TaskTarget(point: point, source: "ocr", label: line.text) : nil
         }
         return try TaskTarget.one(history.ranked(targets, on: frame))
+    }
+}
+
+private extension TaskElement {
+    func entryRank(key: String?, opening: Bool, prior: String?) -> Int {
+        if let prior, isEditor, completeValue == prior { return 5 }
+        let name = TaskString.key(label)
+        let prompt = state == "nonempty" ? "" : TaskString.key(value ?? "")
+        if let key, !key.isEmpty, key == name || key == prompt {
+            if isEditor { return 4 }
+            if TaskTarget.namesSearch(prompt) || TaskTarget.namesSearch(name) { return 3 }
+        }
+        // A control exposing both a name and a search placeholder is a
+        // stronger opening candidate than a bare list search icon.
+        if opening, !name.isEmpty, name != prompt, TaskTarget.namesSearch(prompt),
+           !TaskTarget.isSearch(prompt), !TaskTarget.namesSearch(name) { return 2 }
+        return 0
     }
 }

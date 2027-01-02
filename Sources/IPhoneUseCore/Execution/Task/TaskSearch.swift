@@ -85,9 +85,12 @@ extension TaskPage {
 }
 
 extension TaskExecution {
-    private func searchSurface(_ initial: TaskPage) throws -> TaskPage {
+    private func searchSurface(_ initial: TaskPage, for step: TaskStep) throws -> TaskPage {
         var page = initial
         let scoped = controller?.criteria.scopeTitle != nil || controller?.criteria.searchScopes.isEmpty == false
+        if !scoped, !page.enteredSearchBar, let entry = page.preferredEntry(for: step) {
+            return try enterSearchBar(entry, on: page)
+        }
         if page.enteredSearchBar || page.searchKey || (!scoped && page.frame.hasKeys) { return page }
         if scoped, let destination = try enterScope(page) { return destination }
         if controller != nil, page.frame.deferredSearchEditor, try page.searchField() == nil {
@@ -130,7 +133,7 @@ extension TaskExecution {
         }
         let choice = controller?.lookupChoice(for: step, pending: pending)
         if let destination = initial.shortcut(to: choice) { return destination }
-        let page = try searchSurface(initial)
+        let page = try searchSurface(initial, for: step)
         if page !== initial, let destination = page.shortcut(to: choice) { return destination }
         // A semantic lookup may have landed on a list instead of an input
         // surface. Give the planner the actual destination and issue no new
@@ -192,9 +195,14 @@ extension TaskExecution {
             edited = try edit(step, before: before, in: field, page: page)
         } catch let failure as IPhoneUseError {
             guard canRecover(failure, from: page), let fresh = current else { throw failure }
-            let rebound = field.flatMap { try? fresh.reboundSearchField($0, from: page) }
-            guard rebound != nil || fresh.hasKeyboardEvidence else { throw failure }
-            (source, target) = try readyToEdit(rebound ?? fresh.searchEditorHint, on: fresh)
+            if let preferred = fresh.preferredEntry(for: step) {
+                source = try enterSearchBar(preferred, on: fresh)
+                target = source.searchEditorHint
+            } else {
+                let rebound = field.flatMap { try? fresh.reboundSearchField($0, from: page) }
+                guard rebound != nil || fresh.hasKeyboardEvidence else { throw failure }
+                (source, target) = try readyToEdit(rebound ?? fresh.searchEditorHint, on: fresh)
+            }
             before = step.before ?? target?.completeValue
             edited = try edit(step, before: before, in: target, page: source)
         }

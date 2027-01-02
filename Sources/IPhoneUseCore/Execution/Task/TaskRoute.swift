@@ -18,6 +18,7 @@ struct TaskRoute {
     var readEntries = false
     var itemCount: Int?
     var itemFields: [String] = []
+    var inputGoals: [TaskInputGoal] = []
     let route: [String]
     let queries: [String]
     let target: String?
@@ -72,10 +73,14 @@ struct TaskRoute {
         let navigation = try route.map { try TaskStep(["op": "navigate", "text": $0]) }
         var steps = routeAfterSelection ? [] : navigation
         var prior = before
-        for term in queries {
-            var query: TaskReply = ["op": "query", "text": term, "submit": !live]
-            query["before"] = prior
+        for (index, term) in queries.enumerated() {
+            let goal = inputGoals.indices.contains(index) ? inputGoals[index] : nil
+            var query: TaskReply = ["op": "query", "text": term, "submit": !live && goal?.purpose != .filter]
+            // A caller-supplied local string list is a rewrite chain. In a
+            // delegated route only a refinement inherits an earlier value.
+            if goal == nil || goal?.purpose == .refine { query["before"] = prior }
             var step = try TaskStep(query)
+            step.inputGoal = goal
             step.lookupIfMissing = lookupIfMissing
             steps.append(step)
             prior = term

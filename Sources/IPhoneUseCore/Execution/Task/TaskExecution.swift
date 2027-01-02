@@ -221,18 +221,13 @@ final class TaskExecution {
             if controller.sameView { context["sameView"] = true }
             if reason != nil { context["obstacleCode"] = controller.stoppedAt }
             context["inputUnresolved"] = lastInputUnresolved
+            controller.describeInput(in: &context)
             context["queryContinuation"] = controller.composition?.context(on: page)
             context["decisionFeedback"] = controller.repairHint
             context["verifiedStart"] = controller.initialContext
             context["readOnly"] = reviewOnly
             context["criteria"] = controller.criteria.context
             context["reading"] = controller.reading
-            let remaining = controller.originalQueries.filter {
-                !controller.issued.contains($0) && !controller.bypassedLookups.contains($0)
-            }
-            context["remainingQueries"] = remaining
-            let entered = remaining.filter { controller.edits[$0] != nil || controller.literalEdit?.query == $0 }
-            if !entered.isEmpty { context["enteredQueries"] = entered }
             if controller.stoppedAt == "task_search_scope" || (!page.frame.hasKeys &&
                 (pending + controller.proposed).contains(where: { $0.kind == .query })) {
                 context["searchControls"] = page.scopeOptions

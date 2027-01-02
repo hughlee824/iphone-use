@@ -70,7 +70,8 @@ struct TaskReviewHistory {
         appendNavigation(to: &context)
         appendVisits(to: &context)
         if !prior.isEmpty { context["priorEvidence"] = prior.sorted() }
-        for (key, field) in [("actions", "priorActionCount"), ("reading", "priorReadingCount"),
+        for (key, field) in [("actions", "priorActionCount"), ("inputEvents", "priorInputCount"),
+                             ("reading", "priorReadingCount"),
                              ("completed", "priorCompletedCount")] {
             guard let entries = context[key] as? [TaskReply] else { continue }
             if let count = counts[key], count > 0 {

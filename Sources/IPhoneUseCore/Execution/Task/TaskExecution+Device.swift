@@ -139,6 +139,9 @@ extension TaskExecution {
         latest = reply["observation"] as? TaskReply
         lastFacts = reply["result"] as? TaskReply ?? [:]
         record(operation, reply)
+        if operation == "type", let controller, controller.entry == .delegated {
+            controller.inputHistory.record(args, on: page.frame, step: pending.first, reply: reply)
+        }
         if reply["outcome"] as? String == "not_dispatched", operation != "task-open",
            let controller, controller.entry == .delegated, controller.standalone, !page.frame.hasKeys {
             memory.collect(page, vision: page.availableVision, terms: [])

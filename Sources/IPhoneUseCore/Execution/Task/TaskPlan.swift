@@ -75,6 +75,8 @@ struct TaskStep {
     var locatingPassage = false
     var lookupIfMissing = false
     var stateDetail = false
+    var inputGoal: TaskInputGoal?
+    var inputIndex: Int?
     // A planner's grouping hint. Never an AX reference or tap address.
     var destinationItem: Int?
 
@@ -91,6 +93,7 @@ struct TaskStep {
         if upward { result["direction"] = "up" }
         if !submit { result["submit"] = false }
         result["item"] = destinationItem
+        result["input"] = inputGoal?.index
         result["before"] = before
         return result
     }

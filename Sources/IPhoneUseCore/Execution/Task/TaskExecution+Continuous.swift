@@ -55,7 +55,7 @@ extension TaskExecution {
                 page = next
                 reason = nil
                 recoveredHere = false
-                if pending.isEmpty, !controller.proposed.isEmpty { continue }
+                if pending.isEmpty, !controller.proposed.isEmpty || controller.review?.outcome == .replan { continue }
             }
             guard let step = pending.first else { return }
             let firstAction = trace.count
@@ -167,18 +167,9 @@ extension TaskExecution {
             throw reason ?? IPhoneUseError("task_handoff", "Review the remaining goal and current observation")
         }
         if choice.outcome == .proceed { choice = TaskDecision(steps: proposal, note: choice.note) }
-        if choice.steps.isEmpty { return nil }
-        if pending.isEmpty, !controller.afterSelection.isEmpty,
-           choice.replace != .insert || choice.steps.contains(where: { $0.kind != .refresh }) {
-            pending = controller.afterSelection
-            controller.afterSelection = []
-        }
-        if choice.replace == .all { controller.afterSelection = [] }
-        pending = replacement(choice)
+        if choice.steps.isEmpty, choice.outcome != .replan { return nil }
+        schedule(choice, controller: controller)
         bindAddresses(count: choice.steps.count, to: reviewed)
-        for step in choice.steps where step.kind == .query && !controller.originalQueries.contains(step.text) {
-            controller.originalQueries.append(step.text)
-        }
         guard let latest = current else { throw Self.noFrame }
         try validate(latest)
         let firstReview = controller.entry == .delegated && completed.isEmpty && reason == nil

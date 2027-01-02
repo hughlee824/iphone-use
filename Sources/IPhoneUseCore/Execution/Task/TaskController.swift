@@ -35,6 +35,7 @@ final class TaskController {
     // Preserve refinement order when a correction is needed. Order belongs
     // to the original instructions, not to the lexicographic order of words.
     var originalQueries: [String] = []
+    var inputHistory = TaskInputHistory()
     var queryViews: [(query: String, observation: String)] = []
     var gate: [String] = []
     var issued = Set<String>()

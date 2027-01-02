@@ -79,6 +79,7 @@ struct SearchEntryHistory {
                                context: Self.context(page.frame), point: target.point, label: target.label))
         }
         next.enteredSearchBar = target.source == "search_bar" || (next.frame.hasKeys && !page.frame.hasKeys)
+            || (target.source == "input_goal" && next.hasKeyboardEvidence)
         lastEffect = ["from": page.frame.observation, "to": next.frame.observation, "label": target.label,
                       "keyboardOrEditor": opened, "screenChanged": moved]
     }

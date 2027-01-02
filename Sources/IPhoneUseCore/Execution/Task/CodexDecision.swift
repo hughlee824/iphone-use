@@ -51,7 +51,7 @@ struct CodexDecision {
 
     static var schema: TaskReply { makeSchema(selection: false) }
 
-    static func makeSchema(selection: Bool, items: Bool = false) -> TaskReply {
+    static func makeSchema(selection: Bool, items: Bool = false, inputs: Bool = false) -> TaskReply {
         let operations = TaskStep.Kind.allCases.filter { selection || $0 != .locate }.map(\.rawValue)
         let optional: TaskReply = ["type": ["string", "null"]]
         let boolean: TaskReply = ["type": ["boolean", "null"]]
@@ -87,6 +87,7 @@ struct CodexDecision {
             fields = fields.filter { ["op", "text"].contains($0.key) }
             fields["values"] = ["anyOf": [["type": "null"]] + groups]
             if items { fields["item"] = ["type": ["integer", "null"]] }
+            if inputs { fields["input"] = ["type": ["integer", "null"]] }
         }
         let step: TaskReply = ["type": "object", "additionalProperties": false, "properties": fields,
                                "required": fields.keys.sorted()]
@@ -101,6 +102,7 @@ struct CodexDecision {
         let parsed = try steps.map { step in
             var input = step.filter { !($0.value is NSNull) }
             let destination = selection ? input.removeValue(forKey: "item") as? Int : nil
+            let goal = selection ? input.removeValue(forKey: "input") as? Int : nil
             var opening = false
             if selection, let values = input.removeValue(forKey: "values") {
                 guard Set(input.keys).isSubset(of: ["op", "text"]), var group = values as? TaskReply,
@@ -114,6 +116,7 @@ struct CodexDecision {
             }
             var step = try TaskStep(input, continuous: selection)
             step.destinationItem = destination
+            step.inputIndex = goal
             step.openingPassage = opening
             return step
         }

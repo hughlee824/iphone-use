@@ -168,7 +168,8 @@ extension TaskExecution {
     func afterNavigation(_ step: TaskStep, to receipt: TaskPage,
                          controller: TaskController) throws -> TaskPage {
         guard controller.standalone, controller.entry == .delegated, !lastInputUnresolved else { return receipt }
-        if pending.isEmpty, let inherited = memory.items?.readingAfterEntry(step) {
+        if pending.isEmpty, controller.review?.outcome != .replan,
+           let inherited = memory.items?.readingAfterEntry(step) {
             pending.append(inherited)
             if let index = completed.indices.last { completed[index]["continuation"] = "entry_read" }
         }

@@ -3,7 +3,7 @@ import Foundation
 /// Unlike a legacy empty plan, a finished review explicitly distinguishes a
 /// supported answer from a blocker. Only evidence actually delivered can count.
 enum TaskReview {
-    enum Outcome: String { case act, answer, blocked, proceed }
+    enum Outcome: String { case act, answer, blocked, proceed, replan }
     enum Replacement: String {
         case first, all, insert
 
@@ -20,8 +20,13 @@ enum TaskReview {
     // untrusted UI data in its own JSON record after the fixed protocol.
     static let guide = CodexDecision.operationRules(continuous: true) + "\n" + """
     Review. Retain priorEvidence, updates replace IDs. Images in order, currentImage last.
-    Append actions, completed and reading to prior counts. These are device facts only.
+    Append actions, inputEvents, completed and reading to prior counts. These are device facts only.
     remaining is just the executable queue. Even an empty queue can leave work in goal.
+    inputGoals are ordered requests. planNextDestination names the goal whose location you should choose now.
+    input identifies its goal id on type or query, null otherwise. inputEvents describe attempted edits.
+    Check what actually opened. Search inside a collection may only filter its members. For an open goal,
+    choose its editor or reach it through an empty or new container. Preserve requested objects. The same text
+    in a new field is a new action. A sent receipt alone says nothing about reaching the right destination.
     inputUnresolved concerns the last device action. false permits a new decision even after unknown receipts.
     Use the current screen for that decision. Re-entering the same text is allowed when needed.
     Reuse imageAlreadyProvided and sameImageAs in this thread. queryViews links searches to images.
@@ -55,6 +60,10 @@ enum TaskReview {
     cannot establish a fact or absence. At an outline choose a relevant heading before scrolling.
     act: next segment. replace first substitutes first remaining step, insert runs before it in the
     same scope, all replaces remainder. navigate opens the heading and saves initial rows.
+    replan: take only the supplied steps, then decide again on arrival. Supersedes the old queue.
+    Use it when a transition changes where to enter text or the destination is not yet visible.
+    Keep an explicit focus, type and submit together when the destination is clear.
+    For act or replan, note can summarize progress and the remaining goal after a detour, otherwise "".
     Use select oN:eN for a live control, point with optional caption and x,y in screenPoints, or refresh
     for loading. Coordinates are absolute. A caption never redirects the tap. Steps run in order.
     Use point for a clear visual target even if the label repeats or AX omits it. Never guess an icon.
@@ -66,7 +75,7 @@ enum TaskReview {
     an editor, target the text area. For a known search editor, type and press in place of the query,
     using replace=first. Only use press return for the intended submission, never for a live filter.
     possibleClipping: partial spelling. Compare progress with current editor and remaining goal.
-    queryContinuation: keys sent. Same editor and text with no before resumes IME selection.
+    queryContinuation: keys sent. Same editor, text and input id with no before resumes IME selection.
     After clearIssued resume the same query in the cleared editor. Set before for an explicit edit.
     Finish marked text before submission. For literal spelling with a
     visible destination and optional lookup, replace the lookup with a new choose or select
@@ -93,14 +102,16 @@ enum TaskReview {
     static func schema(for input: TaskReply) -> TaskReply {
         let readOnly = input["readOnly"] as? Bool == true
         let proposal = input["proposedSteps"] != nil
-        return schema(canProceed: proposal, readOnly: readOnly, items: input["items"] != nil)
+        return schema(canProceed: proposal, readOnly: readOnly, items: input["items"] != nil,
+                      inputs: input["inputGoals"] != nil)
     }
 
-    static func schema(canProceed: Bool, readOnly: Bool = false, items: Bool = false) -> TaskReply {
-        var schema = CodexDecision.makeSchema(selection: true, items: items)
+    static func schema(canProceed: Bool, readOnly: Bool = false, items: Bool = false,
+                       inputs: Bool = false) -> TaskReply {
+        var schema = CodexDecision.makeSchema(selection: true, items: items, inputs: inputs)
         var fields = schema["properties"] as? TaskReply ?? [:]
         let outcomes = readOnly ? ["answer", "blocked"] :
-            ["act", "answer", "blocked"] + (canProceed ? ["proceed"] : [])
+            ["act", "replan", "answer", "blocked"] + (canProceed ? ["proceed"] : [])
         if readOnly, var steps = fields["steps"] as? TaskReply {
             steps["maxItems"] = 0
             fields["steps"] = steps
@@ -131,12 +142,13 @@ enum TaskReview {
               let result = Outcome(rawValue: fields.removeValue(forKey: "outcome") as? String ?? ""),
               let replace = Replacement(rawValue: fields.removeValue(forKey: "replace") as? String ?? ""),
               let sources = fields.removeValue(forKey: "sources") as? [String],
-              result == .act || Set(sources).isSubset(of: delivered) else { throw TaskPlan.invalid }
+              result == .act || result == .replan || Set(sources).isSubset(of: delivered)
+        else { throw TaskPlan.invalid }
         guard let body = String(data: try jsonData(fields), encoding: .utf8) else { throw TaskPlan.invalid }
         var decision = try CodexDecision.parse(body, selection: true)
         let hasNote = !decision.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard (result == .act) == !decision.steps.isEmpty,
-              result == .act || result == .proceed || hasNote,
+        guard result == .replan || (result == .act) == !decision.steps.isEmpty,
+              result == .act || result == .replan || result == .proceed || hasNote,
               result != .proceed || sources.count == 1,
               result != .answer || !sources.isEmpty else { throw TaskPlan.invalid }
         decision.outcome = result
@@ -155,7 +167,6 @@ extension TaskExecution {
             context["screenPoints"] = ["width": page.frame.bounds.width, "height": page.frame.bounds.height]
         }
         context["constraints"] = controller.options["bounds"]
-        context["issuedSearches"] = controller.originalQueries.filter(controller.issued.contains)
         context["evidenceTruncated"] = memory.truncated
         context["phase"] = "review"
         context["readOnly"] = lastInputUnresolved || context["readOnly"] as? Bool == true
@@ -168,7 +179,7 @@ extension TaskExecution {
             // In particular, hidden or offscreen labels cannot win a visual choice.
             context.removeValue(forKey: "ax")
         }
-        context["originalQueries"] = controller.originalQueries
+        if controller.inputHistory.goals.isEmpty { context["originalQueries"] = controller.originalQueries }
         let images = try controller.reviewImages(page, context: &context)
         controller.delivered.formUnion(memory.pages.compactMap { $0["observation"] as? String })
         let sent = controller.delivered
