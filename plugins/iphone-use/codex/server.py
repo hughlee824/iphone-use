@@ -25,14 +25,25 @@ START = runpy.run_path(str(Path(__file__).resolve().parents[1] / "skills/iphone-
 PREVIEW_LINK = START["PREVIEW_LINK"]
 ELEMENT = {"type": "string", "pattern": "^e[1-9][0-9]*$"}
 NONEMPTY = {"type": "string", "minLength": 1}
+NUMBER = {"type": "number"}
+STANDARD_FIELDS = {
+    "type": {"text": {"type": "string"}, "mode": {"type": "string", "enum": ["insert", "replace", "append"]}},
+    "press": {"key": {"type": "string", "enum": ["return", "backspace", "left", "right", "up", "down",
+                                                "tab", "shift-tab", "escape"]}},
+    "double-tap": {"x": NUMBER, "y": NUMBER},
+    "long-press": {"x": NUMBER, "y": NUMBER, "duration": NUMBER},
+    "swipe": dict.fromkeys("fromX fromY toX toY velocity pressDuration holdDuration".split(), NUMBER),
+    "pinch": dict.fromkeys("x y fromDistance toDistance duration".split(), NUMBER),
+}
 BATCH_FIELDS = (
     ("tap", {"target": ELEMENT, "until": NONEMPTY}),
-    ("tap", {"x": {"type": "number"}, "y": {"type": "number"}, "until": NONEMPTY}),
-    ("type", {"text": {"type": "string"}, "mode": {"type": "string", "enum": ["insert", "replace", "append"]}}),
+    ("tap", {"x": NUMBER, "y": NUMBER, "until": NONEMPTY}),
+    *STANDARD_FIELDS.items(),
+    ("observe", {}),
     ("wait", {"label": NONEMPTY}),
     ("find", {"container": ELEMENT, "label": NONEMPTY}),
 )
-BATCH_OPTIONAL = {"until", "mode"}
+BATCH_OPTIONAL = {"until", "mode", "duration", "velocity", "pressDuration", "holdDuration"}
 
 
 TASK_KEYS = {"app", "goal", "steps", "provider", "allow_codex", "timeout_seconds"}
@@ -86,7 +97,7 @@ def step_fields(op, resume):
 
 
 def task_schema(*, resume=False):
-    variants = []
+    variants = operation_variants(STANDARD_FIELDS.items())
     for op in TASK_FIELDS:
         needed, optional = step_fields(op, resume)
         fields = {key: LOCAL_SCHEMA[key] if resume and key in ("limit", "minimum", "section")
@@ -108,14 +119,18 @@ def task_schema(*, resume=False):
     return schema
 
 
-def batch_schema():
+def operation_variants(operations):
     variants = []
-    for op, fields in BATCH_FIELDS:
+    for op, fields in operations:
         properties = {"op": {"type": "string", "enum": [op]}, **fields}
         variants.append({"type": "object", "properties": properties,
                          "required": [key for key in properties if key not in BATCH_OPTIONAL],
                          "additionalProperties": False})
-    return {"type": "array", "minItems": 1, "items": {"anyOf": variants}}
+    return variants
+
+
+def batch_schema():
+    return {"type": "array", "minItems": 1, "items": {"anyOf": operation_variants(BATCH_FIELDS)}}
 
 
 def tool(name, title, required="", optional="", *, positional=None, after=False, description=None):
@@ -227,7 +242,8 @@ tool("delegate_codex", "Delegate one iPhone goal to Codex", "reference goal", "a
 tool("task", "Navigate and read on iPhone", "reference goal", "app steps provider allow_codex timeout_seconds",
      positional="reference", after=True,
      description="Standard compatibility tool for explicit step plans. Prefer run_local for multi-step goals. "
-                 "Use exact app name or ID, navigate by label, query text (before for rewrite, submit=false for "
+                 "Use point, type and press directly for search, even without AX. Or navigate by label, "
+                 "query text (before for rewrite, submit=false for "
                  "live filters), choose title with optional terms, find a label, read or gallery up to limit swipes. "
                  "Default auto uses your steps with no model calls. Explicit codex or allow_codex sends AX, PNG and "
                  "progress via the user's Codex login. Review evidence and any remaining steps. Never replay input.")
@@ -236,7 +252,8 @@ tool("batch", "Run ordered steps on iPhone", "reference actions", positional="re
                  'Example actions [{"op":"tap","target":"e3"},{"op":"type","text":"Apple"}]. '
                  "Type alone never taps an app control. Mode defaults to insert. Use replace or append explicitly. "
                  "Wait for an exact label with wait or tap's until, or find a label by scrolling a list downward. "
-                 "No submissions, sends, deletions or authorization. "
+                 "Use press with key return for authorized search submission. Omit for live filters. "
+                 "No sends, deletions or authorization. "
                  "Inspect steps, stopReason and final observation. Never replay a partial or uncertain batch.")
 tool("observe", "Observe iPhone screen",
      description="Capture a fresh screenshot and Compact AX for this session. This read-only observation "
@@ -295,25 +312,29 @@ def encode_plan(data, too_large):
     return payload
 
 
+def operation_payload(step):
+    op = step.get("op") if isinstance(step, dict) else None
+    spec = next((fields for name, fields in BATCH_FIELDS if op == name
+                 and fields.keys() - BATCH_OPTIONAL <= step.keys() <= fields.keys() | {"op"}), None)
+    if spec is None:
+        raise NotDispatched("Unknown operation or fields")
+    for key, rule in spec.items():
+        if key not in step:
+            continue
+        value = step[key]
+        if rule["type"] == "number":
+            valid = valid_number(value)
+        else:
+            valid = (isinstance(value, str) and "\0" not in value and len(value) >= rule.get("minLength", 0)
+                     and ("enum" not in rule or value in rule["enum"])
+                     and ("pattern" not in rule or re.fullmatch(rule["pattern"], value)))
+        if not valid or (key in ("until", "label") and not value.strip()):
+            raise NotDispatched(f"Invalid operation {key}")
+
+
 def batch_payload(actions):
     for step in actions:
-        op = step.get("op") if isinstance(step, dict) else None
-        spec = next((fields for name, fields in BATCH_FIELDS if op == name
-                     and fields.keys() - BATCH_OPTIONAL <= step.keys() <= fields.keys() | {"op"}), None)
-        if spec is None:
-            raise NotDispatched("Unknown batch operation or fields")
-        for key, rule in spec.items():
-            if key not in step:
-                continue
-            value = step[key]
-            if rule["type"] == "number":
-                valid = valid_number(value)
-            else:
-                valid = (isinstance(value, str) and "\0" not in value and len(value) >= rule.get("minLength", 0)
-                         and ("enum" not in rule or value in rule["enum"])
-                         and ("pattern" not in rule or re.fullmatch(rule["pattern"], value)))
-            if not valid or (key in ("until", "label") and not value.strip()):
-                raise NotDispatched(f"Invalid batch {key}")
+        operation_payload(step)
     return encode_plan(actions, "Batch exceeds 65536 UTF-8 bytes")
 
 
@@ -351,6 +372,9 @@ def task_payload(args):
 def validate_steps(steps, *, reference, resume):
     for step in steps:
         op = step.get("op") if isinstance(step, dict) else None
+        if isinstance(op, str) and op in STANDARD_FIELDS:
+            operation_payload(step)
+            continue
         if op == "select":
             if (step.keys() != {"op", "text"} or not isinstance(step["text"], str)
                     or not re.fullmatch(reference + r":e[1-9][0-9]*", step["text"])):

@@ -42,7 +42,7 @@ Continuous searches share the standard input planner, including automatic source
 
 On `need_decision`, use `resume_local` with the current session, reference, `ticket` and one or more steps. `replace` defaults to `first`. Use `insert` to run before the pending work or `all` to replace the whole remainder. Commands run in order. Use `insert` for a refresh that should retain the remaining plan.
 
-Corrections can include multiple `point`, `select` and `refresh` steps. Use the same positive reading limits as the original plan. Only address current elements. Never replay uncertain input.
+Corrections can use the [explicit steps](#explicit-step-plans) below in order. Use the same positive reading limits as the original plan. Only address current elements. Never replay uncertain input.
 
 ## Explicit Codex delegation
 
@@ -89,6 +89,10 @@ Replace the example and observation with the caller's authorized intent and live
 | `point` | Tap absolute screen points `x` and `y`. Optional `text` describes the target without moving the tap. |
 | `select` | Tap a current element such as `{"op":"select","text":"o4:e7"}`. |
 | `refresh` | Observe without sending input. |
+| `type`, `press` | Edit the current search or filter and send a key. These steps never tap a field or require AX focus. |
+| `double-tap`, `long-press`, `swipe`, `pinch` | Use the same screen coordinates and motion parameters as [ordered steps](batch.md). |
+
+When the search bar is already active, use `[{"op":"type","mode":"replace","text":"Lake trail"},{"op":"press","key":"return"}]`. To focus first, prepend an explicit `point` or `select`. Omit Return for a live filter. The automatic `query` step can locate a search entry for you. If it opens results instead of a keyboard, use the new image to choose the text area.
 
 `limit` is a positive swipe budget and defaults to 2 for explicit steps. For `find` and `read` choose document direction `down` (default) or `up`. Inspect evidence before inferring absence or completeness.
 
@@ -96,10 +100,10 @@ Replace the example and observation with the caller's authorized intent and live
 
 - Default `auto` runs the supplied plan locally. `agent` also keeps planning entirely with the current caller. Both work without a second model or a Codex login.
 - Only when the user explicitly chooses Codex delegation, use `provider:"codex"` with a goal and optional steps. For local-first execution with permission to consult Codex only if needed, use `allow_codex:true` with `auto` (CLI JSON uses `allowCodex`). The task may send the current screenshot, compact AX, progress, remaining steps and evidence to Codex using its existing ChatGPT login. Ordinary account usage limits apply. An unavailable planner hands control back to the caller.
-- One task owns one temporary Codex thread, separate from any existing desktop conversation. It cannot run commands or call the device directly. The local executor validates each returned plan. A session stays on its original control backend.
+- One task owns one temporary Codex thread, separate from any existing desktop conversation. It cannot run commands or call the device directly. The local executor runs the returned steps in order. A session stays on its original control backend.
 
 ## Review progress
 
-Use the returned PNG, AX, `completed`, `remaining`, `steps`, `evidence` and any `stopReason` together. `ok` means the plan ended normally. Verify the requested answer or outcome yourself. Check `evidenceTruncated` and any `archiveErrors`. The full private receipt includes nested action receipts and paths to intermediate observation files when archiving was requested. OCR and planner notes can be wrong.
+Use the returned PNG, AX, `completed`, `remaining`, `steps`, `evidence` and any `stopReason` together. `ok` means the plan ended normally. Check `stepAttempts` against the action trace to distinguish a requested step, a device command and a reported dispatch. Verify the requested answer or outcome yourself. Check `evidenceTruncated` and any `archiveErrors`. The full private receipt includes nested action receipts and paths to intermediate observation files when archiving was requested. OCR and planner notes can be wrong.
 
 A handoff is a decision point. Continue from the last confirmed state. If the latest observation is missing or unusable, observe once. Never repeat unresolved input. Resolve pending clipboard ownership before new edits. Cancellation stops new steps and drains the outstanding operation. The older `task` command accepts the same timeout option and defaults to 90 seconds locally or 210 seconds with delegation. An in-flight operation may finish later.
