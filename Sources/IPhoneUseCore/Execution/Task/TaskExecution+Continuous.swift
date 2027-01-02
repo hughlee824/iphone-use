@@ -285,16 +285,18 @@ extension TaskExecution {
             let live = searchEvidence?.query == queryResult && searchEvidence?.live == true
             controller.preserveQuery(queryResult, on: page, live: live)
         }
-        if page.frame.hasKeys { return }
+        let keyboard = page.frame.hasKeys
+        if keyboard && (queryResult == nil || page.frame.textRows == nil) { return }
         var image = page.availableVision
         if let last = memory.pages.last, last["observation"] as? String == page.frame.observation {
             // An already running recognizer can add evidence on the same view.
             let recorded = (last["sources"] as? [String])?.contains("ocr") == true
             if image == nil || (recorded && last["fastReading"] as? Bool != true) { return }
-        } else if requestText && page.labels.isEmpty && image == nil && page.frame.visualReview != true {
+        } else if requestText && (page.labels.isEmpty || page.needsBodyText),
+                  image?.textAvailable != true && page.frame.visualReview != true {
             image = try? page.vision(wait: 0.6)
         }
-        memory.collect(page, vision: image, terms: [])
+        memory.collect(page, vision: image, terms: [], rowsOnly: keyboard)
         if let reviewed, controller.standalone, controller.deliveredImages.contains(reviewed.frame.observation),
            TaskReviewMemory.redundantPicture(page, after: reviewed) { return }
         if queryResult == nil { controller.preserve(page) }

@@ -9,7 +9,7 @@ protocol TaskPlanner: AnyObject {
 
 struct TaskDecision {
     let steps: [TaskStep]
-    let note: String
+    var note: String
     var outcome: TaskReview.Outcome?
     var replace: TaskReview.Replacement = .all
     var sources: [String] = []

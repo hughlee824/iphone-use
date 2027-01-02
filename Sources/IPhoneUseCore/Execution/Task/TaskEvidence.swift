@@ -27,6 +27,9 @@ struct TaskEvidence {
             seen.insert(TaskString.key(text))
             characters += text.count
         }
+        for row in history.flatMap({ $0["readRows"] as? [TaskReply] ?? [] }) {
+            characters += Self.length(row)
+        }
     }
 
     /// Keep the observed starting value independently of what happened to
@@ -42,15 +45,17 @@ struct TaskEvidence {
     }
 
     mutating func collect(_ page: TaskPage, vision: TaskVision?, terms: [String],
-                          identities: [TaskReadIdentity] = []) {
+                          identities: [TaskReadIdentity] = [], rowsOnly: Bool = false) {
         let frame = page.frame
         let merge = pages.last?["observation"] as? String == frame.observation
         if !merge { makeRoom() }
-        let lines = ordered(page.labels + (vision?.lines ?? []))
+        let lines = rowsOnly ? [] : ordered(page.labels + (vision?.lines ?? []))
         let prior = merge ? pages.removeLast() : [:]
         var rows = prior["lines"] as? [String] ?? []
         var count = rows.reduce(0) { $0 + $1.count }
         let passages = retainPassages(frame, prior: prior, count: &count)
+        let fields = retainRows(page, vision: vision, prior: prior)
+        let delivered = Set(fields.flatMap { $0["fields"] as? [String] ?? [] }.map { Data($0.utf8) })
         var matches = Set(prior["matchedTerms"] as? [String] ?? [])
         for line in lines where line.box.midY > frame.screen.height * 0.045 {
             let value = String(line.text.prefix(380))
@@ -59,7 +64,7 @@ struct TaskEvidence {
             let found = terms.filter { TaskString.contains(key, $0) }
             hits.formUnion(found)
             matches.formUnion(found)
-            guard !seen.contains(scoped(key)) else { continue }
+            guard !seen.contains(scoped(key)), !delivered.contains(Data(value.utf8)) else { continue }
             guard characters + value.count <= 10_000, count + value.count <= 2000 || !found.isEmpty else {
                 truncated = true
                 continue
@@ -77,6 +82,7 @@ struct TaskEvidence {
                                "sources": sources, "ocrWaitMs": page.waitMilliseconds]
         if vision?.fastReading == true { item["fastReading"] = true }
         item["axPassages"] = passages.isEmpty ? nil : passages
+        item["readRows"] = fields.isEmpty ? nil : fields
         if !matches.isEmpty { item["matchedTerms"] = matches.sorted() }
         if let counter = vision?.counter { item["page"] = [counter.page, counter.count] }
         item["matchedIdentifiers"] = prior["matchedIdentifiers"]
@@ -98,14 +104,17 @@ struct TaskEvidence {
         items.map { "\($0.active):\(value)" } ?? value
     }
 
-    private mutating func makeRoom() {
-        while pages.count >= pageLimit || (delegated && characters > 8_000 && pages.count > 1) {
+    private mutating func makeRoom(reserving amount: Int = 2_000) {
+        while pages.count >= pageLimit || (delegated && characters + amount > 10_000 && pages.count > 1) {
             // Prefer removing an ordinary intermediate page. Keep recent
             // evidence flowing even if every old page contained a match.
             let candidate = pages.indices.dropFirst().first {
                 pages[$0]["matchedTerms"] == nil && pages[$0]["emptySearchBeforeInput"] == nil
             }
             let removed = pages.remove(at: candidate ?? 1)
+            for row in removed["readRows"] as? [TaskReply] ?? [] {
+                characters -= Self.length(row)
+            }
             let prefix = (removed["item"] as? Int).map { "\($0):" } ?? ""
             for line in removed["lines"] as? [String] ?? [] {
                 characters -= line.count
@@ -117,6 +126,41 @@ struct TaskEvidence {
             }
             truncated = true
         }
+    }
+
+    private static func length(_ row: TaskReply) -> Int {
+        (row["fields"] as? [String] ?? []).reduce(0) { $0 + $1.count }
+    }
+
+    // Keep each row intact. The same observation may later acquire full OCR.
+    // Never renumber a field already delivered to the planner.
+    private mutating func retainRows(_ page: TaskPage, vision: TaskVision?, prior: TaskReply) -> [TaskReply] {
+        var result = prior["readRows"] as? [TaskReply] ?? []
+        guard delegated, let rows = page.frame.textRows else { return result }
+        let saved = Set(result.compactMap { $0["id"] as? String })
+        let bottom = page.contentBottom
+        var room = 2_400 - result.reduce(0) { $0 + Self.length($1) }
+        for (offset, row) in rows.enumerated() {
+            let id = "\(page.frame.observation).r\(offset + 1)"
+            guard !saved.contains(id),
+                  let entry = row.evidence(id: id, vision: vision, bottom: bottom) else { continue }
+            let size = Self.length(entry)
+            // An intact row can be larger than the default headroom, or
+            // arrive after an earlier passage on the same observation.
+            if size <= room, characters + size > 10_000 { makeRoom(reserving: size) }
+            guard size <= room, characters + size <= 10_000 else { truncated = true; continue }
+            room -= size
+            characters += size
+            result.append(entry)
+        }
+        if !saved.isEmpty && result.count != saved.count {
+            result.sort {
+                let first = $0["id"] as? String ?? ""
+                let second = $1["id"] as? String ?? ""
+                return first.compare(second, options: .numeric) == .orderedAscending
+            }
+        }
+        return result
     }
 
     // These words can outlive the opening image during a local read. Keep

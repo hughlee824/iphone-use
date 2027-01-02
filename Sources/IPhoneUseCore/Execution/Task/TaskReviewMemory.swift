@@ -23,6 +23,8 @@ struct TaskReviewMemory {
         let keyboard: Bool
         let visual: Bool
         let controls: Set<Control>
+        let titles: [String]
+        let fields: [[Data]]
 
         init(_ frame: TaskFrame) {
             digest = frame.digest
@@ -31,11 +33,14 @@ struct TaskReviewMemory {
             keyboard = frame.hasKeys
             visual = frame.visual
             controls = Set(frame.elements.map(Control.init))
+            titles = frame.navigationTitles ?? []
+            fields = (frame.textRows ?? []).map { $0.fields.map { Data($0.text.utf8) } }
         }
 
         func sameControls(as other: View) -> Bool {
             !keyboard && !visual && !controls.isEmpty && keyboard == other.keyboard && visual == other.visual
                 && display == other.display && bundle == other.bundle && controls == other.controls
+                && titles == other.titles && fields == other.fields
         }
     }
 

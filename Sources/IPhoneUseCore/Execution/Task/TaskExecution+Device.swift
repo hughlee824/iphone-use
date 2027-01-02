@@ -282,6 +282,7 @@ extension TaskExecution {
         } else if frame.visual { throw Self.noFrame }
         let page = TaskPage(frame, result: result, controller: controller, reader: reader)
         current = page
+        if frame.partial, !frame.hasKeys, page.needsBodyText { page.prefetch() }
         return page
     }
 

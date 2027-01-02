@@ -31,6 +31,25 @@ final class TaskHarness {
         return node
     }
 
+    /// Exercise the real AX projection before putting the editor in a scripted observation.
+    func projectedEditor(_ value: String, label: String = "Search") throws -> TaskElement {
+        let context = ScreenContext(screen: screen, scope: screen, orientation: 1, keyboardCount: 0)
+        let metadata: TaskReply = [
+            "backend": "apple-native", "displayID": UInt64(1), "displayRotation": "rot0",
+            "sessionGeneration": "one", "screenContext": try jsonObject(JSONEncoder().encode(context)),
+            "axScope": "application", "axApplicationBundleId": "test.reader", "axStatus": "available",
+            "sourceTruncated": false
+        ]
+        let field: TaskReply = [
+            "frame": ["x": 20, "y": 80, "width": 210, "height": 44], "visible": true,
+            "keyboardFocus": true, "textState": "nonempty", "label": label, "value": value
+        ]
+        let nodes = [AXNode(index: 0, parent: nil, role: "application", attributes: [:]),
+                     AXNode(index: 1, parent: 0, role: "search_field", attributes: field)]
+        let capture = CapturedObservation(nodes: nodes, metadata: metadata, screenshot: Data([1]))
+        return try XCTUnwrap(TaskFrame.project(capture, id: "o1").elements.first)
+    }
+
     func frame(_ index: Int, _ nodes: [TaskElement] = [], body: UInt8? = nil, lines: [TaskLine] = []) -> TaskFrame {
         let bytes = Data([UInt8(index)])
         let id = "o\(index)"

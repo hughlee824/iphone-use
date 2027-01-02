@@ -16,6 +16,33 @@ struct TaskReviewHistory {
         return nil
     }
 
+    /// Expand only an explicit quotation in the final answer. One pass over
+    /// model output: a literal in a field is never reparsed as another citation.
+    func expandQuotes(in decision: inout TaskDecision) {
+        guard decision.outcome == .answer, decision.note.contains("{{") else { return }
+        var fields = [String: String]()
+        for source in Set(decision.sources) {
+            guard let data = sent[source], let page = try? jsonObject(data),
+                  let rows = page["readRows"] as? [TaskReply] else { continue }
+            for row in rows {
+                guard let id = row["id"] as? String, id.hasPrefix(source + ".r"),
+                      let values = row["fields"] as? [String] else { continue }
+                for (index, value) in values.enumerated() {
+                    fields["{{\(id).f\(index + 1)}}"] = value
+                }
+            }
+        }
+        let note = decision.note
+        var result = ""
+        var start = note.startIndex
+        for marker in note.matches(of: #/\{\{o[0-9]+\.r[0-9]+\.f[0-9]+\}\}/#) {
+            guard let text = fields[String(marker.output)] else { continue }
+            result += note[start..<marker.range.lowerBound] + text
+            start = marker.range.upperBound
+        }
+        decision.note = result + note[start...]
+    }
+
     mutating func update(_ context: inout TaskReply) throws {
         let pages = context["evidence"] as? [TaskReply] ?? []
         let prior = Set(sent.keys)
