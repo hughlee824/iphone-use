@@ -1,11 +1,11 @@
 import Foundation
 
 extension AppleInputAttempt {
-    func planInput(fallback: NativeTextInput, attached: Bool) throws -> NativeTextInput {
+    func planInput(fallback: NativeTextInput) throws -> NativeTextInput {
         let text = validatedValue(action.fields["text"], as: String.self)
         let mode = validatedValue(action.fields["mode"], as: String.self)
         keyboardEditor = target.textEditor
-        let start = initialKeyboard(attached: attached)
+        let start = initialKeyboard()
         let clipped = hid.clippedEdit?.matches(keyboardEditor, context: target.context) == true
         hid.clippedEdit = nil
         let provider = backend.textInsertion
@@ -40,45 +40,41 @@ extension AppleInputAttempt {
         }
     }
 
-    private func initialKeyboard(attached: Bool) -> NativeKeyboardSession.State {
-        // Registration changes iOS's keyboard window. The first modifier
-        // report can otherwise arrive before the new device is bound. Use
-        // the new layout when available without requiring a focus echo.
+    private func initialKeyboard() -> NativeKeyboardSession.State {
+        // Registration can hide the software keys. Reuse this command's
+        // actual keyboard, never a layout cached by a previous transaction.
         if let capture = target.textSource {
-            if let editor = keyboardEditor {
-                let start = state(capture.nodes, editor: editor)
-                if start.source != .unknown || start.multiline {
-                    if attached, let live = currentKeyboard(), live.source != .unknown || live.multiline { return live }
-                    return start
-                }
+            let start = NativeKeyboardSession.State.layout(capture.nodes, editor: keyboardEditor)
+            if start.source.encodesKeys {
+                transaction.reusedLayout = true
+                return start
             }
             if let emoji = EmojiKeyboard.detect(capture.screenshot) { return emoji }
+            if start.multiline { return start }
         }
         return currentKeyboard() ?? .init(source: .unknown, multiline: false)
-    }
-
-    private func state(_ nodes: [AXNode], editor: NativeTextResponder,
-                       selection: Range<Int>? = nil) -> NativeKeyboardSession.State {
-        let keys = SystemKeyboard.keyLabels(nodes, owner: editor.pid)
-        let layout = SystemKeyboard.Layout(keys: keys, role: editor.role)
-        return .init(source: .visible(keys: keys), multiline: layout.lineBreak,
-                     space: editor.space(in: nodes, selection: selection))
     }
 
     private func makeSession(initial: NativeKeyboardSession.State) -> NativeKeyboardSession {
         NativeKeyboardSession(initial: initial, menu: { [unowned self] in
             // Row order and the highlighted trait live in the structure.
             // Resolving unrelated app controls can outlast the open picker.
-            (try? liveKeyboard(demand: .visualPoint)).flatMap { KeyboardMenu(nodes: $0.nodes) }
+            transaction.time(.menu) {
+                (try? liveKeyboard(demand: .visualPoint)).flatMap { KeyboardMenu(nodes: $0.nodes) }
+            }
         }, observe: { [unowned self] in
-            currentKeyboard()
+            // Only the new alphabet is needed here. The actual candidate
+            // and editor, if needed, are read once after spelling.
+            currentKeyboard(demand: .visualPoint)
         }, select: { [unowned self] read, choose in
-            try hid.selectKeyboard(read: read, choose: choose, selectorAfter: keyboardSession?.selectorAfter ?? 0,
-                                   checkHealth: backend.checkInputCanContinue)
+            try transaction.time(.selection) {
+                try hid.selectKeyboard(read: read, choose: choose, selectorAfter: keyboardSession?.selectorAfter ?? 0,
+                                       checkHealth: backend.checkInputCanContinue)
+            }
         }, exitEmoji: { [unowned self] in
             _ = try hid.type([[0xe0, 0x2c]], checkHealth: backend.checkInputCanContinue)
         }, recover: { [unowned self] in
-            liveSourceAfterSwitch()
+            transaction.time(.recovery) { liveSourceAfterSwitch() }
         })
     }
 
@@ -104,16 +100,14 @@ extension AppleInputAttempt {
         return EmojiKeyboard.detect(image.screenshot) ?? currentKeyboard()
     }
 
-    private func currentKeyboard() -> NativeKeyboardSession.State? {
-        guard let snapshot = try? liveKeyboard() else { return nil }
+    private func currentKeyboard(demand: AXDemand = .full) -> NativeKeyboardSession.State? {
+        guard let snapshot = transaction.time(.layout, { try? liveKeyboard(demand: demand) }) else { return nil }
         if let node = AXNode.keyboardFocus(in: snapshot.nodes),
            let live = NativeTextResponder(node: node, cleanup: snapshot.cleanup, bundle: snapshot.bundle,
                                           insertAlias: nil, allowCoveredFocus: true) {
             keyboardEditor = live
-            return state(snapshot.nodes, editor: live, selection: snapshot.editorSelection)
         }
-        guard let editor = keyboardEditor else { return nil }
-        return state(snapshot.nodes, editor: editor)
+        return .layout(snapshot.nodes, editor: keyboardEditor, selection: snapshot.editorSelection)
     }
 
     func systemCandidates() throws -> KeyboardComposition.View {

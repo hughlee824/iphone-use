@@ -25,6 +25,7 @@ final class AppleInputAttempt {
     var preInputChecks: [[String: Any]] = []
     var inputBudget: NativeCaptureBudget?
     var keyboardSession: NativeKeyboardSession?
+    lazy var transaction = KeyboardTransaction()
     var keyboardEditor: NativeTextResponder?
     var textDeadline: TimeInterval {
         timing.dispatchDeadline + TextInput.commandTimeout(for: "type", fields: action.fields) - 50
@@ -76,9 +77,7 @@ final class AppleInputAttempt {
     func run(onInputStarted: @escaping () -> Void) throws -> [String: Any] {
         do {
             var facts = try perform(onInputStarted: onInputStarted)
-            if let keyboardSession {
-                facts["inputSource"] = keyboardSession.finish(canSend: hid.isAvailable)
-            }
+            if keyboardAction { transaction.finish(keyboardSession, canSend: hid.isAvailable, facts: &facts) }
             return facts
         } catch {
             let failure = (error as? ActionFailure).map(inputFrames.checkedRejection)
@@ -92,7 +91,7 @@ final class AppleInputAttempt {
                 let released = failure?.code == "native_ime_selection"
                     && facts["keyboardReleaseQueued"] as? Bool == true
                 let safeToSwitch = hid.isAvailable && (failure?.possiblyExecuted != true || released)
-                facts["inputSource"] = keyboardSession.finish(canSend: safeToSwitch)
+                transaction.finish(keyboardSession, canSend: safeToSwitch, facts: &facts)
             }
             inputFrames.reads.record(in: &facts)
             throw ActionFailure(code: failure?.code ?? (error as? IPhoneUseError)?.code ?? "native_input_uncertain",
@@ -107,12 +106,13 @@ final class AppleInputAttempt {
         var comparison: [String: Any]?
         if keyboardAction {
             let preparation = try backend.prepareText()
+            transaction.preparationMs = preparation["keyboardPreparationMs"] as? Double
+            transaction.registered = preparation["alreadyPrepared"] as? Bool == false && hid.registeredKeyboard != nil
             if let textInput, NativeTextInput.automatic(action.fields) {
                 // An explicitly requested comparison belongs to the caller's
                 // original field, before Control-Space can move its keyboard.
                 if visualGuard != nil { comparison = try prepareDispatch(planning: true) }
-                let attached = preparation["alreadyPrepared"] as? Bool == false && hid.registeredKeyboard != nil
-                self.textInput = try planInput(fallback: textInput, attached: attached)
+                self.textInput = try transaction.time(.planning) { try planInput(fallback: textInput) }
             }
         } else {
             try prepareTouchSurface()
@@ -129,7 +129,9 @@ final class AppleInputAttempt {
             textInput = .pasteboard(text)
             check = try prepareDispatch(compared: true)
         }
-        return inputReceipt(try dispatch(onInputStarted: onInputStarted), check: check)
+        let send = { try self.dispatch(onInputStarted: onInputStarted) }
+        let facts = try keyboardAction ? transaction.time(.dispatch, send) : send()
+        return inputReceipt(facts, check: check)
     }
 
     private func inputReceipt(_ facts: [String: Any], check: [String: Any]) -> [String: Any] {
