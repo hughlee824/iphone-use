@@ -12,6 +12,9 @@ final class TapPreviewWarmup {
     private var prepared: PreparedPreviewFrame?
     private var started: Double?
     private var ready: Double?
+    private var failureCode: String?
+    private var discovery: UUID?
+    private var discoveryDelay = 0.25
     let lease: SessionPreviewLease
     var viewer: SessionViewer { lease.viewer }
 
@@ -28,8 +31,12 @@ final class TapPreviewWarmup {
     func useExisting(_ status: [String: Any], explicitlyOpened: Bool = false) {
         lock.withLock {
             if explicitlyOpened, phase == "stopped" { phase = "passive" }
-            guard ["passive", "unavailable"].contains(phase), status["state"] as? String == "streaming",
-                status["mediaHealthy"] as? Bool == true else { return }
+            guard Self.streaming(status) else { return }
+            if phase == "ready", let id = status["generation"] as? String, prepared?.state.generation != id {
+                prepared = nil
+                phase = "unavailable"
+            }
+            guard ["passive", "unavailable"].contains(phase) else { return }
             refresh(status)
         }
     }
@@ -39,23 +46,48 @@ final class TapPreviewWarmup {
     func frameForTap() -> PreparedPreviewFrame? {
         lock.withLock {
             let now = ProcessInfo.processInfo.systemUptime
-            if ["passive", "unavailable"].contains(phase), now >= nextDiscovery {
-                nextDiscovery = now + 1
-                // The capture process may have been opened independently after connect.
-                if FileManager.default.fileExists(atPath: media.directory.appendingPathComponent("ipc.sock").path) {
-                    refresh()
-                }
+            if ["passive", "unavailable"].contains(phase), now >= nextDiscovery, discovery == nil {
+                discover(after: 0)
             }
             return prepared
         }
     }
 
-    // Called under lock. Queue a lookup of the existing stream, never acquire a new owner.
-    private func refresh(_ status: [String: Any]? = nil) {
+    private static func streaming(_ status: [String: Any]) -> Bool {
+        status["state"] as? String == "streaming" && status["mediaHealthy"] as? Bool == true
+    }
+
+    // Do not wait for a gesture to start recovery. The media owner can
+    // resume independently (e.g. after unlock). Discovery only reads status,
+    // never retries an acquisition or creates a capture process.
+    private func discover(after delay: Double) {
+        let ticket = UUID()
+        discovery = ticket
+        nextDiscovery = ProcessInfo.processInfo.systemUptime + delay + 1
+        worker.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.lock.withLock({ self.discovery == ticket }) else { return }
+            let status = self.media.previewStatus
+            self.lock.withLock {
+                guard self.discovery == ticket else { return }
+                self.discovery = nil
+                if Self.streaming(status) {
+                    self.refresh(status)
+                } else if self.prewarm, let state = status["state"] as? String,
+                          ["waiting", "transitioning"].contains(state), self.discoveryDelay < 4 {
+                    self.discoveryDelay *= 2
+                    self.discover(after: self.discoveryDelay)
+                }
+            }
+        }
+    }
+
+    // Called under lock. A status lookup alone is not a frame binding.
+    private func refresh(_ status: [String: Any]) {
+        discovery = nil
         let pending = UUID()
         bindingID = pending
         phase = "refreshing"
-        worker.async { self.bind(status: status ?? self.media.previewStatus, expected: "refreshing", id: pending) }
+        worker.async { self.bind(status: status, expected: "refreshing", id: pending) }
     }
 
     func invalidate(_ used: PreparedPreviewFrame, rediscover: Bool = false) {
@@ -63,10 +95,10 @@ final class TapPreviewWarmup {
             guard phase == "ready", prepared?.state === used.state else { return }
             prepared = nil
             phase = "unavailable"
+            failureCode = "preview_binding_invalidated"
             // Overlap discovery with native fallback instead of losing the next action as well.
             if rediscover, ProcessInfo.processInfo.systemUptime >= nextDiscovery {
-                nextDiscovery = ProcessInfo.processInfo.systemUptime + 1
-                refresh()
+                discover(after: 0)
             }
         }
     }
@@ -82,6 +114,7 @@ final class TapPreviewWarmup {
             var result: [String: Any] = ["state": phase]
             result["startedUptime"] = started
             result["readyUptime"] = ready
+            result["failureCode"] = failureCode
             return result
         }
     }
@@ -95,7 +128,16 @@ final class TapPreviewWarmup {
         lease.start { result in
             switch result {
             case .success(let status): self.bind(status: status, expected: "starting")
-            case .failure: self.lock.withLock { if self.phase == "starting" { self.phase = "unavailable" } }
+            case .failure(let error):
+                self.lock.withLock {
+                    guard self.phase == "starting" else { return }
+                    self.phase = "unavailable"
+                    self.failureCode = (error as? ActionFailure)?.code ?? (error as? IPhoneUseError)?.code
+                        ?? "preview_warmup_failed"
+                    if let failure = error as? ActionFailure, PreviewCaptureClient.releasedRejection(failure) {
+                        self.discover(after: self.discoveryDelay)
+                    }
+                }
             }
         }
     }
@@ -109,6 +151,8 @@ final class TapPreviewWarmup {
                 lock.withLock {
                     guard current() else { return }
                     prepared = frame
+                    failureCode = nil
+                    discoveryDelay = 0.25
                     ready = ProcessInfo.processInfo.systemUptime
                     phase = "ready"
                 }
@@ -118,16 +162,24 @@ final class TapPreviewWarmup {
             Thread.sleep(forTimeInterval: 0.05)
             status = media.previewStatus
         }
-        lock.withLock { if current() { phase = "unavailable" } }
+        lock.withLock {
+            guard current() else { return }
+            phase = "unavailable"
+            failureCode = "preview_frame_unavailable"
+            if prewarm, discoveryDelay <= 4 {
+                discover(after: discoveryDelay)
+                discoveryDelay *= 2
+            }
+        }
     }
 
     func stopPreview() throws -> [String: Any] {
-        lock.withLock { phase = "stopped"; prepared = nil }
+        lock.withLock { phase = "stopped"; prepared = nil; discovery = nil }
         return try lease.stopPreview()
     }
 
     func release(reason: String) throws {
-        lock.withLock { phase = reason; prepared = nil }
+        lock.withLock { phase = reason; prepared = nil; discovery = nil }
         try lease.release()
     }
 }

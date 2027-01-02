@@ -21,10 +21,8 @@ final class NativeDelegatedSwipeTests: XCTestCase {
             XCTAssertEqual(result["pixelComparison"] as? Bool, false)
             XCTAssertNil(result["screenChange"])
             XCTAssertNil(result["regionChanges"])
-            let stage: [String: Any] = ["stage": "before_input", "captureSource": source, "inTime": true,
-                                        "screenGuard": result]
             var receipt: [String: Any] = ["transportStatus": "sent", "contactReleaseQueued": true,
-                                          "hostCompletedUptime": 2.0, "preInputChecks": [stage]]
+                                          "hostCompletedUptime": 2.0, "dispatchBasis": "direct"]
             func request() -> PreviewTapRequest? {
                 PreviewTapRequest(actionResult: receipt, rotation: "rot0", context: screenTestContext(),
                                   ignoring: nil, kind: .swipe, reading: true)

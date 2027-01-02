@@ -9,7 +9,7 @@ protocol TaskPlanner: AnyObject {
 
 struct TaskDecision {
     let steps: [TaskStep]
-    let note: String
+    var note: String
     var outcome: TaskReview.Outcome?
     var replace: TaskReview.Replacement = .all
     var sources: [String] = []
@@ -53,6 +53,7 @@ final class TaskExecution {
     var viewingScreen = false
     var receipts: [TaskReply] = []
     var trace: [TaskReply] = []
+    var attempts: [TaskReply] = []
     var completed: [TaskReply] = []
     var pending: [TaskStep]
     var memory = TaskEvidence()
@@ -60,6 +61,7 @@ final class TaskExecution {
     var note: String?
     var submitted: String?
     var searchEvidence: TaskSearchEvidence?
+    var searchEntries = SearchEntryHistory()
     var observations = Set<String>()
     var recovered = Set<String>()
     // Duplicate suppression only. Never a source of coordinates for input.
@@ -141,7 +143,7 @@ final class TaskExecution {
             }
             guard let step = pending.first else { return }
             do {
-                page = try execute(step, on: page)
+                page = try attempt(step, on: page) { try execute(step, on: page) }
                 completed.append(["step": step.value, "observation": page.frame.observation])
                 pending.removeFirst()
             } catch let failure as IPhoneUseError {
@@ -196,6 +198,7 @@ final class TaskExecution {
                                   "evidence": memory.pages, "actions": actionHistory]
         context["items"] = memory.items?.context
         context["navigationFeedback"] = controller?.browse.feedback
+        context["navigationHistory"] = controller?.navigation.context
         describeSearch(on: page, context: &context)
         context["obstacle"] = reason
         guard let page else {
@@ -206,6 +209,7 @@ final class TaskExecution {
             return context
         }
         context["observation"] = page.frame.observation
+        context["inputState"] = inputState(on: page)
         context["ax"] = page.planningText
         if page.frame.applicationSheet == true { context["presentation"] = "applicationSheet" }
         if page.frame.galleryPane != nil && page.delegated { context["mediaPane"] = true }
@@ -215,22 +219,15 @@ final class TaskExecution {
                 context["remaining"] = controller.afterSelection.map(\.value)
             }
             if controller.sameView { context["sameView"] = true }
-            if reason != nil {
-                context["obstacleCode"] = controller.stoppedAt
-                context["inputUnresolved"] = lastInputUnresolved
-            }
+            if reason != nil { context["obstacleCode"] = controller.stoppedAt }
+            context["inputUnresolved"] = lastInputUnresolved
+            controller.describeInput(in: &context)
             context["queryContinuation"] = controller.composition?.context(on: page)
             context["decisionFeedback"] = controller.repairHint
             context["verifiedStart"] = controller.initialContext
             context["readOnly"] = reviewOnly
             context["criteria"] = controller.criteria.context
             context["reading"] = controller.reading
-            let remaining = controller.originalQueries.filter {
-                !controller.issued.contains($0) && !controller.bypassedLookups.contains($0)
-            }
-            context["remainingQueries"] = remaining
-            let entered = remaining.filter { controller.edits[$0] != nil }
-            if !entered.isEmpty { context["enteredQueries"] = entered }
             if controller.stoppedAt == "task_search_scope" || (!page.frame.hasKeys &&
                 (pending + controller.proposed).contains(where: { $0.kind == .query })) {
                 context["searchControls"] = page.scopeOptions
@@ -252,6 +249,7 @@ final class TaskExecution {
             "evidenceTruncated": memory.truncated, "plannerTurns": decisions,
             "next": error == nil ? "review_evidence" : "handoff", "inputUnresolved": lastInputUnresolved
         ]
+        result["stepAttempts"] = attempts
         result["items"] = memory.items?.context
         result["observation"] = latest
         result["plannerNote"] = note
@@ -285,5 +283,5 @@ final class TaskExecution {
     }
 
     static let noScope = IPhoneUseError("task_context_changed", "Check the foreground app, display and active screen")
-    static let noFrame = IPhoneUseError("task_frame_missing", "Observe again before new input. Never replay input.")
+    static let noFrame = IPhoneUseError("task_frame_missing", "Observe again before deciding on a new action.")
 }

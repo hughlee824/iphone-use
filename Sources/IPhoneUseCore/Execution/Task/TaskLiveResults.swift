@@ -20,7 +20,7 @@ struct TaskLiveResults {
         let frame = page.frame
         guard !frame.visual, !frame.interrupted,
               let field = try? page.searchField(), field.focused, field.role == "search_field",
-              let identity = field.identity, field.value?.utf8.elementsEqual(query.utf8) == true,
+              let identity = field.identity, field.hasExactValue(query),
               !frame.elements.contains(where: { ["progress_indicator", "activity_indicator"].contains($0.role) })
         else { return nil }
         let messages = frame.elements.filter { item in

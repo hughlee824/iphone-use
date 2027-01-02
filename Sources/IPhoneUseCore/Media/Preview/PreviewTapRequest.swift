@@ -66,17 +66,13 @@ struct PreviewTapRequest: Codable {
             let release = actionResult?["hostCompletedUptime"] as? Double, release.isFinite, release > 0 else {
             return nil
         }
+        // A released gesture starts an observation window. A caller's
+        // optional pre-dispatch comparisons say nothing about this window.
         if kind == .home {
             guard let value = actionResult?["homeBaselineID"] as? String,
                 let id = UUID(uuidString: value) else { return nil }
             homeGuardID = id
         } else {
-            guard let check = (actionResult?["preInputChecks"] as? [[String: Any]])?.last,
-                check["stage"] as? String == "before_input", check["inTime"] as? Bool == true,
-                (check["screenGuard"] as? [String: Any])?["accepted"] as? Bool == true,
-                let source = check["captureSource"] as? String,
-                ["preview_decoded_frame", "coredevice_screenshot", "instruments_screenshot"].contains(source)
-            else { return nil }
             homeGuardID = nil
         }
         self.kind = kind
@@ -136,14 +132,18 @@ struct PreviewTapRequest: Codable {
             return min(cutoff, started + TaskNavigationFallback.firstFrameBudget)
         }
         guard navigationReceipt == true, validFloor else { return cutoff }
-        if !hasFrame { return min(cutoff, started + TaskNavigationFallback.firstFrameBudget) }
+        let deadline = min(cutoff, started + TaskNavigationFallback.firstFrameBudget)
+        if !hasFrame { return deadline }
         // Capture starts at release. Early packets are useful for detecting
         // motion, but neither count towards nor invalidate the later window.
         let eligible = times.drop(while: { $0 < earliestFirstPacket })
-        guard eligible.count >= 3, let first = eligible.first, let last = eligible.last,
+        guard eligible.count >= NativePostActionStability.requiredFrames,
+              let first = eligible.first, let last = eligible.last,
               first >= earliestFirstPacket, last - first >= NativePostActionStability.Policy.previewWindow.span
-        else { return cutoff }
-        return min(cutoff, started + TaskNavigationFallback.firstFrameBudget)
+        else { return deadline }
+        // The next wait can finish now. SamplingState keeps the actual
+        // stability verdict and never publishes a pre-transition packet.
+        return min(deadline, last)
     }
 
     private static func floor(_ kind: PreviewActionKind, reading: Bool?, release: Double) -> Double {

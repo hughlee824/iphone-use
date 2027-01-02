@@ -8,6 +8,11 @@ Combine any of the following operations in an ordered JSON array of up to 65,536
 
 - `{"op":"tap","target":"e3"}` or `{"op":"tap","x":145,"y":265}` taps once. Add `"until":"About"` to wait for a label after the tap.
 - `{"op":"type","text":"Ada"}` inserts at the current selection. Use `"mode":"append"` for the end of the document or `"mode":"replace"` for the whole field. Empty `text` with `replace` clears the field.
+- `{"op":"press","key":"return"}` sends one key. Choices are `return`, `backspace`, `left`, `right`, `up`, `down`, `tab`, `shift-tab` and `escape`.
+- `double-tap` and `long-press` use `x`, `y`. A long press accepts `duration`.
+- `swipe` uses `fromX`, `fromY`, `toX`, `toY` and optional `velocity`, `pressDuration`, `holdDuration`.
+- `pinch` uses `x`, `y`, `fromDistance`, `toDistance` and optional `duration`.
+- `{"op":"observe"}` captures the current page without sending input.
 - `{"op":"wait","label":"General"}` waits for that visible label.
 - `{"op":"find","container":"e4","label":"General"}` scrolls within a list to find a label. It leaves the row unopened.
 

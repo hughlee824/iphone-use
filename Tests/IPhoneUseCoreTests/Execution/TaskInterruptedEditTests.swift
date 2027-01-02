@@ -68,7 +68,7 @@ final class TaskInterruptedEditTests: XCTestCase {
             let continuation = try XCTUnwrap(review["queryContinuation"] as? TaskReply)
             XCTAssertEqual(continuation["markedText"] as? String, marked)
             XCTAssertEqual(continuation["literalChoiceVisible"] as? Bool, false)
-            XCTAssertEqual(continuation["canRetype"] as? Bool, false)
+            XCTAssertEqual(continuation["resumeSelectionOnly"] as? Bool, true)
             let actions = try XCTUnwrap(review["actions"] as? [TaskReply])
             XCTAssertEqual(actions.last?["progress"] as? String, "spelling_visible")
             XCTAssertEqual(actions.last?["outcome"] as? String, "unknown")

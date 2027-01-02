@@ -179,12 +179,12 @@ extension AgentOutput {
         if details["observedEditorTextMatches"] as? Bool == true, stable != false {
             return "The same focused editor in observation \(id) contains the exact requested text. "
                 + "Check the attached image and AX. If clear, continue from this observation. "
-                + "HID delivery is unacknowledged. Never replay the input."
+                + "HID delivery is unacknowledged. Do not retry automatically. A new field can need the same text."
         }
         guard stable == true else { return nil }
         return "Inspect the attached post-input observation \(id) now. The effect is unconfirmed. "
             + "Observe again if the result or target is unclear, evidence conflicts, or a fresh read is required. "
-            + "Never replay this input."
+            + "Do not retry automatically. Decide the next action from the current screen."
     }
 
     private static func addNextStep(
@@ -201,7 +201,7 @@ extension AgentOutput {
             summary["nextStep"] = "inspect_attached_observation"
             if summary["recoveryHint"] == nil {
                 summary["recoveryHint"] = "Sampling settled before AX. Inspect the changed bounds and the task target. "
-                    + "Observe again if the target, its position, or the outcome is uncertain. Do not replay input."
+                    + "Observe again if the target, position or outcome is uncertain. Do not retry automatically."
             }
         } else if stability?["stable"] as? Bool == false {
             summary["nextStep"] = "inspect_unstable_observation_do_not_replay"
@@ -237,15 +237,15 @@ extension AgentOutput {
         if sampled["reason"] as? String == "insufficient_capture_evidence" {
             return "Too few continuous preview frames to tell whether the screen was moving. "
                 + "Inspect the attached observation. Observe again if the target or its position is unclear. "
-                + "Do not replay input."
+                + "Do not retry automatically."
         }
         guard sampled["stableOutsideRegion"] as? Bool == true else { return nil }
         if stability["stableOutsideRegion"] as? Bool == true {
             return "The area outside dynamicRegionPoints settled before AX. Check the target against that box "
-                + "and the attached image. Observe again if the position or outcome is unclear. Do not replay input."
+                + "and image. Observe again if the position or outcome is unclear. Do not retry automatically."
         }
         return "Only the area outside dynamicRegionPoints settled before AX. The newer frame did not confirm "
-            + "that scope. Check axFrameChange and the target before using its position. Do not replay input."
+            + "that scope. Check axFrameChange and current target position. Do not retry automatically."
     }
 
     private static func comparison(_ check: [String: Any]) -> [String: Any] {

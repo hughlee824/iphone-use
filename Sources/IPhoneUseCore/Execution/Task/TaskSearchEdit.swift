@@ -8,28 +8,28 @@ struct TaskSearchEdit {
     private let display: String
     private let bundle: String?
     private let lease: String?
-    private let role: String
+    private let role: String?
     private let identity: String?
-    private let identifier: String
-    private let rect: ScreenRect
+    private let identifier: String?
+    private let rect: ScreenRect?
     private let focusedBefore: Bool
     private let toolbar: Bool
-    private let before: String
+    private let before: String?
     private let text: String
     private var releasedEdit = false
 
-    init(source: TaskPage, field: TaskElement, before: String, text: String) {
+    init(source: TaskPage, field: TaskElement?, before: String?, text: String) {
         observation = source.frame.observation
         display = source.frame.display
         bundle = source.frame.bundle
         lease = source.frame.axLease
         let toolbarEditor = (source.editingHint ?? source.frame.searchEcho)?.responder
-        toolbar = field.identity != nil && toolbarEditor?.identity == field.identity
-        role = field.role
-        identity = field.identity
-        identifier = field.identifier
-        rect = field.rect
-        focusedBefore = field.focused && field.value?.utf8.elementsEqual(before.utf8) == true
+        toolbar = field?.identity != nil && toolbarEditor?.identity == field?.identity
+        role = field?.role
+        identity = field?.identity
+        identifier = field?.identifier
+        rect = field?.rect
+        focusedBefore = field?.focused == true && before.map { field?.hasExactValue($0) } == true
         self.before = before
         self.text = text
     }
@@ -50,8 +50,8 @@ struct TaskSearchEdit {
                 && facts["axSelectionSent"] as? Bool == true && facts["charactersQueued"] as? Int == 1
             releasedEdit = released && (ascii || composed || replaced)
                 && facts["pasteShortcutQueued"] == nil
-                && (before.isEmpty || replaced || facts["editingShortcutQueued"] as? Bool == true)
-                && facts["textMode"] as? String == (before.isEmpty ? "insert" : "replace")
+                && (before == "" || replaced || facts["editingShortcutQueued"] as? Bool == true)
+                && facts["textMode"] as? String == (before == "" ? "insert" : "replace")
             return nil
         }
         guard let paste = raw as? TaskReply, let receipt = KeyboardPasteReceipt(paste, source: observation) else {
@@ -71,7 +71,7 @@ struct TaskSearchEdit {
               !frame.elements.contains(where: { $0.focused && $0.ref != item.ref }) else { return false }
         if frame.axLease != lease {
             guard releasedEdit, lease?.isEmpty == false, frame.axLease?.isEmpty == false,
-                  identity != nil, rect.matches(item.rect), identifier == item.identifier,
+                  identity != nil, rect?.matches(item.rect) == true, identifier == item.identifier,
                   frame.bounds.contains(item.center), !frame.partial else { return false }
         }
         guard let identity else { return item.isEditor }
@@ -88,7 +88,7 @@ struct TaskSearchEdit {
         let frame = page.frame
         if toolbar, !frame.hasKeys, frame.searchHint == nil,
            let hint = frame.searchEcho, hint.toolbar == .readback, let live = hint.responder,
-           live.rect.matches(rect), sameEditor(live, on: page), matches(live) {
+           rect?.matches(live.rect) == true, sameEditor(live, on: page), matches(live) {
             // The inline action is located independently on this new page.
             page.confirmedEcho = hint
             page.enteredSearch = live
@@ -116,7 +116,7 @@ struct TaskSearchEdit {
     }
 
     private func matches(_ item: TaskElement) -> Bool {
-        item.state == "nonempty" && item.value?.utf8.elementsEqual(text.utf8) == true
+        item.state == "nonempty" && item.hasExactValue(text)
     }
 
     /// A short spelling cannot resume the full candidate selection. When
@@ -131,7 +131,7 @@ struct TaskSearchEdit {
               facts["sessionClosing"] as? Bool == false, facts["cleanup"] == nil, facts["pasteboard"] == nil,
               facts["writeUncertain"] as? Bool != true,
               let item = page.frame.searchEcho?.responder ?? (try? page.searchField()),
-              sameEditor(item, on: page), let visible = item.value, visible != before,
+              sameEditor(item, on: page), let visible = item.completeValue, visible != before,
               committed >= 0, letters > 0, visible.hasPrefix(text.prefix(committed)) else { return false }
         let marked = visible.dropFirst(committed).filter { $0.isASCII || !$0.isWhitespace }
         return marked.count == letters && marked.allSatisfy { $0.isASCII && $0.isLetter }
@@ -142,7 +142,7 @@ struct TaskSearchEdit {
     /// the raw receipt nor this evidence asserts conversion or submission.
     mutating func interrupted(_ step: TaskStep, facts: TaskReply, on page: TaskPage) -> TaskPendingComposition? {
         let spelling = TaskSearchKeys.singleWord(text) ? text : TaskSearchKeys.transcription(text)
-        guard let spelling, before.isEmpty, focusedBefore,
+        guard let spelling, before == "", focusedBefore,
               facts["textInputMethod"] as? String == "ime-hid", facts["textMode"] as? String == "insert",
               facts["sourceObservationID"] as? String == observation,
               facts["keyboardReleaseQueued"] as? Bool == true, facts["charactersQueued"] as? Int == spelling.utf8.count,
@@ -182,6 +182,6 @@ extension TaskExecution {
             guard attempt == 0, edit.delayed(on: page) else { break }
             page = try refresh(page)
         }
-        throw IPhoneUseError("task_query_unconfirmed", "Inspect the editor and input receipt. Do not retype.")
+        throw IPhoneUseError("task_query_unconfirmed", "Inspect the current editor and the last input receipt.")
     }
 }

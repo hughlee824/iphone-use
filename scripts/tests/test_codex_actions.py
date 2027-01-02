@@ -605,6 +605,29 @@ class CodexActionTests(unittest.TestCase):
         self.assertTrue(self.call("batch", reference="o1:e1", actions=[edit])["isError"])
         self.assertFalse((self.root / "calls").exists())
 
+    def test_keyboard_and_in_app_gestures_match_in_batch_task_and_resume(self):
+        shared = [{"op": "type", "mode": "replace", "text": "新\nword 🙂"}, {"op": "press", "key": "return"},
+                  {"op": "double-tap", "x": 53, "y": 142},
+                  {"op": "long-press", "x": 61, "y": 90, "duration": 0.75},
+                  {"op": "swipe", "fromX": 150, "fromY": 501, "toX": 150, "toY": 95, "holdDuration": 0.1},
+                  {"op": "pinch", "x": 180, "y": 316, "fromDistance": 180, "toDistance": 65}]
+        catalog = {item["name"]: item for item in self.rpc("tools/list", {})["tools"]}
+        self.set_reply({"ok": True, "session": SESSION, "observation": {"ok": True, "result": {"observation": "o2"}}})
+        variants = []
+        for name, args in [("batch", {"actions": [*shared, {"op": "observe"}]}),
+                           ("task", {"steps": shared, "goal": "Search"}),
+                           ("resume_local", {"steps": shared, "ticket": "94ede708-85d9-43b3-bdf3-53d3604910cb"})]:
+            field = "actions" if name == "batch" else "steps"
+            choices = catalog[name]["inputSchema"]["properties"][field]["items"]["anyOf"]
+            variants.append([choice for choice in choices if choice["properties"]["op"]["enum"][0]
+                             in {step["op"] for step in shared}])
+            result = self.call(name, reference="o1", **args)
+            self.assertFalse(result["isError"], result)
+            body = json.loads(self.calls()[-1][1])
+            self.assertEqual(body if name == "batch" else body["steps"], args[field])
+        self.assertEqual(len(variants[0]), len(shared))
+        self.assertEqual(variants, [variants[0]] * 3)
+
     def begin_paused_batch(self):
         (self.root / "pause-batch").touch()
         args = {"session": SESSION, "cli_path": str(self.cli), "reference": "o1",

@@ -16,6 +16,7 @@ extension TaskExecution {
         // any session. Only an independent planner can consume a visual lease.
         let canReview = controller.standalone && controller.entry == .delegated
         if let next = pending.dropFirst().first {
+            if next.kind == .locate { return .controls }
             if next.kind == .choose {
                 return canReview && next.requiresVisualChoice ? .choice(lease) : .controls
             }

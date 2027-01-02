@@ -47,6 +47,8 @@ struct SystemKeyboard: Codable {
         Set(nodes.compactMap { node in
             guard node.role == "key", node.enabled != false, node.confirmedLocalProcessID == pid,
                   elementClass(node) == "UIAccessibilityElementKBKey",
+                  node.attributes["visible"] as? Bool != false,
+                  node.attributes["structurallyHidden"] as? Bool != true,
                   node.attributes["hidden"] as? Bool != true else { return nil }
             return node.label.filter { !$0.isWhitespace }
         })

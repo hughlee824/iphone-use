@@ -22,12 +22,17 @@ extension TaskExecution {
             let fresh = try afterRefusedTap(refusal, on: page)
             // An entry seen in the screenshot can become a real editor in the
             // refreshed tree. Let beginQuery handle focus and editing once.
-            let editor = try fresh.searchField()
-            if editor != nil, !scoped, controller?.criteria.scopeTitle == nil {
+            let editor = fresh.searchEditorHint
+            let preferred = pending.first.flatMap { fresh.preferredEntry(for: $0) }
+            if editor != nil || fresh.hasKeyboardEvidence, !scoped, controller?.criteria.scopeTitle == nil {
                 if let controller { try requireContext(controller.gate, on: fresh) }
+                if let preferred, fresh.needsSearchFocus(at: preferred.point) {
+                    return try focusSearchEntry(preferred, on: fresh)
+                }
                 return fresh
             }
-            let rebound = try scoped ? fresh.scopedEntry(controller?.criteria ?? TaskCriteria()) : fresh.searchEntry()
+            let rebound = try scoped ? fresh.scopedEntry(controller?.criteria ?? TaskCriteria())
+                : preferred ?? fresh.searchEntry()
             guard !fresh.frame.hasKeys, fresh.frame.searchHint == nil,
                   editor == nil, let target = rebound,
                   TaskString.key(entry.label) == TaskString.key(target.label) else { throw refusal }
@@ -35,9 +40,13 @@ extension TaskExecution {
                 try controller.start?.verifyDestination(fresh)
                 try requireContext(controller.gate, on: fresh)
             }
-            let result = try tap(target, on: fresh)
-            return try confirmTransition(from: fresh, to: result, target: target)
+            return try focusSearchEntry(target, on: fresh)
         }
         return try confirmTransition(from: page, to: after, target: entry)
+    }
+
+    private func focusSearchEntry(_ target: TaskTarget, on page: TaskPage) throws -> TaskPage {
+        let result = try tap(target, on: page)
+        return try confirmTransition(from: page, to: result, target: target)
     }
 }

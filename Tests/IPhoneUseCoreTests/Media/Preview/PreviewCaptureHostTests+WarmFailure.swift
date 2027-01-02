@@ -98,6 +98,7 @@ extension PreviewCaptureHostTests {
             warmup.status["state"] as? String == "unavailable"
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [unavailable], timeout: 3), .completed)
+        XCTAssertEqual(warmup.status["failureCode"] as? String, "fixture")
         for reason in ["stopped", "closed"] {
             XCTAssertThrowsError(try warmup.release(reason: reason)) {
                 let error = $0 as? IPhoneUseError

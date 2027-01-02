@@ -8,7 +8,7 @@ extension TaskPage {
               !frame.elements.contains(where: { $0.isEditor && $0.focused }),
               let original = try? source.searchField() else { return false }
         let matches = frame.elements.filter { element in
-            element.isEditor && element.value?.utf8.elementsEqual(text.utf8) == true &&
+            element.isEditor && element.hasExactValue(text) &&
                 (element.isSearch || (element.role == original.role && element.rect.matches(original.rect)))
                 && frame.bounds.contains(element.center)
         }
@@ -93,11 +93,11 @@ extension TaskPage {
     func confirmsSearch(_ submitted: String) throws -> Bool {
         let key = TaskString.key(submitted)
         do {
-            if let value = try searchField()?.value, !value.isEmpty { return TaskString.key(value) == key }
+            if let value = try searchField()?.completeValue, !value.isEmpty { return TaskString.key(value) == key }
         } catch {
             let fields = frame.elements.filter { $0.isEditor && !$0.disabled }
             guard !frame.hasKeys, !fields.contains(where: \.focused),
-                  fields.allSatisfy({ $0.value?.isEmpty != false || TaskString.key($0.value ?? "") == key })
+                  fields.allSatisfy({ $0.value?.isEmpty != false || TaskString.key($0.completeValue ?? "") == key })
             else { return false }
         }
         return try vision().lines.contains {
@@ -107,7 +107,7 @@ extension TaskPage {
 
     func showsQuery(_ submitted: String) -> Bool {
         guard !frame.hasKeys, let field = try? searchField(), !field.focused,
-              let value = field.value else { return false }
+              let value = field.completeValue else { return false }
         return TaskString.key(value) == TaskString.key(submitted)
     }
 

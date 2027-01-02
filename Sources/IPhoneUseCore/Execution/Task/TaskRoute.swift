@@ -12,11 +12,13 @@ struct TaskRoute {
     var inspectFirst = false
     var routeAfterSelection = false
     var openingPassage = false
+    var locatePassage = false
     var lookupIfMissing = false
     var criteria = TaskCriteria()
     var readEntries = false
     var itemCount: Int?
     var itemFields: [String] = []
+    var inputGoals: [TaskInputGoal] = []
     let route: [String]
     let queries: [String]
     let target: String?
@@ -71,10 +73,14 @@ struct TaskRoute {
         let navigation = try route.map { try TaskStep(["op": "navigate", "text": $0]) }
         var steps = routeAfterSelection ? [] : navigation
         var prior = before
-        for term in queries {
-            var query: TaskReply = ["op": "query", "text": term, "submit": !live]
-            query["before"] = prior
+        for (index, term) in queries.enumerated() {
+            let goal = inputGoals.indices.contains(index) ? inputGoals[index] : nil
+            var query: TaskReply = ["op": "query", "text": term, "submit": !live && goal?.purpose != .filter]
+            // A caller-supplied local string list is a rewrite chain. In a
+            // delegated route only a refinement inherits an earlier value.
+            if goal == nil || goal?.purpose == .refine { query["before"] = prior }
             var step = try TaskStep(query)
+            step.inputGoal = goal
             step.lookupIfMissing = lookupIfMissing
             steps.append(step)
             prior = term
@@ -82,10 +88,16 @@ struct TaskRoute {
         if let target {
             var choice = try TaskStep(["op": "choose", "text": target, "terms": qualifiers, "first": first])
             choice.resultKind = criteria.kind
+            choice.stateDetail = criteria.stateDetail && !first && criteria.kind == .named
+                && queries.count == 1 && qualifiers.isEmpty && criteria.scopeTitle == nil
             steps.append(choice)
         }
         if routeAfterSelection { steps.append(contentsOf: navigation) }
-        if reading != .screen {
+        if locatePassage, let phrase = terms.first {
+            let location: TaskReply = ["op": "locate", "text": phrase,
+                                       "terms": Array(terms.dropFirst()), "limit": limit]
+            steps.append(try TaskStep(location, continuous: true))
+        } else if reading != .screen {
             var read: TaskReply = ["op": reading == .gallery ? "gallery" : "read", "terms": terms, "limit": limit]
             if minimum > 1 { read["minimum"] = minimum }
             if section { read["section"] = true }

@@ -119,7 +119,7 @@ final class TaskResultViewTests: XCTestCase {
         XCTAssertEqual(pending.keyboardPolicy(adaptive: true), .settled)
     }
 
-    func testVisualSearchUsesNavigationWindowAndUnchangedSparseCutoff() throws {
+    func testVisualSearchUsesNavigationWindowAndShortSparseCutoff() throws {
         let binding = PreviewObservationBinding(identity: ("phone", "session"), previewGeneration: "live",
             geometry: "1:1:rot0", lease: "media", context: context, rotation: "rot0")
         let request = try XCTUnwrap(PreviewTapRequest(keyboardAt: 12, binding: binding, ignoring: nil,
@@ -127,7 +127,7 @@ final class TaskResultViewTests: XCTestCase {
         var copy = try JSONDecoder().decode(PreviewTapRequest.self, from: JSONEncoder().encode(request))
         XCTAssertTrue(copy.validFloor)
         XCTAssertEqual(copy.earliestFirstPacket, 12.4)
-        XCTAssertEqual(copy.candidateDeadline(started: 12, cutoff: 14, hasFrame: false), 12.9)
+        XCTAssertEqual(copy.candidateDeadline(started: 12, cutoff: 14, hasFrame: false), 12.6)
         copy.searchReceipt = nil
         XCTAssertFalse(copy.validFloor)
         let plain = try XCTUnwrap(PreviewTapRequest(keyboardAt: 12, binding: binding, ignoring: nil))

@@ -20,7 +20,10 @@ extension TaskExecution {
                 ?? source.selection(step, decision: step.selectedFrom ?? controller?.decisionFrame)
             return try open(target, on: source)
         case .query: return try query(step, on: full(page)).page
+        case .type, .press, .swipe, .pinch, .doubleTap, .longPress:
+            return try executeCommand(step, on: page)
         case .navigate, .choose: return try navigate(step, on: full(page))
+        case .locate: return try locate(step, on: page)
         case .find, .read, .gallery: return try read(step, on: page)
         }
     }
@@ -65,7 +68,7 @@ extension TaskExecution {
         }
         if target == nil, resultsOnly, page.frame.elements.contains(where: { $0.searchCaption != nil }) {
             controller?.repairHint = "The visible match is autocomplete, not a result. No choice sent. " +
-                "Use the current screen to finish the search without retyping or repeating Return."
+                "Use the current screen to decide how to reach the intended results."
         }
         guard let target else { throw TaskTarget.missing }
         do {
@@ -82,7 +85,11 @@ extension TaskExecution {
 
     private func open(_ target: TaskTarget, on page: TaskPage) throws -> TaskPage {
         let next = try tap(target, on: page)
-        return try confirmTransition(from: page, to: next, target: target)
+        let destination = try confirmTransition(from: page, to: next, target: target)
+        if let controller, controller.entry == .delegated {
+            controller.navigation.visit(target, from: page, to: destination)
+        }
+        return destination
     }
 
     private func needsResultRead(_ step: TaskStep, page: TaskPage, first: Bool) -> Bool {
@@ -147,7 +154,7 @@ extension TaskExecution {
         case .find, .navigate, .choose:
             return (try? next.target(step, allowVision: false)) != nil
                 && (try? prior.target(step, allowVision: false)) == nil
-        case .read:
+        case .read, .locate:
             // A persistent tab can reveal the requested content in place.
             // Seeing the very same evidence before the tap proves nothing.
             guard controller != nil, !step.terms.isEmpty else { return false }
@@ -157,7 +164,7 @@ extension TaskExecution {
                 return evidence.reason == "terms"
             }
             return found(on: next) && !found(on: prior)
-        case .gallery, .select, .point, .refresh: return false
+        case .gallery, .select, .point, .refresh, .type, .press, .doubleTap, .longPress, .swipe, .pinch: return false
         }
     }
 

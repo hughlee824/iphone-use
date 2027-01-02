@@ -99,7 +99,7 @@ extension TaskSearchValueTests {
             if !local {
                 let context = try XCTUnwrap(planner.contexts.first)
                 let continuation = try XCTUnwrap(context["queryContinuation"] as? TaskReply)
-                XCTAssertEqual(continuation["canRetype"] as? Bool, false)
+                XCTAssertEqual(continuation["resumeSelectionOnly"] as? Bool, true)
                 XCTAssertEqual(continuation["allowSuggestion"] as? Bool, false)
                 XCTAssertNil(continuation["matchingAppRows"])
                 XCTAssertEqual(context["readOnly"] as? Bool, false)

@@ -53,7 +53,7 @@ Discover unknown bundle IDs with `apps --query NAME` using the installed display
 | Search cached AX | `inspect oN --query TEXT` |
 | Release an owned session | `disconnect` |
 
-In Standard with `batch=true` or **Standard batch: available**, use [ordered steps](references/batch.md) to combine authorized edits, taps, waits and searches. End the batch at any decision, required screenshot or separate approval. The host sends each step in order, including repeated commands.
+In Standard with `batch=true` or **Standard batch: available**, use [ordered steps](references/batch.md) to combine authorized gestures, typing, key presses, observations, waits and searches. End the batch at any decision, required screenshot or separate approval. The host sends each step in order, including repeated commands.
 
 To tap and type in one call, use `batch` with `[{"op":"tap","target":"e3"},{"op":"type","text":"Ada"}]`. Use the current element or explicit `x`, `y`. Omit the tap when the intended field already has focus.
 

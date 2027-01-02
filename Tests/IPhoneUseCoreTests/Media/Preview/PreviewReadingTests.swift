@@ -5,9 +5,7 @@ import XCTest
 
 final class PreviewReadingTests: XCTestCase {
     private func request(_ kind: PreviewActionKind = .swipe, keyboard: Int = 0) throws -> PreviewTapRequest {
-        let check: TaskReply = ["captureSource": "instruments_screenshot",
-                                "stage": "before_input", "screenGuard": ["accepted": true], "inTime": true]
-        let result: TaskReply = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true, "preInputChecks": [check]]
+        let result: TaskReply = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true, "transportStatus": "sent"]
         var request = try XCTUnwrap(PreviewTapRequest(actionResult: result, rotation: "rot0",
             context: screenTestContext(keyboardCount: keyboard), ignoring: nil, kind: kind, reading: true))
         request.readerPair = true

@@ -41,6 +41,13 @@ extension NativeEditorClipboardTests {
                 let result = try XCTUnwrap(reply["result"] as? TaskReply, operation)
                 XCTAssertEqual(result["dispatchBasis"] as? String, "direct", operation)
                 XCTAssertEqual(result["preInputCaptures"] as? Int, 0, operation)
+                let transaction = result["keyboardTransaction"] as? TaskReply
+                if operation == "type" || operation == "press" {
+                    let counts = try XCTUnwrap(transaction?["counts"] as? [String: Int], operation)
+                    XCTAssertEqual(counts["dispatch"], 1)
+                } else {
+                    XCTAssertNil(transaction, operation)
+                }
                 let reports = Array(transport.reports.dropFirst(offset))
                 try assertPayload(reports, operation: operation)
             }

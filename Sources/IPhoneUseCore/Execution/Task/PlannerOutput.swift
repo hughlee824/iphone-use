@@ -38,7 +38,8 @@ final class PlannerOutput {
             // Defer its single refresh to the inspection turn. If a hint is
             // missed, the completed plan still decides whether to refresh.
             if window.contains(#""inspectFirst""#) { held = true }
-            guard !held, window.contains(#""queries":[""#) || window.contains(#""route":[""#)
+            guard !held, window.contains(#""queries":[""#) || window.contains(#""queries":[{"#)
+                || window.contains(#""route":[""#)
                 || window.contains(#""scan":{"#) || window.contains(#""selection":{"#) else { return }
         }
         signalled = true

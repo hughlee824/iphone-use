@@ -20,6 +20,7 @@ final class TaskController {
     var reading: [TaskReply] = []
     var expansions = Set<String>()
     var openedMenu = false
+    var navigation = TaskNavigationMemory()
     // An explicit dependency on a choice the planner has not supplied yet.
     var afterSelection: [TaskStep] = []
     var start: TaskStart?
@@ -34,11 +35,13 @@ final class TaskController {
     // Preserve refinement order when a correction is needed. Order belongs
     // to the original instructions, not to the lexicographic order of words.
     var originalQueries: [String] = []
+    var inputHistory = TaskInputHistory()
     var queryViews: [(query: String, observation: String)] = []
     var gate: [String] = []
     var issued = Set<String>()
     var bypassedLookups = Set<String>()
     var edits: [String: TaskSearchEdit] = [:]
+    var literalEdit: (query: String, observation: String)?
     var composition: TaskPendingComposition?
     var review: TaskDecision?
     private(set) var plannerTiming: [TaskReply] = []
@@ -131,6 +134,11 @@ final class TaskController {
     func preserveSearchOrigin(_ page: TaskPage) {
         guard entry == .delegated, criteria.literalInput || criteria.idle, !page.frame.interrupted else { return }
         savePicture(page, priority: .origin)
+    }
+
+    func preserveDocument(_ page: TaskPage, passage: Bool) {
+        guard entry == .delegated, !page.frame.interrupted else { return }
+        savePicture(page, priority: passage ? .passage : .navigation)
     }
 
     private func savePicture(_ page: TaskPage, priority: TaskPictures.Priority) {

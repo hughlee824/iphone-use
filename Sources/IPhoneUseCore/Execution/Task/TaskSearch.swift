@@ -16,10 +16,13 @@ extension TaskLine {
 }
 
 extension TaskPage {
-    static let noSearch = IPhoneUseError("task_search_unavailable", "Identify the visible search field or search entry")
+    static let noSearch = IPhoneUseError(
+        "task_search_unavailable", "No automatic search entry. Use point to focus or type directly in an open editor."
+    )
 
     var searchKey: Bool {
-        frame.elements.contains { $0.role == "key" && TaskTarget.isSearch($0.label) }
+        frame.inputKeyboard?.searchAction == true ||
+            frame.elements.contains { $0.role == "key" && TaskTarget.isSearch($0.label) }
     }
 
     func searchField() throws -> TaskElement? {
@@ -49,7 +52,6 @@ extension TaskPage {
     }
 
     func resolveSearchField() throws -> TaskElement? {
-        if let responder = frame.searchReturnEditor { return responder }
         let fields = frame.elements.filter { item in
             guard item.isEditor, frame.bounds.contains(item.center) else { return false }
             if item.representsSearch(in: frame.bounds) { return true }
@@ -60,32 +62,41 @@ extension TaskPage {
         }
         let active = fields.filter(\.focused)
         let candidates = active.isEmpty ? fields : active
-        guard let first = candidates.first else { return nil }
+        guard let first = candidates.first else { return frame.searchReturnEditor }
         // Multiple paths to the same bar describe one focus action.
         guard candidates.dropFirst().allSatisfy({ $0.rect.matches(first.rect) }) else { throw TaskTarget.ambiguous }
         return first
     }
 
-    func searchEntry() throws -> TaskTarget? {
+    func searchEntry(history: SearchEntryHistory = SearchEntryHistory()) throws -> TaskTarget? {
         if let field = try searchField() { return focusTarget(field) }
         let entries = frame.elements.filter {
             !$0.isEditor && ["button", "unknown", "tab", "link"].contains($0.role)
                 && TaskTarget.isSearch($0.label) && frame.bounds.contains($0.center)
         }
         let targets = entries.map { TaskTarget(point: $0.center, source: "ax", label: $0.label) }
-        if let hit = try TaskTarget.one(targets) { return hit }
+        if let surface = searchSurfaceTarget(alongside: entries) { return surface }
+        if let hit = try TaskTarget.one(history.ranked(targets, on: frame)) { return hit }
         guard !frame.hasKeys else { return nil }
         if let hit = try iconEntry() { return hit }
-        return try visualSearch()
+        return try visualSearch(history: history)
     }
 
 }
 
 extension TaskExecution {
-    private func searchSurface(_ initial: TaskPage) throws -> TaskPage {
+    private func searchSurface(_ initial: TaskPage, for step: TaskStep) throws -> TaskPage {
         var page = initial
-        if controller != nil, !page.searchKey, page.frame.deferredSearchEditor, try page.searchField() == nil {
+        let scoped = controller?.criteria.scopeTitle != nil || controller?.criteria.searchScopes.isEmpty == false
+        if !scoped, !page.enteredSearchBar, let entry = page.preferredEntry(for: step) {
+            return try enterSearchBar(entry, on: page)
+        }
+        if page.enteredSearchBar || page.searchKey || (!scoped && page.frame.hasKeys) { return page }
+        if scoped, let destination = try enterScope(page) { return destination }
+        if controller != nil, page.frame.deferredSearchEditor, try page.searchField() == nil {
             page = try refresh(page)
+            if !scoped, page.hasKeyboardEvidence { return page }
+            if scoped, let destination = try enterScope(page) { return destination }
         }
         guard !page.searchKey, page.frame.searchHint == nil, try page.searchField() == nil,
               !page.frame.elements.contains(where: { $0.isEditor && $0.focused }) else { return page }
@@ -94,15 +105,23 @@ extension TaskExecution {
             try remember(page, controller: controller)
             return try openSearch(entry, on: page)
         }
-        if let criteria = controller?.criteria, criteria.scopeTitle != nil || !criteria.searchScopes.isEmpty {
-            throw TaskTarget.searchScope
+        if scoped { throw TaskTarget.searchScope }
+        guard let entry = try page.searchEntry(history: searchEntries) else { return page }
+        return try enterSearchBar(entry, on: page)
+    }
+
+    private func enterSearchBar(_ entry: TaskTarget, on page: TaskPage) throws -> TaskPage {
+        if !page.needsSearchFocus(at: entry.point) {
+            page.enteredSearchBar = true
+            return page
         }
-        guard let entry = try page.searchEntry() else { return page }
-        return try openSearch(entry, on: page)
+        let next = try openSearch(entry, on: page)
+        searchEntries.record(entry, from: page, to: next)
+        return next
     }
 
     func query(_ step: TaskStep, on initial: TaskPage) throws -> TaskQueryResult {
-        if let input = controller?.composition, input.step.text == step.text, step.before == nil {
+        if let input = controller?.composition, input.continues(step) {
             let page = try finishComposition(input, on: initial)
             return try submitIfNeeded(step, on: page)
         }
@@ -114,25 +133,29 @@ extension TaskExecution {
         }
         let choice = controller?.lookupChoice(for: step, pending: pending)
         if let destination = initial.shortcut(to: choice) { return destination }
-        let page = try searchSurface(initial)
+        let page = try searchSurface(initial, for: step)
         if page !== initial, let destination = page.shortcut(to: choice) { return destination }
+        // A semantic lookup may have landed on a list instead of an input
+        // surface. Give the planner the actual destination and issue no new
+        // navigation there. Explicit commands do not enter this resolver.
+        if !page.enteredSearchBar, !page.hasKeyboardEvidence, page.searchEditorHint == nil {
+            throw TaskPage.noSearch
+        }
         return try beginQuery(step, on: page, choice: choice)
     }
 
     private func beginQuery(_ step: TaskStep, on initial: TaskPage, choice: TaskStep?) throws -> TaskQueryResult {
-        guard let item = try initial.searchField() ?? initial.frame.elements.first(where: { $0.isEditor && $0.focused })
-        else { throw TaskPage.noSearch }
+        let item = initial.searchEditorHint
         // A semantic search can submit the exact current text. Explicit edits
         // (before, live or literal input) always write, including equal text.
         // Never substitute a history row or an app completion for a command.
         if step.submit, step.before == nil, controller?.criteria.literalInput != true,
-           item.focused, item.value?.utf8.elementsEqual(step.text.utf8) == true {
+           item?.focused == true, item?.hasExactValue(step.text) == true {
             return try submitIfNeeded(step, on: initial)
         }
         let (ready, editor) = try readyToEdit(item, on: initial)
         if ready !== initial, let destination = ready.shortcut(to: choice) { return destination }
-        let prior = step.before ?? editor.value ?? ""
-        let page = try fill(step, field: editor, before: prior, on: ready)
+        let page = try fill(step, field: editor, on: ready)
         return try submitIfNeeded(step, on: page)
     }
 
@@ -160,30 +183,43 @@ extension TaskExecution {
             }
             if attempt == 0 { page = try refresh(page) }
         }
-        throw IPhoneUseError("task_query_unconfirmed", "Inspect the search results. Do not repeat the query.")
+        throw IPhoneUseError("task_query_unconfirmed", "Inspect the current view and the intended destination.")
     }
 
-    private func fill(_ step: TaskStep, field: TaskElement, before: String, on page: TaskPage) throws -> TaskPage {
+    private func fill(_ step: TaskStep, field: TaskElement?, on page: TaskPage) throws -> TaskPage {
         var source = page
         var target = field
+        var before = step.before ?? field?.completeValue
         var edited: TaskPage
         do {
             edited = try edit(step, before: before, in: field, page: page)
         } catch let failure as IPhoneUseError {
-            guard canRecover(failure, from: page), let fresh = current,
-                  let rebound = try fresh.reboundSearchField(field, from: page) else { throw failure }
-            source = fresh
-            target = rebound
-            edited = try edit(step, before: before, in: rebound, page: fresh)
+            guard canRecover(failure, from: page), let fresh = current else { throw failure }
+            if let preferred = fresh.preferredEntry(for: step) {
+                source = try enterSearchBar(preferred, on: fresh)
+                target = source.searchEditorHint
+            } else {
+                let rebound = field.flatMap { try? fresh.reboundSearchField($0, from: page) }
+                guard rebound != nil || fresh.hasKeyboardEvidence else { throw failure }
+                (source, target) = try readyToEdit(rebound ?? fresh.searchEditorHint, on: fresh)
+            }
+            before = step.before ?? target?.completeValue
+            edited = try edit(step, before: before, in: target, page: source)
         }
         rememberSearchOrigin(on: source, editor: target)
         var proof = TaskSearchEdit(source: source, field: target, before: before, text: step.text)
         // The device owns initial encoding. Only reconstruct a pending spelling
         // from an actual raw-key receipt, never from a completed composition.
-        let keyboard = pendingSpelling(step, on: source)
+        // The native planner may have changed input sources and restored
+        // them. The pre-edit picture cannot describe a pending spelling then.
+        let rawKeys = lastFacts["inputSource"] == nil && lastFacts["composition"] == nil
+        // With no editor at either end there is no marked text to resume.
+        // A pre-edit layout alone must not interrupt an otherwise released edit.
+        let canResume = rawKeys && (target != nil || edited.searchEditorHint != nil)
+        let keyboard = canResume ? pendingSpelling(step, on: source) : nil
         let transaction = try proof.transaction(lastFacts, keystrokes: keyboard?.keys)
         // Some layouts identify themselves only after the first keys.
-        let inline = controller != nil && lastFacts["composition"] == nil && transaction == nil &&
+        let inline = controller != nil && rawKeys && transaction == nil &&
             needsLiteralChoice(step.text, proof: proof, page: edited)
         if let spelling = keyboard?.keys ?? (inline ? step.text : nil) {
             let input = TaskPendingComposition(step: step, edit: proof, spelling: spelling)
@@ -207,22 +243,23 @@ extension TaskExecution {
             && proof.markedEditor(on: page) != nil
     }
 
-    private func rememberSearchOrigin(on page: TaskPage, editor: TaskElement) {
-        guard controller != nil, editor.value == "", !page.frame.visual, !page.frame.interrupted else { return }
+    private func rememberSearchOrigin(on page: TaskPage, editor: TaskElement?) {
+        guard controller != nil, editor?.value == "", !page.frame.visual, !page.frame.interrupted else { return }
         memory.emptySearch(on: page.frame.observation)
         controller?.preserveSearchOrigin(page)
     }
 
-    private func edit(_ step: TaskStep, before: String, in field: TaskElement, page: TaskPage)
+    private func edit(_ step: TaskStep, before: String?, in field: TaskElement?, page: TaskPage)
         throws -> TaskPage {
-        var fields: TaskReply = ["text": step.text, "mode": before.isEmpty ? "insert" : "replace",
-                                 "expectedText": before]
+        // A query supplies the whole term. Unknown previous text is not an empty field.
+        var fields: TaskReply = ["text": step.text, "mode": before == "" ? "insert" : "replace"]
+        fields["expectedText"] = before
         if controller != nil || page.editingHint?.toolbar != nil { fields["taskSearchEdit"] = true }
         return try dispatchEdit(fields, step: step, field: field, before: before, from: page)
     }
 
-    private func dispatchEdit(_ fields: TaskReply, step: TaskStep, field: TaskElement,
-                              before: String, from page: TaskPage) throws -> TaskPage {
+    private func dispatchEdit(_ fields: TaskReply, step: TaskStep, field: TaskElement?,
+                              before: String?, from page: TaskPage) throws -> TaskPage {
         do {
             return try send("type", fields, from: page)
         } catch let failure as IPhoneUseError {

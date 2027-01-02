@@ -51,6 +51,46 @@ final class TaskSearchRecoveryTests: XCTestCase {
         XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
     }
 
+    func testKnownNonDispatchCanContinueOnKeyboardOnlyAfterEntryFocusOrEdit() throws {
+        for phase in ["entry", "focus", "edit"] {
+            let host = try TaskHarness()
+            let field = TaskHarness.row("Search", 60, role: "search_field", value: "", focused: phase == "edit")
+            let initial = host.frame(1, [phase == "entry" ? entry(67) : field])
+            var fresh = host.frame(2)
+            fresh.keyboard = true
+            fresh.partial = true
+            host.replies = try [
+                host.reply(initial), refusal(), host.reply(fresh),
+                host.reply(host.frame(3), source: "o2", facts: ["keyboardReleaseQueued": true])
+            ]
+            let result = try host.continuous(query())
+            XCTAssertEqual(result["ok"] as? Bool, true, phase)
+            XCTAssertEqual(host.calls, ["batch-inspect", phase == "edit" ? "type" : "tap", "batch-inspect", "type"])
+            XCTAssertEqual(host.fields.last?["reference"] as? String, "o2")
+            let attempts = try XCTUnwrap(result["stepAttempts"] as? [TaskReply])
+            XCTAssertEqual(attempts.last?["sent"] as? Int, 1)
+        }
+    }
+
+    func testNonDispatchedEditCanRefocusOnTheCurrentObservation() throws {
+        let host = try TaskHarness()
+        let moved = TaskHarness.row("Search", 210, role: "search_field", ref: "e4", value: "")
+        let draft = TaskHarness.row("Draft", 400, role: "text_view", value: "keep", focused: true)
+        var changed = host.frame(2, [draft, moved])
+        changed.keyboard = true
+        host.replies = try [
+            host.reply(host.frame(1, [field("")])), refusal(), host.reply(changed),
+            host.reply(host.frame(3, [field("")]), source: "o2", facts: ["contactReleaseQueued": true]),
+            host.reply(host.frame(4, [field("guide")]), source: "o3", facts: ["keyboardReleaseQueued": true])
+        ]
+        let result = try host.continuous(query())
+        XCTAssertEqual(result["ok"] as? Bool, true)
+        XCTAssertEqual(host.calls, ["batch-inspect", "type", "batch-inspect", "tap", "type"])
+        XCTAssertEqual(host.fields.first { $0["y"] != nil }?["y"] as? CGFloat, moved.center.y)
+        XCTAssertEqual(host.fields.last?["reference"] as? String, "o3")
+        XCTAssertEqual(host.fields.last?["text"] as? String, "guide")
+    }
+
     func testRefusedVisualEntryContinuesFromTheNewUnfocusedSearchBar() throws {
         let host = try TaskHarness()
         let line = TaskLine(text: "Search library", box: CGRect(x: 40, y: 60, width: 170, height: 22))

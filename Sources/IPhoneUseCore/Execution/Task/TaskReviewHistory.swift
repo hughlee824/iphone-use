@@ -7,6 +7,7 @@ struct TaskReviewHistory {
     private var sent: [String: Data] = [:]
     private var counts: [String: Int] = [:]
     private var pictures: [Data: String] = [:]
+    private var lastDestination: String?
 
     func previousImage(_ digest: Data) -> String? { pictures[digest] }
 
@@ -14,6 +15,33 @@ struct TaskReviewHistory {
         if let original = pictures[digest] { return original }
         pictures[digest] = id
         return nil
+    }
+
+    /// Expand only an explicit quotation in the final answer. One pass over
+    /// model output: a literal in a field is never reparsed as another citation.
+    func expandQuotes(in decision: inout TaskDecision) {
+        guard decision.outcome == .answer, decision.note.contains("{{") else { return }
+        var fields = [String: String]()
+        for source in Set(decision.sources) {
+            guard let data = sent[source], let page = try? jsonObject(data),
+                  let rows = page["readRows"] as? [TaskReply] else { continue }
+            for row in rows {
+                guard let id = row["id"] as? String, id.hasPrefix(source + ".r"),
+                      let values = row["fields"] as? [String] else { continue }
+                for (index, value) in values.enumerated() {
+                    fields["{{\(id).f\(index + 1)}}"] = value
+                }
+            }
+        }
+        let note = decision.note
+        var result = ""
+        var start = note.startIndex
+        for marker in note.matches(of: #/\{\{o[0-9]+\.r[0-9]+\.f[0-9]+\}\}/#) {
+            guard let text = fields[String(marker.output)] else { continue }
+            result += note[start..<marker.range.lowerBound] + text
+            start = marker.range.upperBound
+        }
+        decision.note = result + note[start...]
     }
 
     mutating func update(_ context: inout TaskReply) throws {
@@ -39,9 +67,11 @@ struct TaskReviewHistory {
             }
         }
         context["evidence"] = additions
+        appendNavigation(to: &context)
         appendVisits(to: &context)
         if !prior.isEmpty { context["priorEvidence"] = prior.sorted() }
-        for (key, field) in [("actions", "priorActionCount"), ("reading", "priorReadingCount"),
+        for (key, field) in [("actions", "priorActionCount"), ("inputEvents", "priorInputCount"),
+                             ("reading", "priorReadingCount"),
                              ("completed", "priorCompletedCount")] {
             guard let entries = context[key] as? [TaskReply] else { continue }
             if let count = counts[key], count > 0 {
@@ -50,6 +80,18 @@ struct TaskReviewHistory {
             }
             counts[key] = entries.count
         }
+    }
+
+    /// Navigation is a rolling window. Match its last destination, not
+    /// the previous array length, so a shift never hides a new visit.
+    private mutating func appendNavigation(to context: inout TaskReply) {
+        guard var route = context["navigationHistory"] as? TaskReply,
+              let visits = route["visits"] as? [TaskReply] else { return }
+        if let lastDestination, let prior = visits.lastIndex(where: { $0["to"] as? String == lastDestination }) {
+            route["visits"] = Array(visits.dropFirst(prior + 1))
+        }
+        lastDestination = visits.last?["to"] as? String
+        context["navigationHistory"] = route
     }
 
     /// These lists are append-only for one intent and one thread. Retain

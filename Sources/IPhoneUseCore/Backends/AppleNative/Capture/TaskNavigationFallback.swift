@@ -4,15 +4,18 @@ import Foundation
 /// already spent the transition window, take a new native observation with
 /// AX in parallel. This supplies evidence, never a stability or action proof.
 enum TaskNavigationFallback {
-    // Allows the 400 ms transition floor plus half a second for a packet.
-    static let firstFrameBudget: TimeInterval = 0.90
+    // Give a navigation stream two sampling windows after the transition
+    // floor. Reading has its own momentum policy and keeps its original budget.
+    static let firstFrameBudget: TimeInterval = PreviewTapRequest.tapFloor
+        + 2 * NativePostActionStability.Policy.previewWindow.span
+    static let readingBudget: TimeInterval = 0.90
 
     static func eligible(_ kind: PreviewActionKind, demand: AXDemand, elapsed: TimeInterval, error: String) -> Bool {
         kind == .tap && demand == .receipt && expired(elapsed, error)
     }
 
     static func reading(_ task: Bool, demand: AXDemand, elapsed: TimeInterval, error: String) -> Bool {
-        task && demand == .reading && expired(elapsed, error)
+        task && demand == .reading && elapsed >= readingBudget && expired(elapsed, error)
     }
 
     private static func expired(_ elapsed: TimeInterval, _ error: String) -> Bool {

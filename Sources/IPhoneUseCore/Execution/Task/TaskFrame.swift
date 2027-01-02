@@ -13,6 +13,7 @@ struct TaskElement: Codable {
     let rect: ScreenRect
     var identifier = ""
     var value: String?
+    var valueTruncated: Bool?
     var focused = false
     var state: String?
     var disabled = false
@@ -24,8 +25,14 @@ struct TaskElement: Codable {
     var clippedSection: String?
 
     var box: CGRect { rect.cgRect }
+    // Preserve the preview for reading. Only a complete value can describe an edit.
+    var completeValue: String? { valueTruncated == true ? nil : value }
     var isEditor: Bool { ["search_field", "text_field", "text_view"].contains(role) }
     var center: CGPoint { CGPoint(x: box.midX, y: box.midY) }
+
+    func hasExactValue(_ text: String) -> Bool {
+        completeValue?.utf8.elementsEqual(text.utf8) == true
+    }
 }
 
 /// Private, short-lived projection. Only an in-memory observation under the device
@@ -39,6 +46,8 @@ struct TaskFrame: Codable {
     let elements: [TaskElement]
     // Optional text from the same compact document. Never included in elements or hit testing.
     var axPassages: [String]?
+    var textRows: [TaskTextRow]?
+    var navigationTitles: [String]?
     var searchHint: TaskSearchAccessory?
     var searchEcho: TaskSearchAccessory?
     var visualLease: String?
@@ -85,7 +94,9 @@ struct TaskFrame: Codable {
         }
         let identity = quoted([session, String(display), meta["displayUniqueID"] as? String ?? "",
                                rotation, String(context.orientation)])
-        let rows = Self.visible(capture.nodes, on: context.screen.cgRect)
+        let selected = Set(capture.nodes.compactMap { $0.attributes["visible"] as? Bool == true ? $0.index : nil })
+        let layout = AXListContext(capture.nodes, selected: selected, screen: context.screen.cgRect)
+        let rows = Self.visible(capture.nodes, indices: selected, layout: layout, on: context.screen.cgRect)
         var result = Self(observation: id, screen: context.screen, display: identity, bundle: application(meta),
                           digest: Data(SHA256.hash(data: capture.screenshot)), elements: rows)
         result.recordLookupHints(capture.nodes)
@@ -119,7 +130,15 @@ struct TaskFrame: Codable {
         }
         result.launcherVisible = meta["visualHomeScreen"] as? Bool
         result.recordCaptureState(capture)
+        result.recordText(capture.nodes, layout: layout)
         return result
+    }
+
+    private mutating func recordText(_ nodes: [AXNode], layout: AXListContext) {
+        guard !visual, !interrupted, bundle != nil,
+              let text = TaskTextRow.project(nodes, layout: layout) else { return }
+        textRows = text.rows.isEmpty ? nil : text.rows
+        navigationTitles = Self.titles(text.titles, layout: layout, frame: self)
     }
 
     private mutating func recordVisualSource(_ meta: TaskReply) {
@@ -181,9 +200,8 @@ struct TaskFrame: Codable {
         return bundle
     }
 
-    private static func visible(_ nodes: [AXNode], on screen: CGRect) -> [TaskElement] {
-        let indices = Set(nodes.indices.filter { nodes[$0].attributes["visible"] as? Bool == true })
-        let layout = AXListContext(nodes, selected: indices, screen: screen)
+    private static func visible(_ nodes: [AXNode], indices: Set<Int>, layout: AXListContext,
+                                on screen: CGRect) -> [TaskElement] {
         let captions = TaskSearchCaption.project(nodes)
         let markers = TaskDisclosure.markers(nodes)
         return nodes.compactMap { node in
@@ -195,13 +213,15 @@ struct TaskFrame: Codable {
             }
             let state = node.attributes["textState"] as? String
             let text = state == "empty" ? "" : node.value.map { String(describing: $0) }
+            let preview = text?.prefix(512)
             let readable = !node.identifier.isEmpty && node.identifier.count <= 128
                 && node.attributes["externalProcessReference"] as? Bool == false
                 && node.attributes["candidateVisibilityUnknown"] as? Bool != true
                 && node.attributes["hidden"] as? Bool != true
             return TaskElement(ref: node.ref, role: node.role, label: String(node.label.prefix(768)),
                                rect: ScreenRect(box), identifier: String(node.identifier.prefix(200)),
-                               value: text.map { String($0.prefix(512)) },
+                               value: preview.map(String.init),
+                               valueTruncated: preview?.endIndex == text?.endIndex ? nil : true,
                                focused: node.attributes["keyboardFocus"] as? Bool == true, state: state,
                                disabled: node.enabled == false, parent: node.parent.map { "e\($0 + 1)" },
                                identity: node.nativeObject?.taskIdentity, searchCaption: captions[node.index],
@@ -259,6 +279,11 @@ extension TaskFrame {
         let encoder = JSONEncoder()
         var data = try encoder.encode(self)
         var visible = self
+        if data.count > limit, textRows != nil || navigationTitles != nil {
+            visible.textRows = nil
+            visible.navigationTitles = nil
+            data = try encoder.encode(visible)
+        }
         if data.count > limit, axPassages != nil {
             visible.axPassages = nil
             data = try encoder.encode(visible)

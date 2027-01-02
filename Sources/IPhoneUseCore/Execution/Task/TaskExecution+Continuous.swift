@@ -55,12 +55,12 @@ extension TaskExecution {
                 page = next
                 reason = nil
                 recoveredHere = false
-                if pending.isEmpty, !controller.proposed.isEmpty { continue }
+                if pending.isEmpty, !controller.proposed.isEmpty || controller.review?.outcome == .replan { continue }
             }
             guard let step = pending.first else { return }
             let firstAction = trace.count
             do {
-                page = try perform(step, on: page, controller: controller)
+                page = try attempt(step, on: page) { try perform(step, on: page, controller: controller) }
                 recoveredHere = false
             } catch let failure as IPhoneUseError {
                 guard let fresh = current else { throw failure }
@@ -68,7 +68,7 @@ extension TaskExecution {
                     try readOnlyReview(failure, on: fresh, controller: controller)
                     throw failure
                 }
-                let ownsRecovery = [.query, .read, .find, .gallery, .navigate, .choose].contains(step.kind)
+                let ownsRecovery = [.query, .read, .find, .locate, .gallery, .navigate, .choose].contains(step.kind)
                 if !recoveredHere, !ownsRecovery, canRecover(failure, from: page) {
                     // No dispatch. Resolve against a new view, including a fresh
                     // check for the goal already being visible after a scroll.
@@ -92,6 +92,9 @@ extension TaskExecution {
         let before = trace.count
         let next: TaskPage
         if step.kind == .query {
+            if let choice = pending.dropFirst().first, choice.stateDetail {
+                controller.navigation.see(page, lookingFor: choice.text)
+            }
             let result = try query(step, on: full(page))
             if let destination = result.destination {
                 // Only the choice ran. Do not claim a submission, attach a
@@ -164,18 +167,9 @@ extension TaskExecution {
             throw reason ?? IPhoneUseError("task_handoff", "Review the remaining goal and current observation")
         }
         if choice.outcome == .proceed { choice = TaskDecision(steps: proposal, note: choice.note) }
-        if choice.steps.isEmpty { return nil }
-        if pending.isEmpty, !controller.afterSelection.isEmpty,
-           choice.replace != .insert || choice.steps.contains(where: { $0.kind != .refresh }) {
-            pending = controller.afterSelection
-            controller.afterSelection = []
-        }
-        if choice.replace == .all { controller.afterSelection = [] }
-        pending = replacement(choice)
+        if choice.steps.isEmpty, choice.outcome != .replan { return nil }
+        schedule(choice, controller: controller)
         bindAddresses(count: choice.steps.count, to: reviewed)
-        for step in choice.steps where step.kind == .query && !controller.originalQueries.contains(step.text) {
-            controller.originalQueries.append(step.text)
-        }
         guard let latest = current else { throw Self.noFrame }
         try validate(latest)
         let firstReview = controller.entry == .delegated && completed.isEmpty && reason == nil
@@ -235,6 +229,12 @@ extension TaskExecution {
             }
             try remember(source, controller: controller, requestText: step.kind != .point,
                          reviewed: step.pointSource)
+            if step.stateDetail, resolved == nil {
+                let live = try detailPage(step, on: source, controller: controller)
+                let row = live.stateDestination(step.text)?.row
+                let target = try row.flatMap { try live.nativeTarget([$0], step: step) }
+                return try navigate(step, on: live, resolved: target)
+            }
             return try resolved.map { try navigate(step, on: source, resolved: $0) } ?? execute(step, on: source)
         }
         return try execute(step, on: page)
@@ -285,16 +285,18 @@ extension TaskExecution {
             let live = searchEvidence?.query == queryResult && searchEvidence?.live == true
             controller.preserveQuery(queryResult, on: page, live: live)
         }
-        if page.frame.hasKeys { return }
+        let keyboard = page.frame.hasKeys
+        if keyboard && (queryResult == nil || page.frame.textRows == nil) { return }
         var image = page.availableVision
         if let last = memory.pages.last, last["observation"] as? String == page.frame.observation {
             // An already running recognizer can add evidence on the same view.
             let recorded = (last["sources"] as? [String])?.contains("ocr") == true
             if image == nil || (recorded && last["fastReading"] as? Bool != true) { return }
-        } else if requestText && page.labels.isEmpty && image == nil && page.frame.visualReview != true {
+        } else if requestText && (page.labels.isEmpty || page.needsBodyText),
+                  image?.textAvailable != true && page.frame.visualReview != true {
             image = try? page.vision(wait: 0.6)
         }
-        memory.collect(page, vision: image, terms: [])
+        memory.collect(page, vision: image, terms: [], rowsOnly: keyboard)
         if let reviewed, controller.standalone, controller.deliveredImages.contains(reviewed.frame.observation),
            TaskReviewMemory.redundantPicture(page, after: reviewed) { return }
         if queryResult == nil { controller.preserve(page) }

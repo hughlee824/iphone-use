@@ -3,8 +3,7 @@ import Foundation
 import CoreFoundation
 
 struct DeviceAction {
-    static let operations =
-        ["tap", "double-tap", "long-press", "pinch", "swipe", "home", "focus", "clear", "type", "press"]
+    static let operations = StandardOperation.allCases.map(\.rawValue) + ["home", "focus", "clear"]
     let kind: String
     let expectedText: String?
     let searchSubmission: Bool

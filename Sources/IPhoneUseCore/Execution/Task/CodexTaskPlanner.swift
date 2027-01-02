@@ -130,9 +130,18 @@ final class CodexTaskPlanner: TaskPlanner {
         var receipt = (input["ax"] as? String).map(fingerprint) ?? [:]
         var history: [TaskReply] = []
         for page in input["evidence"] as? [TaskReply] ?? [] {
-            guard let id = page["observation"] as? String,
-                  let passages = page["axPassages"] as? [String], !passages.isEmpty else { continue }
-            history.append(["observation": id, "passages": passages.map(fingerprint)])
+            guard let id = page["observation"] as? String else { continue }
+            var entry: TaskReply = ["observation": id]
+            if let passages = page["axPassages"] as? [String], !passages.isEmpty {
+                entry["passages"] = passages.map(fingerprint)
+            }
+            if let rows = page["readRows"] as? [TaskReply], !rows.isEmpty {
+                entry["readRows"] = rows.compactMap { row -> TaskReply? in
+                    guard let key = row["id"] as? String, let fields = row["fields"] as? [String] else { return nil }
+                    return ["id": key, "fields": fields.map(fingerprint)]
+                }
+            }
+            if entry.count > 1 { history.append(entry) }
         }
         if !history.isEmpty { receipt["axHistory"] = history }
         return receipt

@@ -70,7 +70,8 @@ extension TaskEvidence {
     /// An ordinary document scan belongs exactly where the planner put it.
     mutating func beginSelection(_ route: TaskRoute, steps: inout [TaskStep]) {
         let specified = route.readEntries || route.itemCount != nil || !route.itemFields.isEmpty
-        let unbound = route.target == nil && !route.queries.isEmpty && steps.last?.kind == .read
+        let scan = steps.last?.kind == .read || steps.last?.kind == .locate
+        let unbound = route.target == nil && !route.queries.isEmpty && scan
         let deferred = unbound && specified ? steps.removeLast() : nil
         if specified {
             items = TaskItems(route, deferred: deferred)

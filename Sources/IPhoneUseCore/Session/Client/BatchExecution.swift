@@ -132,11 +132,13 @@ final class BatchExecution {
                               error?["message"] as? String ?? "Inspect progress before any new action")
     }
 
-    func refresh(after frame: BatchFrame, before cutoff: TimeInterval? = nil) throws -> BatchFrame {
+    func refresh(after frame: BatchFrame, before cutoff: TimeInterval? = nil,
+                 explicit: Bool = false) throws -> BatchFrame {
         try checkTime()
         var observed = try request("observe", ["includeBatchFrame": true])
         let projection = observed.removeValue(forKey: "batchFrame")
         latest = observed
+        if explicit { record("observe", reply: observed, result: observed["result"] as? Reply ?? [:]) }
         guard observed["ok"] as? Bool == true, let result = observed["result"] as? Reply,
               let ref = result["observation"] as? String, ref != frame.observation else {
             throw failure(observed, "batch_observation_failed")

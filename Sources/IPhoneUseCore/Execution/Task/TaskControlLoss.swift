@@ -16,7 +16,7 @@ enum TaskControlLoss: String {
             self = kind
             return
         }
-        guard reply["ok"] as? Bool == false, ["tap", "swipe", "type", "press"].contains(operation),
+        guard reply["ok"] as? Bool == false, let command = StandardOperation(rawValue: operation),
               let code = (reply["error"] as? TaskReply)?["code"] as? String else { return nil }
         if reply["outcome"] as? String == "not_dispatched" {
             guard Self.refusedBeforeInput(code, facts) else { return nil }
@@ -25,8 +25,8 @@ enum TaskControlLoss: String {
         }
         guard dispatch == .sentUnconfirmed, facts["cleanup"] == nil,
               facts["writeUncertain"] as? Bool != true,
-              facts[operation == "tap" || operation == "swipe"
-                  ? "contactReleaseQueued" : "keyboardReleaseQueued"] as? Bool == true else { return nil }
+              facts[command.keyboard ? "keyboardReleaseQueued" : "contactReleaseQueued"] as? Bool == true
+        else { return nil }
         if facts["pasteboard"] != nil {
             guard operation == "type", facts["pasteShortcutQueued"] as? Bool == true else { return nil }
             let paste = facts["pasteboard"] as? TaskReply ?? [:]

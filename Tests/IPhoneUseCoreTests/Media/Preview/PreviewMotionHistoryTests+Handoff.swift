@@ -16,10 +16,8 @@ extension PreviewMotionHistoryTests {
             queue.sync {}
         }
         let button = ScreenRect(CGRect(x: 100, y: 180, width: 60, height: 16))
-        let check: [String: Any] = ["captureSource": "instruments_screenshot",
-                                    "stage": "before_input", "inTime": true, "screenGuard": ["accepted": true]]
         let request = try XCTUnwrap(PreviewTapRequest(actionResult: ["hostCompletedUptime": 1.66,
-            "hostStartedUptime": 1.61, "contactReleaseQueued": true, "preInputChecks": [check]],
+            "hostStartedUptime": 1.61, "contactReleaseQueued": true, "transportStatus": "sent"],
             rotation: "rot0", context: context, ignoring: nil, protectedBounds: [button]))
         let region = try XCTUnwrap(request.regionForObservation {
             history.region(before: $0, rotation: request.rotation, context: request.context, now: request.release)
