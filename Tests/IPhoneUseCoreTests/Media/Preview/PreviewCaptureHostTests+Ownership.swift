@@ -171,6 +171,7 @@ extension PreviewCaptureHostTests {
         let client = try fixtureClient { request in
             let operation = request["op"] as? String
             if operation == "ping" { return ["ok": true, "result": ["captureGeneration": generation]] }
+            if operation == "status" { return ["ok": true, "result": ["preview": ["state": "stopped"]]] }
             XCTAssertEqual(request["captureGeneration"] as? String, generation)
             if operation == "preview-warm" { return self.refusal("native_media_busy", generation: original) }
             XCTAssertEqual(operation, "record-start", "No acquired resources need a release RPC")
@@ -186,6 +187,7 @@ extension PreviewCaptureHostTests {
             warmup.status["state"] as? String == "unavailable"
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [failed], timeout: 3), .completed)
+        XCTAssertEqual(warmup.status["failureCode"] as? String, "native_media_busy")
         XCTAssertThrowsError(try client.start(duration: 30)) {
             XCTAssertEqual(($0 as? ActionFailure)?.code, "device_locked")
         }

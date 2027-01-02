@@ -89,19 +89,20 @@ extension NativePostActionStabilityTests {
             })
     }
 
-    func testPreviewFloorUsesOnlyTheLastAcceptedPreflight() throws {
+    func testPreviewFloorTracksReleaseTimeIndependentlyOfEarlierChecks() throws {
         let check: [String: Any] = ["captureSource": "instruments_screenshot",
                                     "stage": "before_input", "inTime": true, "screenGuard": ["accepted": true]]
         var facts: [String: Any] = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true]
         func request() -> PreviewTapRequest? {
             PreviewTapRequest(actionResult: facts, rotation: "rot0", context: screenTestContext(), ignoring: nil)
         }
-        XCTAssertNil(request())
+        XCTAssertEqual(try XCTUnwrap(request()).earliestFirstPacket, 5.4, accuracy: 0.000_001)
         facts["preInputChecks"] = [check]
         XCTAssertEqual(try XCTUnwrap(request()).earliestFirstPacket, 5.4, accuracy: 0.000_001)
         facts["preInputChecks"] = [check, check.merging(["inTime": false]) { _, new in new }]
-        XCTAssertNil(request())
-        facts["preInputChecks"] = [check]
+        XCTAssertEqual(try XCTUnwrap(request()).earliestFirstPacket, 5.4, accuracy: 0.000_001)
+        facts["hostCompletedUptime"] = 8.0
+        XCTAssertEqual(try XCTUnwrap(request()).earliestFirstPacket, 8.4, accuracy: 0.000_001)
         facts["contactReleaseQueued"] = false
         XCTAssertNil(request())
     }

@@ -14,11 +14,8 @@ extension NativePreviewTests {
     }
 
     private func tapRequest(_ display: NativeDisplay, rotation: String = "rot0") throws -> PreviewTapRequest {
-        let check: [String: Any] = ["captureSource": "instruments_screenshot",
-                                    "stage": "before_input", "screenGuard": ["accepted": true],
-                                    "inTime": true]
         return try XCTUnwrap(PreviewTapRequest(actionResult: ["contactReleaseQueued": true,
-            "hostCompletedUptime": 1.0, "preInputChecks": [check]], rotation: rotation,
+            "hostCompletedUptime": 1.0, "transportStatus": "sent"], rotation: rotation,
             context: display.context, ignoring: nil))
     }
 

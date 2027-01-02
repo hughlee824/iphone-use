@@ -10,10 +10,7 @@ final class PreviewActionAdmissionTests: XCTestCase {
 
     func request(_ kind: PreviewActionKind, start: Double? = 4.7, end: CGPoint? = nil,
                  ignoring: ScreenRect? = nil) throws -> PreviewTapRequest {
-        let check: [String: Any] = ["captureSource": "instruments_screenshot",
-                                    "stage": "before_input", "screenGuard": ["accepted": true],
-                                    "inTime": true]
-        var facts: [String: Any] = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true, "preInputChecks": [check]]
+        var facts: TaskReply = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true, "transportStatus": "sent"]
         facts["hostStartedUptime"] = start
         let bounds = CoordinateGesture.actionRegions(start: button, end: end, screen: screen.screen.cgRect)
         return try XCTUnwrap(PreviewTapRequest(actionResult: facts, rotation: "rot0", context: screen,
@@ -25,28 +22,24 @@ final class PreviewActionAdmissionTests: XCTestCase {
         return nil
     }
 
-    func testTapFloorIsIndependentOfGuardSourceAndCaptureLatency() throws {
-        var check: [String: Any] = ["stage": "before_input", "screenGuard": ["accepted": true], "inTime": true]
-        func make(_ kind: PreviewActionKind) -> PreviewTapRequest? {
-            PreviewTapRequest(actionResult: ["hostCompletedUptime": 5.0, "contactReleaseQueued": true,
-                                             "preInputChecks": [check]], rotation: "rot0", context: screen,
-                              ignoring: nil, kind: kind)
-        }
-        XCTAssertNil(make(.tap))
-        check["captureSource"] = "unknown"
-        XCTAssertNil(make(.tap))
-        for source in ["preview_decoded_frame", "coredevice_screenshot", "instruments_screenshot"] {
-            check["captureSource"] = source
-            XCTAssertNil(make(.keyboard))
-            for latency: Double? in [nil, 45, 850] {
-                check["captureTimingsMs"] = latency.map { ["total": $0] }
-                XCTAssertEqual(try XCTUnwrap(make(.tap)).earliestFirstPacket, 5.4, accuracy: 0.000_001)
-                XCTAssertEqual(try XCTUnwrap(make(.swipe)).earliestFirstPacket, 5.0)
+    func testPostGestureSamplingNeverConsultsComparisonHistory() throws {
+        let sample: TaskReply = ["stage": "before_input", "screenGuard": ["accepted": true], "inTime": true,
+                                 "captureSource": "instruments_screenshot", "captureTimingsMs": ["total": 850]]
+        let history: [Any?] = [nil, [TaskReply](), [sample], [["captureSource": "unknown"]],
+                               [["inTime": false, "screenGuard": ["accepted": false]]], NSNull()]
+        for record in history {
+            var facts: TaskReply = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true,
+                                    "transportStatus": "sent"]
+            facts["preInputChecks"] = record
+            for kind: PreviewActionKind in [.tap, .swipe, .longPress, .doubleTap, .pinch] {
+                let post = try XCTUnwrap(PreviewTapRequest(actionResult: facts, rotation: "rot0",
+                    context: screen, ignoring: nil, kind: kind))
+                XCTAssertEqual(post.earliestFirstPacket, try request(kind).earliestFirstPacket)
+                XCTAssertTrue(post.validFloor)
             }
+            XCTAssertNil(PreviewTapRequest(actionResult: facts, rotation: "rot0", context: screen,
+                                           ignoring: nil, kind: .keyboard))
         }
-        check["screenGuard"] = ["accepted": false]
-        XCTAssertNil(make(.tap))
-        XCTAssertNil(make(.swipe))
     }
 
     func testDelegatedNavigationKeepsTransitionFloorAndSparseFrameBudget() throws {
@@ -57,18 +50,18 @@ final class PreviewActionAdmissionTests: XCTestCase {
         let copy = try JSONDecoder().decode(PreviewTapRequest.self, from: JSONEncoder().encode(receipt))
         XCTAssertTrue(copy.validFloor)
         XCTAssertEqual(copy.earliestFirstPacket, threshold)
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 5.9)
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 5.65, hasFrame: false), 5.65)
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 6.5)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 5.6)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 5.55, hasFrame: false), 5.55)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 5.6)
         for few in [[5.41, 5.42, 5.43], [5.41, 5.65], [5.2, 5.49, 5.68]] {
-            XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: few), 6.5)
+            XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: few), 5.6)
         }
         let moving = [5.41, 5.48, 5.56]
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: moving), 5.9)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: moving), 5.56)
         let early = [5.015, 5.04, 5.32, 5.38]
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: early + moving), 5.9)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: early + moving), 5.56)
         for short in [[5.42, 5.67], [5.41, 5.43, 5.44]] {
-            XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: early + short), 6.5)
+            XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: early + short), 5.6)
         }
         let ordinary = try request(.tap)
         XCTAssertEqual(ordinary.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true, times: moving), 6.5)
@@ -90,9 +83,9 @@ final class PreviewActionAdmissionTests: XCTestCase {
         XCTAssertEqual(request.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 6.5)
         request.searchReceipt = true
         let copy = try JSONDecoder().decode(PreviewTapRequest.self, from: JSONEncoder().encode(request))
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 5.9)
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 5.9)
-        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 5.7, hasFrame: false), 5.7)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: false), 5.6)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 6.5, hasFrame: true), 5.6)
+        XCTAssertEqual(copy.candidateDeadline(started: 5, cutoff: 5.45, hasFrame: false), 5.45)
     }
 
     func testKeyboardWindowRequiresCurrentDisplayAndRegistrationTime() throws {
@@ -161,17 +154,21 @@ final class PreviewActionAdmissionTests: XCTestCase {
     }
 
     func testUncertainOrMissingReleaseCannotEnterPreviewSelection() {
-        let check: [String: Any] = ["captureSource": "preview_decoded_frame", "stage": "before_input",
-                                    "screenGuard": ["accepted": true], "inTime": true]
         for kind: PreviewActionKind in [.tap, .swipe, .longPress, .doubleTap, .pinch] {
             var facts: [String: Any] = ["hostCompletedUptime": 5.0, "contactReleaseQueued": true,
-                                        "preInputChecks": [check], "transportStatus": "uncertain"]
+                                        "transportStatus": "uncertain"]
             XCTAssertNil(PreviewTapRequest(actionResult: facts, rotation: "rot0",
                                           context: screen, ignoring: nil, kind: kind))
             facts["transportStatus"] = "sent"
             facts["contactReleaseQueued"] = false
             XCTAssertNil(PreviewTapRequest(actionResult: facts, rotation: "rot0",
                                           context: screen, ignoring: nil, kind: kind))
+            facts["contactReleaseQueued"] = true
+            for invalid: Double? in [nil, 0, .nan, .infinity] {
+                facts["hostCompletedUptime"] = invalid
+                XCTAssertNil(PreviewTapRequest(actionResult: facts, rotation: "rot0",
+                                              context: screen, ignoring: nil, kind: kind))
+            }
         }
     }
 

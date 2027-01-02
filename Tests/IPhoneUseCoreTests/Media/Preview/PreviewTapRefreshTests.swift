@@ -54,11 +54,8 @@ extension NativePreviewTests {
     ) throws -> (PreviewTapSelection, ScreenContext) {
         let rect = CGRect(x: 0, y: 0, width: 12, height: 18)
         let context = ScreenContext(screen: ScreenRect(rect), scope: ScreenRect(rect), orientation: 0, keyboardCount: 0)
-        let check: [String: Any] = ["captureSource": "instruments_screenshot",
-                                    "stage": "before_input", "screenGuard": ["accepted": true],
-                                    "inTime": true]
         let request = try XCTUnwrap(PreviewTapRequest(actionResult: ["contactReleaseQueued": true,
-            "hostCompletedUptime": earlier.firstPacketAt - 0.41, "preInputChecks": [check]],
+            "hostCompletedUptime": earlier.firstPacketAt - 0.41, "transportStatus": "sent"],
             rotation: display.rotation, context: context, ignoring: nil))
         var pin = PreviewPinnedFrame(binding: preview.bindingGeneration, image: CIImage(color: .red).cropped(to: rect),
                                      completed: earlier.completedAt)
