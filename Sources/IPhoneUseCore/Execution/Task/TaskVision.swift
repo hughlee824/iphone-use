@@ -210,6 +210,7 @@ final class TaskPage {
     var confirmedEcho: TaskSearchAccessory?
     var editingHint: TaskSearchAccessory? { frame.searchHint ?? frame.searchEcho }
     var enteredSearch: TaskElement?
+    var enteredSearchBar = false
     lazy var nativeSearch = Result { try resolveSearchField() }
     var controlRestoredAfter: TaskControlLoss?
     private var waited: UInt64 = 0

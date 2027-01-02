@@ -14,6 +14,11 @@ struct TaskPendingComposition {
     var literal: Bool { spelling == step.text }
     var pinyin: Bool { !literal && spelling.utf8.allSatisfy { (97...122).contains($0) } }
 
+    func continues(_ next: TaskStep) -> Bool {
+        guard next.kind == .query, next.before == nil, next.text == step.text else { return false }
+        return true
+    }
+
     func marked(on page: TaskPage) -> TaskElement? {
         edit.markedEditor(on: page)
     }
@@ -31,7 +36,7 @@ struct TaskPendingComposition {
     // Spacing inserted by the IME identifies a spelling, never a committed
     // editor value. Selection is meaningful only after the whole run arrives.
     func remaining(in editor: TaskElement) -> Substring? {
-        guard let value = editor.value, value.hasPrefix(committed) else { return nil }
+        guard let value = editor.completeValue, value.hasPrefix(committed) else { return nil }
         let remaining = normalized(String(value.dropFirst(committed.count)))
         guard !remaining.isEmpty, spelling.hasSuffix(remaining),
               committed.isEmpty ? spelling == remaining : spelling != remaining else { return nil }
@@ -39,7 +44,7 @@ struct TaskPendingComposition {
     }
 
     func replacementValue(on page: TaskPage) -> String? {
-        guard committed.isEmpty, let raw = marked(on: page)?.value else { return nil }
+        guard committed.isEmpty, let raw = marked(on: page)?.completeValue else { return nil }
         let visible = normalized(raw)
         guard !corrections.contains(visible) else { return nil }
         // A complete, visibly reordered composition is a known result. A
@@ -50,7 +55,7 @@ struct TaskPendingComposition {
 
     func context(on page: TaskPage) -> TaskReply {
         var result: TaskReply = ["query": step.text, "committed": committed, "allowSuggestion": false,
-                                 "alreadyTyped": true, "canRetype": false, "submitAfterCommit": step.submit]
+                                 "alreadyTyped": true, "resumeSelectionOnly": true, "submitAfterCommit": step.submit]
         let keyboard = page.frame.inputKeyboard
         if awaitingClear { result["clearIssued"] = true }
         result["keyboardChoices"] = keyboard?.cells?.map(\.word) ?? keyboard?.choices.map(\.word)
@@ -75,7 +80,7 @@ extension TaskController {
     /// already been sent without suggesting a commit on the new page.
     func leaveComposition(on page: TaskPage, pending: [TaskStep]) {
         guard let input = composition, input.marked(on: page) == nil,
-              !pending.contains(where: { $0.kind == .query && $0.text == input.step.text }) else { return }
+              !pending.contains(where: input.continues) else { return }
         edits[input.step.text] = input.edit
         bypassedLookups.insert(input.step.text)
         composition = nil

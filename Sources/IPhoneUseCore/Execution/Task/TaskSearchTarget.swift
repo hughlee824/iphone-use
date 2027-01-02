@@ -32,14 +32,16 @@ extension TaskPage {
         return try? visualSearch(named: name)
     }
 
-    func visualSearch(named name: String? = nil) throws -> TaskTarget? {
+    func visualSearch(named name: String? = nil, history: SearchEntryHistory = SearchEntryHistory())
+        throws -> TaskTarget? {
         let visible = try vision().lines.filter { line in
             line.searchPrompt(in: frame.bounds, includeHint: true)
                 && (name.map { TaskString.contains(line.text, $0) } ?? true)
         }
-        return try TaskTarget.one(visible.compactMap {
-            let point = CGPoint(x: $0.box.midX, y: $0.box.midY)
-            return frame.bounds.contains(point) ? TaskTarget(point: point, source: "ocr", label: $0.text) : nil
-        })
+        let targets = visible.compactMap { line -> TaskTarget? in
+            let point = CGPoint(x: line.box.midX, y: line.box.midY)
+            return frame.bounds.contains(point) ? TaskTarget(point: point, source: "ocr", label: line.text) : nil
+        }
+        return try TaskTarget.one(history.ranked(targets, on: frame))
     }
 }

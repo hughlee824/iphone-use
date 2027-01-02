@@ -60,7 +60,7 @@ extension TaskExecution {
             guard let step = pending.first else { return }
             let firstAction = trace.count
             do {
-                page = try perform(step, on: page, controller: controller)
+                page = try attempt(step, on: page) { try perform(step, on: page, controller: controller) }
                 recoveredHere = false
             } catch let failure as IPhoneUseError {
                 guard let fresh = current else { throw failure }

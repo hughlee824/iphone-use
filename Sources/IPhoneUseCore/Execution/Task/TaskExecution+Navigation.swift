@@ -20,6 +20,8 @@ extension TaskExecution {
                 ?? source.selection(step, decision: step.selectedFrom ?? controller?.decisionFrame)
             return try open(target, on: source)
         case .query: return try query(step, on: full(page)).page
+        case .type, .press, .swipe, .pinch, .doubleTap, .longPress:
+            return try executeCommand(step, on: page)
         case .navigate, .choose: return try navigate(step, on: full(page))
         case .find, .read, .gallery: return try read(step, on: page)
         }
@@ -65,7 +67,7 @@ extension TaskExecution {
         }
         if target == nil, resultsOnly, page.frame.elements.contains(where: { $0.searchCaption != nil }) {
             controller?.repairHint = "The visible match is autocomplete, not a result. No choice sent. " +
-                "Use the current screen to finish the search without retyping or repeating Return."
+                "Use the current screen to decide how to reach the intended results."
         }
         guard let target else { throw TaskTarget.missing }
         do {
@@ -157,7 +159,7 @@ extension TaskExecution {
                 return evidence.reason == "terms"
             }
             return found(on: next) && !found(on: prior)
-        case .gallery, .select, .point, .refresh: return false
+        case .gallery, .select, .point, .refresh, .type, .press, .doubleTap, .longPress, .swipe, .pinch: return false
         }
     }
 

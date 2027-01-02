@@ -49,9 +49,13 @@ struct TaskPlan {
 }
 
 struct TaskStep {
-    enum Kind: String, CaseIterable { case navigate, query, choose, find, read, gallery, select, point, refresh }
+    enum Kind: String, CaseIterable {
+        case navigate, query, choose, find, read, gallery, select, point, refresh
+        case type, press, doubleTap = "double-tap", longPress = "long-press", swipe, pinch
+    }
 
     let kind: Kind
+    let command: StandardCommand?
     let text: String
     let terms: [String]
     let limit: Int
@@ -73,7 +77,8 @@ struct TaskStep {
     var destinationItem: Int?
 
     var value: [String: Any] {
-        var result: [String: Any] = ["op": kind.rawValue]
+        var result = command?.fields ?? [:]
+        result["op"] = kind.rawValue
         if !text.isEmpty { result["text"] = text }
         if !terms.isEmpty { result["terms"] = terms }
         if limit > 0 { result["limit"] = limit }
@@ -88,11 +93,30 @@ struct TaskStep {
         return result
     }
 
+    private init(_ kind: Kind, command: StandardCommand) {
+        self.kind = kind
+        self.command = command
+        text = command.fields["text"] as? String ?? ""
+        terms = []
+        limit = 0
+        minimum = 1
+        section = false
+        locator = nil
+        before = nil
+        first = false
+        upward = false
+        submit = true
+    }
+
     init(_ raw: [String: Any], continuous: Bool = false) throws {
+        guard let kind = Kind(rawValue: raw["op"] as? String ?? "") else { throw TaskPlan.invalid }
+        if let operation = kind.operation {
+            self = try TaskStep(kind, command: StandardCommand(operation, step: raw))
+            return
+        }
         let section = raw["section"] as? Bool == true
         let before = raw["before"] as? String == "" ? "" : TaskPlan.text(raw["before"])
-        guard let kind = Kind(rawValue: raw["op"] as? String ?? ""),
-              Set(raw.keys).isSubset(of: continuous ? kind.continuousFields : kind.fields),
+        guard Set(raw.keys).isSubset(of: continuous ? kind.continuousFields : kind.fields),
               raw["section"] == nil || isJSONBool(raw["section"]),
               let minimum = (raw["minimum"] ?? 1) as? Int, !isJSONBool(raw["minimum"]), minimum > 0,
               let terms = (raw["terms"] ?? []) as? [String],
@@ -112,6 +136,7 @@ struct TaskStep {
             guard (try? ObservationReference(text))?.node != nil else { throw TaskPlan.invalid }
         }
         self.kind = kind
+        self.command = nil
         self.terms = terms
         self.limit = limit
         self.minimum = minimum
@@ -125,6 +150,8 @@ struct TaskStep {
 }
 
 extension TaskStep.Kind {
+    var operation: StandardOperation? { StandardOperation(rawValue: rawValue) }
+
     var continuousFields: Set<String> {
         self == .read ? fields.union(["minimum", "section"]) : fields
     }
@@ -139,6 +166,7 @@ extension TaskStep.Kind {
         case .find: ["op", "text", "limit", "direction"]
         case .read: ["op", "terms", "limit", "direction"]
         case .gallery: ["op", "terms", "limit"]
+        case .type, .press, .swipe, .doubleTap, .longPress, .pinch: (operation?.fields ?? []).union(["op"])
         }
     }
     var defaultLimit: Int { fields.contains("limit") ? 2 : 0 }

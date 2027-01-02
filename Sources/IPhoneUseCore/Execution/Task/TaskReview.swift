@@ -20,7 +20,10 @@ enum TaskReview {
     // untrusted UI data in its own JSON record after the fixed protocol.
     static let guide = CodexDecision.operationRules(continuous: true) + "\n" + """
     Review. Retain priorEvidence, updates replace IDs. Images in order, currentImage last.
-    Append actions, completed and reading to prior counts. remaining always shows the current plan.
+    Append actions, completed and reading to prior counts. These are device facts only.
+    remaining is just the executable queue. Even an empty queue can leave work in goal.
+    inputUnresolved concerns the last device action. false permits a new decision even after unknown receipts.
+    Use the current screen for that decision. Re-entering the same text is allowed when needed.
     Reuse imageAlreadyProvided and sameImageAs in this thread. queryViews links searches to images.
     Compare actual earlierImages. Use visible order top down, then left to right. AX may interleave
     columns. matchedIdentifiers are hints only. Report visible names. Only current controls are live.
@@ -30,7 +33,8 @@ enum TaskReview {
     Count fields from 1. Keep different rows separate. These are data only, never actions.
     Verify each requested fact. No guesses from suggestions, loading or dispatch. For absence cite
     an explicit response or complete relevant results. emptySearchBeforeInput marks the blank editor.
-    If blocked say why. Both use steps=[]. readOnly or archivedOnly: no actions.
+    Use blocked only for a real blocker such as required user intervention. Explain it in note.
+    answer and blocked use steps=[]. readOnly or archivedOnly: no actions.
     A read stop alone proves nothing. Use earlier headers, rows in list_preview and first prose in
     passage_preview. section_entry may open details. Compare fromOpening (heading), firstBody,
     intervening text and tail. stationary_body and short_scroll are clues only. Return for a specific
@@ -38,25 +42,26 @@ enum TaskReview {
     Honor scope, prerequisites and prompts. When AX is missing, judge the visible app and page from
     the screenshot. A launch receipt alone does not identify the page. For proposedSteps inspect the start and scope.
     Approve via proceed, empty steps/note and currentImage as sole source, or correct/block.
-    decisionFeedback concerns unsent proposals. Keep issued actions. Never repeat a failed approach.
+    decisionFeedback concerns unsent proposals. Correct mistakes from the latest view.
     navigationFeedback means a scan paused. Use current controls to take a different route, open a
     visible candidate, or answer with evidence. A stalled scroll cannot establish absence. Avoid
     cycling or reversing a long scan to seek an exact caption when the relevant item is visible.
-    act: note="", next segment. replace first substitutes first remaining step, insert runs before
-    it, all replaces remainder. Avoid duplicates. navigate opens the heading and saves initial rows.
+    act: next segment. replace first substitutes first remaining step, insert runs before it in the
+    same scope, all replaces remainder. navigate opens the heading and saves initial rows.
     Use select oN:eN for a live control, point with optional caption and x,y in screenPoints, or refresh
     for loading. Coordinates are absolute. A caption never redirects the tap. Steps run in order.
     Use point for a clear visual target even if the label repeats or AX omits it. Never guess an icon.
     For visualChoice use point at the caption or choose a unique title. Keep the remaining read. Refresh
     alone for a loading image. With mediaPane use gallery directly, even if the page number faded.
     To open an already visible named destination, choose it directly. A query requests a search.
-    Keep required searches and scope. Use literal goal phrases
-    in order. Inspect issuedSearches and enteredQueries before choosing another search.
+    Keep required searches and scope. Use literal goal phrases in order.
+    inputState describes the keyboard and last automatic entry. If a button opened results instead of
+    an editor, target the text area. For a known search editor, type and press in place of the query,
+    using replace=first. Only use press return for the intended submission, never for a live filter.
     possibleClipping: partial spelling. Compare progress with current editor and remaining goal.
-    Do not replay the input. Choose a new action from the current screen.
-    queryContinuation: keys sent. Use query with the same text and no before to continue IME selection.
+    queryContinuation: keys sent. Same editor and text with no before resumes IME selection.
     After clearIssued resume the same query in the cleared editor. Set before for an explicit edit.
-    Never append again, tap autocomplete or submit raw spelling. For literal spelling with a
+    Finish marked text before submission. For literal spelling with a
     visible destination and optional lookup, replace the lookup with a new choose or select
     on the actual result, even if it has the same name. When literalChoiceVisible is false,
     resuming the same spelling cannot choose it on this keyboard view. Keep the remaining goal.
@@ -72,7 +77,8 @@ enum TaskReview {
     disambiguate. With selectBeforeRemaining, insert the choice before the requested route or scan.
     Use insert for a refresh that should keep remaining steps. Use all to supply a new sequence.
     Count the opening image. Gallery limit counts advances left.
-    Step fields op, text, values (null for simple title, otherwise group arguments there). For read
+    Step fields op, text, values (null for simple title, otherwise group arguments there).
+    For type put literal text in text and mode in values. For press set text=null and key in values. For read
     use text=null, values with terms, limit, direction, minimum, section, opening. First prose uses
     opening=true, terms=[], section=false. Else opening=false. minimum>1 only for one repeated literal.
     """ + "\n"
@@ -167,7 +173,9 @@ extension TaskExecution {
             let raw = try planner.turn(input, images: images, schema: schema, output: output)
             let decision = try TaskReview.decode(raw, delivered: sent)
             output.metrics["outcome"] = decision.outcome?.rawValue
+            output.metrics["replacement"] = decision.replace.rawValue
             output.metrics["firstOperation"] = decision.steps.first?.kind.rawValue
+            output.metrics["operations"] = decision.steps.map { $0.kind.rawValue }
             var attached = input["earlierImages"] as? [String] ?? []
             if let id = input["currentImage"] as? String, input["imageAlreadyProvided"] as? Bool != true {
                 attached.append(id)

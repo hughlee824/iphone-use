@@ -39,6 +39,7 @@ final class TaskController {
     var issued = Set<String>()
     var bypassedLookups = Set<String>()
     var edits: [String: TaskSearchEdit] = [:]
+    var literalEdit: (query: String, observation: String)?
     var composition: TaskPendingComposition?
     var review: TaskDecision?
     private(set) var plannerTiming: [TaskReply] = []

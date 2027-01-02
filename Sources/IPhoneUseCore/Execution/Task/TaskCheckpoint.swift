@@ -14,7 +14,7 @@ struct TaskCheckpoint {
     }
 
     static let expired = IPhoneUseError("task_resume_expired",
-        "This decision no longer belongs to the current page. Inspect the latest screen without replaying input.")
+        "This decision no longer belongs to the current page. Choose the next action from the latest screen.")
 }
 
 struct TaskCorrection {

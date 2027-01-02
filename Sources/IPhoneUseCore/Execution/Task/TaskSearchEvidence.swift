@@ -59,7 +59,7 @@ struct TaskSearchEvidence {
     }
 
     mutating func context(on page: TaskPage) -> TaskReply? {
-        guard let field = try? page.searchField(), field.value == query else { return nil }
+        guard let field = try? page.searchField(), field.completeValue == query else { return nil }
         return ["query": query, "observation": page.frame.observation, "live": live, "hint": signal(on: page).rawValue]
     }
 }
@@ -85,7 +85,7 @@ extension TaskExecution {
         guard !step.submit, controller.standalone, pending.count == 1, !lastInputUnresolved,
               justEdited,
               lastFacts["afterObservationID"] as? String == page.frame.observation,
-              (try? page.searchField())?.value == step.text else { return page }
+              (try? page.searchField())?.completeValue == step.text else { return page }
         switch searchEvidence?.signal(on: page) {
         case .loading, .noResponseDetected, .priorTextOnly: return try refresh(page, for: .searchResult)
         default: return page

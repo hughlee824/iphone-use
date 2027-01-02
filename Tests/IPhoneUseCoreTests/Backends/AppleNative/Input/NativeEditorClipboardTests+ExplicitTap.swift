@@ -60,6 +60,47 @@ extension NativeEditorClipboardTests {
         XCTAssertEqual(clipboard.writes, 0)
     }
 
+    func testDelegateReviewSendsLiteralEditAndReturnWithoutAXEditorOrFocus() throws {
+        let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
+        let reader = try editorWorker(keyboard: """
+            value.pop('textResponder')
+            for child in children[:2]:
+                child['attributes'].update({'5004':'UILabel', '2004':0})
+            """)
+        let host = try makeHost(reader, clipboard: clipboard, transport: transport)
+        let capture = try host.backend.observe()
+        XCTAssertNil(AXNode.keyboardFocus(in: capture.nodes))
+        XCTAssertFalse(capture.nodes.contains { ["text_field", "text_view", "search_field"].contains($0.role) })
+        let ref = try XCTUnwrap(host.observations.store(capture)["observation"] as? String)
+        let controller = try TaskController(entry: .delegated, fields: ["goal": "Search for x"])
+        let planner = TaskPlannerStub()
+        planner.decisions = [
+            try TaskReview.decode("""
+                {"outcome":"act","replace":"all","sources":[],"note":"","steps":[
+                  {"op":"type","text":"x","values":{"mode":"insert"}},
+                  {"op":"press","text":null,"values":{"key":"return"}}]}
+                """, delivered: []),
+            TaskDecision(steps: [], note: "Inspect results", outcome: .answer)
+        ]
+        var calls: [String] = []
+        let run = TaskExecution(session: host.config.session, plan: controller.plan, planner: planner) { action, args in
+            calls.append(action)
+            return try self.issue(host, action, args)
+        }
+        run.controller = controller
+        let result = run.run(reference: ref)
+        XCTAssertEqual(result["ok"] as? Bool, true, String(describing: result["error"]))
+        XCTAssertEqual(calls, ["batch-inspect", "type", "press"])
+        XCTAssertEqual(planner.contexts.count, 2)
+        XCTAssertEqual(Set(transport.destinations), [761])
+        XCTAssertEqual(clipboard.writes, 0)
+        XCTAssertEqual(run.trace.compactMap { $0["keyboardReleaseQueued"] as? Bool }, [true, true])
+        XCTAssertEqual(run.trace.first?["charactersQueued"] as? Int, 1)
+        XCTAssertEqual(run.trace.first?["afterObservationID"] as? String,
+                       run.trace.last?["sourceObservationID"] as? String)
+        XCTAssertEqual(run.attempts.compactMap { $0["sent"] as? Int }, [1, 1])
+    }
+
     func testExplicitTapAndTypeSendOneContactAndOneKeyInOrderWithoutFocusEcho() throws {
         let clipboard = TouchPasteTestIO(), transport = KeyboardTransport()
         let host = try buttonHost(clipboard, transport)

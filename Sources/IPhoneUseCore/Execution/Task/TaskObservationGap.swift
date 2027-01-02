@@ -53,10 +53,10 @@ extension TaskExecution {
             (trace.last?["error"] as? TaskReply)?["code"] as? String == "native_ime_selection":
             // Read the editor only. The original dispatch is still unresolved.
             return lastFacts["keyboardReleaseQueued"] as? Bool == true && lastFacts["pasteboard"] == nil
-        case "tap", "swipe", "press", "type":
-            let release = operation == "tap" || operation == "swipe" ? "contactReleaseQueued" : "keyboardReleaseQueued"
+        default:
+            guard let command = StandardOperation(rawValue: operation) else { return false }
+            let release = command.keyboard ? "keyboardReleaseQueued" : "contactReleaseQueued"
             return lastFacts["transportStatus"] as? String == "sent" && lastFacts[release] as? Bool == true
-        default: return false
         }
     }
 

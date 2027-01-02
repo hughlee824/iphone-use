@@ -22,12 +22,13 @@ extension TaskExecution {
             let fresh = try afterRefusedTap(refusal, on: page)
             // An entry seen in the screenshot can become a real editor in the
             // refreshed tree. Let beginQuery handle focus and editing once.
-            let editor = try fresh.searchField()
-            if editor != nil, !scoped, controller?.criteria.scopeTitle == nil {
+            let editor = fresh.searchEditorHint
+            if editor != nil || fresh.hasKeyboardEvidence, !scoped, controller?.criteria.scopeTitle == nil {
                 if let controller { try requireContext(controller.gate, on: fresh) }
                 return fresh
             }
-            let rebound = try scoped ? fresh.scopedEntry(controller?.criteria ?? TaskCriteria()) : fresh.searchEntry()
+            let rebound = try scoped ? fresh.scopedEntry(controller?.criteria ?? TaskCriteria())
+                : fresh.searchEntry()
             guard !fresh.frame.hasKeys, fresh.frame.searchHint == nil,
                   editor == nil, let target = rebound,
                   TaskString.key(entry.label) == TaskString.key(target.label) else { throw refusal }

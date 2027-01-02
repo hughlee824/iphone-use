@@ -123,7 +123,7 @@ extension TaskExecution {
 
 struct TaskComposition {
     static let unconfirmed = IPhoneUseError("task_query_unconfirmed",
-                                            "Inspect the marked text and candidate list. Do not repeat input.")
+                                            "Inspect the marked text and candidate list for this editor.")
     typealias Action = KeyboardSelection.Action
     let action: Action
     let word: String
