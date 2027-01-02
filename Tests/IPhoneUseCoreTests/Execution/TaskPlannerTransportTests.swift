@@ -36,7 +36,7 @@ final class TaskPlannerTransportTests: XCTestCase {
         let flags = try XCTUnwrap(fields["flags"] as? TaskReply)
         let items = try XCTUnwrap(flags["items"] as? TaskReply)
         XCTAssertEqual(items["enum"] as? [String],
-                       ["idle", "literalInput", "live", "afterSelection", "lookupIfMissing"])
+                       ["idle", "literalInput", "live", "afterSelection", "lookupIfMissing", "stateDetail"])
     }
 
     func testCompactIntentOnlyRequestsInspectionForAnExplicitFlag() throws {

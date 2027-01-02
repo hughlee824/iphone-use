@@ -172,7 +172,7 @@ extension TaskExecution {
             pending.append(inherited)
             if let index = completed.indices.last { completed[index]["continuation"] = "entry_read" }
         }
-        let reading = pending.first?.kind == .read
+        let reading = pending.first?.kind == .read || pending.first?.kind == .locate
         guard receipt.readingSurfaceAvailable, pending.isEmpty || reading else { return receipt }
         var landing = receipt
         let updating = receipt.awaitingBody

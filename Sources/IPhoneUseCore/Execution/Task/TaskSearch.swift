@@ -89,9 +89,11 @@ extension TaskExecution {
         var page = initial
         let scoped = controller?.criteria.scopeTitle != nil || controller?.criteria.searchScopes.isEmpty == false
         if page.enteredSearchBar || page.searchKey || (!scoped && page.frame.hasKeys) { return page }
+        if scoped, let destination = try enterScope(page) { return destination }
         if controller != nil, page.frame.deferredSearchEditor, try page.searchField() == nil {
             page = try refresh(page)
             if !scoped, page.hasKeyboardEvidence { return page }
+            if scoped, let destination = try enterScope(page) { return destination }
         }
         guard !page.searchKey, page.frame.searchHint == nil, try page.searchField() == nil,
               !page.frame.elements.contains(where: { $0.isEditor && $0.focused }) else { return page }

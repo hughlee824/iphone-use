@@ -46,6 +46,13 @@ enum TaskReview {
     navigationFeedback means a scan paused. Use current controls to take a different route, open a
     visible candidate, or answer with evidence. A stalled scroll cannot establish absence. Avoid
     cycling or reversing a long scan to seek an exact caption when the relevant item is visible.
+    location records describe the route, search progress and evidence, never a final answer.
+    navigationHistory adds new visits to the earlier path. Prefer a matching value and parent
+    over a title alone. Resolve controls on the current page using current references.
+    menuStates show how a document control changed. For document_menu use the current view's
+    find or outline affordances before a long scan. Avoid toggling back through tried modes.
+    Use the passage image together with its heading. A count, caption or empty filter alone
+    cannot establish a fact or absence. At an outline choose a relevant heading before scrolling.
     act: next segment. replace first substitutes first remaining step, insert runs before it in the
     same scope, all replaces remainder. navigate opens the heading and saves initial rows.
     Use select oN:eN for a live control, point with optional caption and x,y in screenPoints, or refresh

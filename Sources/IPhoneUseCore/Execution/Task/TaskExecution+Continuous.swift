@@ -68,7 +68,7 @@ extension TaskExecution {
                     try readOnlyReview(failure, on: fresh, controller: controller)
                     throw failure
                 }
-                let ownsRecovery = [.query, .read, .find, .gallery, .navigate, .choose].contains(step.kind)
+                let ownsRecovery = [.query, .read, .find, .locate, .gallery, .navigate, .choose].contains(step.kind)
                 if !recoveredHere, !ownsRecovery, canRecover(failure, from: page) {
                     // No dispatch. Resolve against a new view, including a fresh
                     // check for the goal already being visible after a scroll.
@@ -92,6 +92,9 @@ extension TaskExecution {
         let before = trace.count
         let next: TaskPage
         if step.kind == .query {
+            if let choice = pending.dropFirst().first, choice.stateDetail {
+                controller.navigation.see(page, lookingFor: choice.text)
+            }
             let result = try query(step, on: full(page))
             if let destination = result.destination {
                 // Only the choice ran. Do not claim a submission, attach a
@@ -235,6 +238,12 @@ extension TaskExecution {
             }
             try remember(source, controller: controller, requestText: step.kind != .point,
                          reviewed: step.pointSource)
+            if step.stateDetail, resolved == nil {
+                let live = try detailPage(step, on: source, controller: controller)
+                let row = live.stateDestination(step.text)?.row
+                let target = try row.flatMap { try live.nativeTarget([$0], step: step) }
+                return try navigate(step, on: live, resolved: target)
+            }
             return try resolved.map { try navigate(step, on: source, resolved: $0) } ?? execute(step, on: source)
         }
         return try execute(step, on: page)

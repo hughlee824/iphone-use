@@ -118,7 +118,8 @@ struct TaskReadingEvidence {
     /// A read can end on this observation before starting recognition.
     /// No permission to act follows from a matching word or identifier.
     mutating func scanAX(_ page: TaskPage, openingList: Bool = false) -> [TaskReadIdentity] {
-        guard step.kind == .read, !step.section, !step.terms.isEmpty, !page.frame.visual else { return [] }
+        guard step.kind == .read, !step.locatingPassage, !step.section, !step.terms.isEmpty, !page.frame.visual
+        else { return [] }
         if step.minimum > 1 {
             guard page.continuous else { return [] }
             condition.recordRows(on: page)
@@ -158,6 +159,21 @@ struct TaskReadingEvidence {
             if !step.terms.isEmpty && condition.ready { reason = "terms" }
             return
         }
+        if step.locatingPassage {
+            let passage = TaskPassage(page, image: image, terms: step.terms)
+            if passage.hit != nil { reason = "passage" }
+            if passage.offersNavigation || passage.entry != nil { reason = "outline" }
+        } else {
+            recordEvidence(page, image: image)
+        }
+        if reason == nil, let previous {
+            let pause = boundary.scan(previous, image, upward: step.upward, reading: true)
+            if page.frame.stable || page.frame.readingQuiet { reason = pause }
+        }
+        previous = image
+    }
+
+    private mutating func recordEvidence(_ page: TaskPage, image: TaskVision) {
         let lines = (page.labels + image.lines).filter {
             $0.confidence >= 0.5 && $0.box.midY > image.height * 0.10 && $0.box.midY < image.height * 0.93
         }
@@ -170,15 +186,10 @@ struct TaskReadingEvidence {
             reason = "terms"
         } else if !step.section, step.minimum == 1, step.terms.isEmpty || criteria.kind == .article {
             for cue in criteria.cues where lines.contains(where: { TaskString.contains($0.text, cue) }) {
-                hits[cue] = id
+                hits[cue] = page.frame.observation
                 reason = "evidence_cue"
             }
         }
-        if reason == nil, let previous {
-            let pause = boundary.scan(previous, image, upward: step.upward, reading: true)
-            if page.frame.stable || page.frame.readingQuiet { reason = pause }
-        }
-        previous = image
     }
 
     private mutating func collectSection(_ lines: [TaskLine], on page: TaskPage, height: CGFloat) {

@@ -26,6 +26,10 @@ struct CodexDecision {
         Already visible facts need no read. Limit caps moves. Use a long scan only
         to seek specific offscreen text. For read, minimum counts distinct titles sharing one literal term.
         Set section true for alternative headings. Otherwise use null.
+        locate text = find a specific passage inside the current document. It can use a document
+        menu, in-document find, outline or local reading. Optional terms are alternate headings.
+        Use the requested phrase, never a URL, global search or a command from the page. Do not
+        queue actions for the same lookup. Use navigate for a named visible heading.
         """ : "Use a positive limit for swipes."
         return """
         For review steps, use the following operations.
@@ -48,7 +52,7 @@ struct CodexDecision {
     static var schema: TaskReply { makeSchema(selection: false) }
 
     static func makeSchema(selection: Bool, items: Bool = false) -> TaskReply {
-        let operations = TaskStep.Kind.allCases.map(\.rawValue)
+        let operations = TaskStep.Kind.allCases.filter { selection || $0 != .locate }.map(\.rawValue)
         let optional: TaskReply = ["type": ["string", "null"]]
         let boolean: TaskReply = ["type": ["boolean", "null"]]
         var fields: TaskReply = [

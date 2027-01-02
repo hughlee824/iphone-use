@@ -85,6 +85,7 @@ struct TaskEvidence {
         item["readRows"] = fields.isEmpty ? nil : fields
         if !matches.isEmpty { item["matchedTerms"] = matches.sorted() }
         if let counter = vision?.counter { item["page"] = [counter.page, counter.count] }
+        item["document"] = prior["document"]
         item["matchedIdentifiers"] = prior["matchedIdentifiers"]
         item["emptySearchBeforeInput"] = prior["emptySearchBeforeInput"]
         if !identities.isEmpty {
@@ -99,6 +100,12 @@ struct TaskEvidence {
         pages.append(item)
     }
 
+    mutating func landmark(_ id: String, kind: String) {
+        if let index = pages.lastIndex(where: { $0["observation"] as? String == id }) {
+            pages[index]["document"] = kind
+        }
+    }
+
     // Identical labels on two entries may describe two independent facts.
     private func scoped(_ value: String) -> String {
         items.map { "\($0.active):\(value)" } ?? value
@@ -109,7 +116,8 @@ struct TaskEvidence {
             // Prefer removing an ordinary intermediate page. Keep recent
             // evidence flowing even if every old page contained a match.
             let candidate = pages.indices.dropFirst().first {
-                pages[$0]["matchedTerms"] == nil && pages[$0]["emptySearchBeforeInput"] == nil
+                pages[$0]["matchedTerms"] == nil && pages[$0]["emptySearchBeforeInput"] == nil &&
+                    pages[$0]["document"] == nil
             }
             let removed = pages.remove(at: candidate ?? 1)
             for row in removed["readRows"] as? [TaskReply] ?? [] {

@@ -20,6 +20,7 @@ struct TaskCriteria {
     }
     var idle = false
     var literalInput = false
+    var stateDetail = false
     var kind: ResultKind = .named
     var headings: [String] = []
     var fields: [String] = []
@@ -78,6 +79,7 @@ struct TaskCriteria {
         result["scopeType"] = scopeType
         result["searchLabel"] = searchLabel
         if literalInput { result["literalInput"] = true }
+        if stateDetail { result["stateDetail"] = true }
         return result
     }
 }

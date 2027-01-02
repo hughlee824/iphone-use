@@ -50,7 +50,7 @@ struct TaskPlan {
 
 struct TaskStep {
     enum Kind: String, CaseIterable {
-        case navigate, query, choose, find, read, gallery, select, point, refresh
+        case navigate, query, choose, find, locate, read, gallery, select, point, refresh
         case type, press, doubleTap = "double-tap", longPress = "long-press", swipe, pinch
     }
 
@@ -72,7 +72,9 @@ struct TaskStep {
     var selectedFrom: TaskFrame?
     var resultKind: TaskCriteria.ResultKind = .named
     var openingPassage = false
+    var locatingPassage = false
     var lookupIfMissing = false
+    var stateDetail = false
     // A planner's grouping hint. Never an AX reference or tap address.
     var destinationItem: Int?
 
@@ -164,6 +166,7 @@ extension TaskStep.Kind {
         case .query: ["op", "text", "before", "submit"]
         case .choose: ["op", "text", "terms", "first"]
         case .find: ["op", "text", "limit", "direction"]
+        case .locate: ["op", "text", "terms", "limit"]
         case .read: ["op", "terms", "limit", "direction"]
         case .gallery: ["op", "terms", "limit"]
         case .type, .press, .swipe, .doubleTap, .longPress, .pinch: (operation?.fields ?? []).union(["op"])

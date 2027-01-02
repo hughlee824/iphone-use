@@ -198,6 +198,7 @@ final class TaskExecution {
                                   "evidence": memory.pages, "actions": actionHistory]
         context["items"] = memory.items?.context
         context["navigationFeedback"] = controller?.browse.feedback
+        context["navigationHistory"] = controller?.navigation.context
         describeSearch(on: page, context: &context)
         context["obstacle"] = reason
         guard let page else {

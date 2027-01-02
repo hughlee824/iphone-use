@@ -12,6 +12,7 @@ struct TaskRoute {
     var inspectFirst = false
     var routeAfterSelection = false
     var openingPassage = false
+    var locatePassage = false
     var lookupIfMissing = false
     var criteria = TaskCriteria()
     var readEntries = false
@@ -82,10 +83,16 @@ struct TaskRoute {
         if let target {
             var choice = try TaskStep(["op": "choose", "text": target, "terms": qualifiers, "first": first])
             choice.resultKind = criteria.kind
+            choice.stateDetail = criteria.stateDetail && !first && criteria.kind == .named
+                && queries.count == 1 && qualifiers.isEmpty && criteria.scopeTitle == nil
             steps.append(choice)
         }
         if routeAfterSelection { steps.append(contentsOf: navigation) }
-        if reading != .screen {
+        if locatePassage, let phrase = terms.first {
+            let location: TaskReply = ["op": "locate", "text": phrase,
+                                       "terms": Array(terms.dropFirst()), "limit": limit]
+            steps.append(try TaskStep(location, continuous: true))
+        } else if reading != .screen {
             var read: TaskReply = ["op": reading == .gallery ? "gallery" : "read", "terms": terms, "limit": limit]
             if minimum > 1 { read["minimum"] = minimum }
             if section { read["section"] = true }

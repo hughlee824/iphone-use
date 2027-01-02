@@ -7,6 +7,7 @@ struct TaskReviewHistory {
     private var sent: [String: Data] = [:]
     private var counts: [String: Int] = [:]
     private var pictures: [Data: String] = [:]
+    private var lastDestination: String?
 
     func previousImage(_ digest: Data) -> String? { pictures[digest] }
 
@@ -66,6 +67,7 @@ struct TaskReviewHistory {
             }
         }
         context["evidence"] = additions
+        appendNavigation(to: &context)
         appendVisits(to: &context)
         if !prior.isEmpty { context["priorEvidence"] = prior.sorted() }
         for (key, field) in [("actions", "priorActionCount"), ("reading", "priorReadingCount"),
@@ -77,6 +79,18 @@ struct TaskReviewHistory {
             }
             counts[key] = entries.count
         }
+    }
+
+    /// Navigation is a rolling window. Match its last destination, not
+    /// the previous array length, so a shift never hides a new visit.
+    private mutating func appendNavigation(to context: inout TaskReply) {
+        guard var route = context["navigationHistory"] as? TaskReply,
+              let visits = route["visits"] as? [TaskReply] else { return }
+        if let lastDestination, let prior = visits.lastIndex(where: { $0["to"] as? String == lastDestination }) {
+            route["visits"] = Array(visits.dropFirst(prior + 1))
+        }
+        lastDestination = visits.last?["to"] as? String
+        context["navigationHistory"] = route
     }
 
     /// These lists are append-only for one intent and one thread. Retain

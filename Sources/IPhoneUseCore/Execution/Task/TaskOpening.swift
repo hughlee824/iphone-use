@@ -83,6 +83,10 @@ extension TaskExecution {
         })
         try check()
         controller.routeReady = nil
+        try prepare(resolved, controller: controller, on: page)
+    }
+
+    private func prepare(_ resolved: TaskRoute, controller: TaskController, on page: TaskPage) throws {
         var steps = try resolved.compile()
         // Preserve the exact suffix for the planner. A visual selection
         // supplies the missing address, not permission to discard the suffix.
@@ -97,6 +101,10 @@ extension TaskExecution {
         memory.beginSelection(resolved, steps: &steps)
         controller.criteria = resolved.criteria
         controller.originalQueries = resolved.queries
+        if let choice = steps.first(where: \.stateDetail) {
+            controller.navigation.see(page, lookingFor: choice.text)
+            if let current { controller.navigation.see(current, lookingFor: choice.text) }
+        }
         controller.proposed = resolved.inspectFirst ? steps : []
         pending = resolved.inspectFirst ? [] : steps
     }
@@ -116,7 +124,7 @@ extension TaskExecution {
         let inspect = titleMenu || (pending.first?.kind == .query && page.scopeMenu(checks) != nil)
         if checks.idle { controller.initialContext?["idleSearch"] = TaskStart.idle(on: page, inspectionOnly: inspect) }
         if let heading {
-            let named = page.namedHeading(heading)
+            let named = page.scopedHeading(heading)
             if !named, !page.matchesScopeTitle(heading, lines: (try? page.vision().lines) ?? []) {
                 controller.initialContext?["titleChecked"] = false
                 return

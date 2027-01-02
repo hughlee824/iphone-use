@@ -3,7 +3,7 @@ import Foundation
 /// Unsent visual evidence for one review. No live pages, controls or coordinates.
 struct TaskPictures {
     enum Priority: Int {
-        case ordinary, anchor, origin, opening, result
+        case ordinary, anchor, origin, opening, result, navigation, passage
     }
 
     struct Picture {
@@ -54,9 +54,9 @@ struct TaskPictures {
             let reading = priority == .opening || pictures.contains { $0.priority == .opening }
             let order: [Priority] = reading ? [.ordinary, .origin, .anchor, .opening, .result]
                 : [.ordinary, .anchor, .origin, .result]
-            for kind in order {
+            for kind in order + [.navigation, .passage] {
                 guard let index = pictures.firstIndex(where: { $0.priority == kind }) else { continue }
-                if kind == .result && priority != .result { return false }
+                if kind.rawValue >= Priority.result.rawValue && priority.rawValue < kind.rawValue { return false }
                 if kind == .opening && priority.rawValue < kind.rawValue { return false }
                 pictures.remove(at: index)
                 break
