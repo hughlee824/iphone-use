@@ -8,7 +8,8 @@ struct BatchPlan {
     }
 
     enum Step {
-        case type(mode: String, text: String)
+        case command(StandardCommand)
+        case observe
         case tap(Touch, until: String?)
         case wait(String)
         case find(container: String, label: String)
@@ -17,7 +18,7 @@ struct BatchPlan {
     let steps: [Step]
 
     static var invalid: IPhoneUseError {
-        IPhoneUseError("invalid_batch", "Use type, tap, wait or find in a nonempty array")
+        IPhoneUseError("invalid_batch", "Use Standard actions, observe, wait or find in a nonempty array")
     }
 
     init(_ data: Data) throws {
@@ -28,13 +29,7 @@ struct BatchPlan {
 
     private static func step(_ item: [String: Any]) throws -> Step {
         switch item["op"] as? String {
-        case "type":
-            guard item.keys.allSatisfy({ ["op", "mode", "text"].contains($0) }) else { throw invalid }
-            var fields = item
-            fields["mode"] = item["mode"] ?? "insert"
-            let request = ActionRequest(operation: "type", request: fields, allowScreenText: true)
-            let (mode, text) = try request.parsedText(touchPaste: false)
-            return .type(mode: mode, text: text)
+        case "observe" where item.count == 1: return .observe
         case "find":
             guard item.count == 3 else { throw invalid }
             return .find(container: try element(item["container"]), label: try label(item["label"]))
@@ -48,7 +43,9 @@ struct BatchPlan {
         case "wait":
             guard item.count == 2 else { throw invalid }
             return .wait(try label(item["label"]))
-        default: throw invalid
+        default:
+            guard let action = StandardOperation(rawValue: item["op"] as? String ?? "") else { throw invalid }
+            return .command(try StandardCommand(action, step: item))
         }
     }
 

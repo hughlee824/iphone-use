@@ -25,9 +25,11 @@ extension BatchExecution {
     func execute(_ step: BatchPlan.Step, next: BatchPlan.Step?,
                  from frame: BatchFrame, origin: BatchFrame) throws -> BatchFrame {
         switch step {
-        case let .type(mode, text):
-            let fields: Reply = ["reference": frame.observation, "mode": mode, "text": text]
-            let next = try dispatch("type", fields, from: frame)
+        case .observe: return try refresh(after: frame, explicit: true)
+        case let .command(command):
+            var fields = command.fields
+            fields["reference"] = frame.observation
+            let next = try dispatch(command.operation.rawValue, fields, from: frame)
             guard let paste = steps.last?["pasteboard"] as? Reply else { return next }
             guard let receipt = KeyboardPasteReceipt(paste, source: frame.observation) else {
                 throw IPhoneUseError("batch_clipboard_uncertain", "Inspect the clipboard transaction")
@@ -37,7 +39,9 @@ extension BatchExecution {
         case let .tap(touch, until):
             var fields = try tapFields(touch, from: frame, origin: origin)
             // The next keyboard action needs the new observation, never the list of touch targets.
-            if until == nil, case .type? = next { fields["batchKeyboardNext"] = true }
+            if until == nil, case .command(let action) = next, action.operation.keyboard {
+                fields["batchKeyboardNext"] = true
+            }
             let tapped = try dispatch("tap", fields, from: frame)
             return try until.map { try wait($0, from: tapped) } ?? tapped
         case .wait(let label):

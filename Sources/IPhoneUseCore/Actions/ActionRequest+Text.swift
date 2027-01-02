@@ -25,7 +25,7 @@ extension ActionRequest {
     }
 
     func parsedText(touchPaste: Bool) throws -> (mode: String, text: String) {
-        let modes = ["insert", "replace", "append"]
+        let modes = StandardOperation.modes
         guard let mode = request["mode"] as? String, modes.contains(mode) else {
             throw IPhoneUseError("invalid_input_mode", "Choose --mode insert, replace or append")
         }
@@ -77,7 +77,7 @@ extension ActionRequest {
             }
             let supported =
                 allowScreenText
-                ? NativePressKey.allCases.map(\.rawValue)
+                ? StandardOperation.keys
                 : RunnerPressKey.allCases.map(\.rawValue)
             guard let key = request["key"] as? String, supported.contains(key) else {
                 throw IPhoneUseError("invalid_key", "Use --key " + supported.joined(separator: ", "))

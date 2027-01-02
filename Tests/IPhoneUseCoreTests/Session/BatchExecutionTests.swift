@@ -16,14 +16,14 @@ final class BatchExecutionTests: XCTestCase {
                      rect: bounds, identity: key)
     }
 
-    private func inspect(_ id: String, _ elements: [BatchElement], context: String = "test",
-                         stable: Bool = true) throws -> Reply {
+    func inspect(_ id: String, _ elements: [BatchElement], context: String = "test",
+                 stable: Bool = true) throws -> Reply {
         let frame = BatchFrame(observation: id, screen: bounds, elements: elements, context: context, stable: stable)
         return ["ok": true, "frame": try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)),
                 "result": ["observation": id]]
     }
 
-    private func sent(_ id: String, paste: Bool = false) -> Reply {
+    func sent(_ id: String, paste: Bool = false) -> Reply {
         var result: Reply = ["transportStatus": "sent", "afterObservationID": id]
         result["sourceObservationID"] = id == "o2" ? "o1" : "o2"
         if paste {
